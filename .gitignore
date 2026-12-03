@@ -14,3 +14,5 @@ map_pipeline/mapillary_token.txt
 
 # Photos dropped on the page, one folder per area.
 map_pipeline/photos/
+# Local secrets, read by src/mapillary.py. Never commit.
+map_pipeline/.env

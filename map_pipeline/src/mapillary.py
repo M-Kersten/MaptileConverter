@@ -70,6 +70,8 @@ TOKEN_FILES = (
     Path(__file__).resolve().parent.parent / "mapillary_token.txt",
     Path.home() / ".config" / "terreinlab" / "mapillary_token",
 )
+# Last resort: a KEY=value line in map_pipeline/.env (git-ignored).
+DOTENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
 PAGE_LIMIT = 2000
 # Degrees per tile side: about 170 m east-west and 280 m north-south here,
@@ -126,6 +128,16 @@ def find_token() -> str:
             continue
         if value:
             return value
+    try:
+        lines = DOTENV_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        name, sep, raw = line.strip().partition("=")
+        if sep and name.strip() == TOKEN_ENV:
+            value = raw.strip().strip("\"'")
+            if value:
+                return value
     raise MissingToken(
         "Mapillary street photos are switched on but there is no access token. "
         f"Set the {TOKEN_ENV} environment variable, or put the token in "
