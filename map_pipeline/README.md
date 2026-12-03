@@ -42,6 +42,11 @@ output/<area_name>/
 ├── signs.png        every sign face and plate the area needs, cut out
 ├── traffic.png      road paint, symbols and signal lamps
 ├── vehicle.png      car paint, hull and timber atlas
+├── kit_*.png        steel, paint, timber, stone and more for the street
+│                    furniture, cars and boats: colour, *_normal and *_ms
+│                    (metal and smoothness) per surface
+├── materials.json   what every material is meant to be -- maps, tint, metal,
+│                    smoothness, cut-outs -- which the FBX cannot carry
 ├── rail.png         ballast with sleepers, and rail steel
 ├── structure.png    concrete for decks, piers, tunnel walls and passages
 └── ATTRIBUTION.txt  source credits
@@ -929,6 +934,15 @@ the project alone. For a TerreinLab model it:
   means no filtering, mipmaps or compression, and readable from scripts; and
   the rest with mipmaps and repeat wrapping. `fence.png` keeps its alpha
   coverage in every mipmap, so fences do not thin out with distance;
+- **gives every material what `materials.json` says it is**: the metal and
+  smoothness map, the colour over a shared texture (nine paint colours wear one
+  photographed paint), metalness and smoothness where there is no map, alpha
+  clipping and both sides drawn for the fences, sign faces and road symbols,
+  and Opaque everywhere else, where an FBX with an alpha channel would have
+  come in Transparent and sorted badly. It is written for URP's Lit shader;
+  each property is only set where the shader has it, so the built-in Standard
+  shader gets the maps and smoothness too. Every `*_ms.png` is imported as
+  linear data with its alpha kept;
 - **turns on GPU instancing** in every material of the model. `M_tree` is the
   one that matters: ten thousand trees share twelve meshes and that material,
   and with instancing each shape is drawn in one batch. Marking the
@@ -966,9 +980,15 @@ it was updated, keep their old import until you choose *Tools → TerreinLab →
 Reimport models*. It reimports every TerreinLab model in the project and the
 textures beside it, writes the settings into their import settings so the
 Inspector shows them, and turns on GPU instancing in any material you have
-extracted from a model, which an import cannot reach. If you copy a model in
+extracted from a model, and applies `materials.json` to it, which an import
+cannot reach. If you copy a model in
 while Unity is open and its `metadata.json` or `ATTRIBUTION.txt` arrives after
 the FBX, the package reimports the FBX and the textures by itself.
+
+**Trees and plants for a close shot.** *Tools → TerreinLab → Place trees* puts
+SpeedTree prefabs on the trees in `trees.json`, and *Tools → TerreinLab →
+Scatter plants* puts Megascans grass on the green ground in `landcover.png`.
+Both read those files beside `model.fbx`; see [Trees](#real-trees-in-unity).
 
 **Without the package**, select `model.fbx` and set these in the Inspector.
 They are also what to look at when a model imported with the package looks
@@ -3376,11 +3396,68 @@ Trees leave in two forms, and you get both:
   canopy, about 42 triangles each, all sharing one `M_tree` material so the whole
   set is a single draw call. Solid geometry rather than crossed billboards, so
   nothing depends on alpha settings surviving FBX and being set up again.
-- `trees.json`, a spawn list with position, height, crown radius and trunk
-  height, in both RD and the model's local frame, for dropping in real Unity
-  tree prefabs instead.
+- `trees.json`, a spawn list with position, height, crown radius, trunk
+  height and setting, in both RD and the model's local frame, for dropping in
+  real Unity tree prefabs instead. *Tools → TerreinLab → Place trees* does
+  that with a SpeedTree library (below).
 
 Set `trees.enabled` to `false` to skip them entirely.
+
+### Real trees in Unity
+
+The blobs are right for a map and wrong for a close shot. In Unity, *Tools →
+TerreinLab → Place trees* puts a SpeedTree prefab on every tree in
+`trees.json`, under `Trees_SpeedTree` in the selected model, and switches the
+FBX's `Trees_registered` and `Trees_detected` off rather than deleting them, so
+you can switch them back on to compare.
+
+**Which species goes where** is a palette, `Assets/TerreinLab/TreePalette.asset`,
+made on first use. Each rule names a setting, a height range and a crown shape,
+and the species it may pick; the first rule that matches a tree wins. The
+setting comes from the pipeline, which reads it off the ground around each
+tree:
+
+| Setting | When |
+|---|---|
+| `water` | water within 6 m |
+| `forest` | five or more other trees within 8 m, on green or unpaved ground |
+| `park` | on green ground |
+| `yard` | on ground the BGT does not map, which is mostly back gardens |
+| `street` | everything else |
+
+**Size.** Each prefab is scaled to the tree's measured height, then stretched
+or squeezed across, by up to a quarter, toward its measured crown. A palette
+whose height rules fit the species keeps that from showing.
+
+**The same tree every time.** The species and the turn come from a hash of the
+tree's RD position, not from a running count, so placing again, or over a
+smaller radius, gives each tree the same species as before.
+
+**Wind.** SpeedTree's wind needs a `WindZone`; the tool adds one when no open
+scene has one. A radius around the Scene view pivot keeps a first try quick;
+0 places the whole area. One undo takes it all back.
+
+**Before the first use**, the SpeedTree `.st` files must be in the project,
+and their materials made for URP: with URP the active pipeline, select the
+`.st` files and choose *Reimport*. The SpeedTree importer makes its materials
+for the pipeline in use, so a library imported before the switch stays pink
+until then. The species the palette names are checked when it is read;
+one that is missing is left out with a warning.
+
+### Grass and groundcover in Unity
+
+*Tools → TerreinLab → Scatter plants* scatters Megascans grass and
+groundcover over the green and unpaved ground `landcover.png` marks, which
+lies beside `model.fbx`. *Find Megascans plants* lists the plant folders in
+the project; each gets a weight for lawns and for unpaved ground, and the
+density, a cap on the total and a seed apply to all of them.
+
+The plants are not GameObjects. A scatter of a million would choke the
+Hierarchy, so the positions go into an asset beside the scene, and a
+`Plants_Megascans` object in the model draws them with GPU instancing, culled
+and with its level of detail chosen for each camera, the Scene view
+included. The tool turns instancing on in the plants' materials; they must use
+a URP shader.
 
 ## Materials
 
@@ -3526,6 +3603,64 @@ building, so the cut follows the terrain. Set `facade.ground_floor` to `false` t
 skip the split.
 
 Building `GroundSurface` faces are dropped — they sit under the terrain.
+
+
+### The street furniture's materials
+
+The furniture, the barriers, the cars and the boats are drawn on two colour
+atlases, each face pointing its UVs at the middle of one flat patch: one
+draw call for the whole streetscape, and everything in it the same plastic.
+A galvanised lamp post and a wooden bench differed in colour and nothing
+else, and what tells steel from wood on screen is mostly how rough a surface
+is, whether it is metal, and the relief a normal map gives it.
+
+So the patch a face points at now picks a **surface**, and the face gets that
+surface's material (`M_kit_metal`, `M_kit_wood`, `M_kit_red`, `M_kit_car_2`
+...) and UVs boxed out of its own position in metres, so a texture is sampled
+at its real size: a 3.6 m bench on a 1.8 m plank photo shows two lengths of
+plank. The builders do not know: anything drawn with the atlases is converted
+after it is built (`apply_kit_materials` in `blender/process.py`).
+
+| Surface | Texture set | Poly Haven asset |
+| --- | --- | --- |
+| metal, bronze | steel | `blue_metal_plate` |
+| paint, red, white, black, green, blue, yellow, grey, orange, hull | paint | `green_metal_rust` |
+| wood, post | wood | `weathered_brown_planks` |
+| brick | brick | `brick_wall_10` |
+| concrete | concrete | `brushed_concrete` |
+| stone | stone | `granite_tile` |
+| canvas | linen | `rough_linen` |
+| rattan | weave | `hessian_230` |
+| terracotta | clay | `clay_plaster` |
+| hedge | leaf | drawn |
+| glass, water, car paint | none | smooth, no texture |
+
+**Surfaces that differ only in colour share one set.** The paint photograph
+is reduced to a light grey grain and the colour goes on the material, so nine
+paint colours cost one download and one set of maps. Wood, brick and stone
+keep the photograph's own colour, which is half of what makes them read as
+what they are.
+
+Each set is a colour map, a `*_normal.png` (OpenGL convention, as Unity's) and
+a `*_ms.png` laid out as URP's Lit shader reads it: metal in R, smoothness in
+A. Poly Haven publishes AO, roughness and metal packed in one `arm` file,
+which is one download for both. Assets were picked by looking at them: the
+obvious `metal_plate_02` has panel seams every half metre, which on a bollard
+look like a fault.
+
+`export.pbr_materials: false` keeps the flat atlases;
+`export.pbr_photo_textures: false` draws every set instead of downloading it,
+offline and identical every run; `export.pbr_texture_px` (1024) is the size
+of each map. The download is cached under `work/_textures/` for every area,
+and a set that cannot be had is drawn without failing the run.
+
+**`materials.json`** lists every material in the model as Unity's Lit shader
+should have it: the maps, the colour that multiplies the base map, metalness
+and smoothness where there is no map, and whether it is clipped and
+two-sided. The FBX carries a colour map, a normal map and a diffuse colour and
+loses the rest, so the Unity importer reads this file and applies it (see
+[Importing into Unity](#importing-into-unity)). Materials made without a
+description of their own are read off their node trees.
 
 ## Collision shapes
 

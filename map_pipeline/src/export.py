@@ -64,8 +64,9 @@ ATTRIBUTION = {
         "Leefomgeving. https://www.atlasleefomgeving.nl"
     ),
     "textures": (
-        "Wall surfaces under the generated facades, and the photographed paving, "
-        "from Poly Haven (CC0, no attribution required). https://polyhaven.com"
+        "Wall surfaces under the generated facades, the photographed paving, "
+        "and the steel, paint, timber and stone of the street furniture, from "
+        "Poly Haven (CC0, no attribution required). https://polyhaven.com"
     ),
     "mapillary": (
         "Street-level imagery from Mapillary contributors (CC BY-SA 4.0), used "
@@ -262,6 +263,7 @@ def write_scene_description(
     photo_normals: list | None = None,
     layered: dict | None = None,
     roof_atlas=None,
+    kit: dict | None = None,
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
@@ -453,6 +455,10 @@ def write_scene_description(
                 export_cfg.get("collision_tree_crowns", True)
             ),
         },
+        # The furniture's and the vehicles' physical materials: texture sets,
+        # surfaces and which atlas patch becomes which (src/kit_materials.py).
+        # Empty keeps the flat atlases.
+        "kit": dict(kit or {}),
     }
     # The modellers' style: the ground is the coarse terrain with roads,
     # walkways and grass as their own objects on it, and the walkways carry

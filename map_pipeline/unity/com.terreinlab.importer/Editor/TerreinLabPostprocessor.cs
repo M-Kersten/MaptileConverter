@@ -18,7 +18,7 @@ namespace TerreinLab.Importing
     /// <list type="bullet">
     /// <item><description><see cref="OnPreprocessModel"/> sets the model settings (<see cref="TerreinLabImportSettings.ApplyModelSettings"/>).</description></item>
     /// <item><description><see cref="OnPreprocessTexture"/> sets the aerial, normal map, class map and colour texture settings.</description></item>
-    /// <item><description><see cref="OnPostprocessMaterial"/> turns on GPU instancing on every material.</description></item>
+    /// <item><description><see cref="OnPostprocessMaterial"/> turns on GPU instancing on every material and applies <c>materials.json</c> (<see cref="TerreinLabMaterials"/>).</description></item>
     /// <item><description><see cref="OnPostprocessGameObjectWithUserProperties"/> keeps the FBX custom properties on a <see cref="TerreinLabProperties"/> component.</description></item>
     /// <item><description><see cref="OnPostprocessModel"/> puts a <see cref="TerreinLabModel"/> on the root, filled from <c>metadata.json</c>.</description></item>
     /// </list>
@@ -89,6 +89,9 @@ namespace TerreinLab.Importing
             if (material == null || !IsTerreinLabModel(out _))
                 return;
             material.enableInstancing = true;
+            // Metal, smoothness, tint, cut-outs and two-sided faces from materials.json, which the
+            // FBX cannot carry (TerreinLabMaterials).
+            TerreinLabMaterials.Apply(material, assetPath, context);
         }
 
         /// <summary>
@@ -163,7 +166,8 @@ namespace TerreinLab.Importing
             {
                 string file = TerreinLabFolder.FileNameOf(path);
                 if (!string.Equals(file, TerreinLabNames.MetadataFile, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(file, TerreinLabNames.AttributionFile, StringComparison.OrdinalIgnoreCase))
+                    && !string.Equals(file, TerreinLabNames.AttributionFile, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(file, TerreinLabNames.MaterialsFile, StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (folders == null)
                     folders = new HashSet<string>(StringComparer.Ordinal);

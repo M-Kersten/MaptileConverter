@@ -38,6 +38,9 @@ namespace TerreinLab.Importing
             /// <summary><c>landcover.png</c>: a surface class per pixel, data rather than a picture.</summary>
             LandCover,
 
+            /// <summary><c>*_ms.png</c>: metal in R and smoothness in A, numbers rather than colours.</summary>
+            MaskMap,
+
             /// <summary>Every other texture: facades, trees, water, furniture, vehicles, rails, structures, fences.</summary>
             Colour,
         }
@@ -94,6 +97,8 @@ namespace TerreinLab.Importing
                 return TextureRole.RoofPage;
             if (file.EndsWith(TerreinLabNames.NormalMapSuffix, StringComparison.OrdinalIgnoreCase))
                 return TextureRole.NormalMap;
+            if (file.EndsWith(TerreinLabNames.MaskMapSuffix, StringComparison.OrdinalIgnoreCase))
+                return TextureRole.MaskMap;
             return TextureRole.Colour;
         }
 
@@ -137,6 +142,18 @@ namespace TerreinLab.Importing
                     importer.textureType = TextureImporterType.NormalMap;
                     // The image already is a normal map; converting would read it as heights.
                     importer.convertToNormalmap = false;
+                    importer.mipmapEnabled = true;
+                    importer.wrapMode = TextureWrapMode.Repeat;
+                    RaiseMaxSizeToFit(importer, png.LargestSide);
+                    break;
+
+                case TextureRole.MaskMap:
+                    // Linear, or every metal and smoothness value is bent by the sRGB curve; the
+                    // alpha is smoothness, not coverage, so it is kept as it is and never bled.
+                    importer.textureType = TextureImporterType.Default;
+                    importer.sRGBTexture = false;
+                    importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                    importer.alphaIsTransparency = false;
                     importer.mipmapEnabled = true;
                     importer.wrapMode = TextureWrapMode.Repeat;
                     RaiseMaxSizeToFit(importer, png.LargestSide);

@@ -148,8 +148,14 @@ namespace TerreinLab.Importing
                 {
                     // Only .mat files: a material remapped to one inside another model is that
                     // model's to set.
-                    if (!(pair.Value is Material material) || material.enableInstancing
-                        || !AssetDatabase.IsNativeAsset(material))
+                    if (!(pair.Value is Material material) || !AssetDatabase.IsNativeAsset(material))
+                        continue;
+                    // An extracted material never passes through the import again, so it gets
+                    // materials.json here too.
+                    bool described = TerreinLabMaterials.Apply(material, path, null);
+                    if (described)
+                        EditorUtility.SetDirty(material);
+                    if (material.enableInstancing)
                         continue;
                     material.enableInstancing = true;
                     EditorUtility.SetDirty(material);

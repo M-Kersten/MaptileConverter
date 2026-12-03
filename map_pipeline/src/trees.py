@@ -1237,18 +1237,124 @@ def save_trees(trees: TreeSet, path: Path) -> Path:
     return path
 
 
-def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.json") -> Path:
+# What a tree stands in, for picking a species where nobody says which it is.
+# The BGT registers a tree's position and nothing about it, and the canopy
+# model sees a crown, not a leaf. What the ground under it is, and how close
+# its neighbours stand, is what tells an avenue plane from a willow on a bank
+# or a birch in a wood -- the choice Unity's tree palette makes from these.
+TREE_SETTINGS = ("street", "park", "water", "forest", "yard")
+
+# A tree within this of open water is a waterside tree.
+SETTING_WATER_REACH_M = 6.0
+# This many other crowns within FOREST_RADIUS_M, on unpaved or green ground,
+# is a wood rather than a park: avenue trees stand 8 to 12 m apart, a wood's
+# a few metres.
+FOREST_NEIGHBOURS = 5
+FOREST_RADIUS_M = 8.0
+
+
+def _neighbour_counts(xy: np.ndarray, radius: float) -> np.ndarray:
+    """How many other trees stand within `radius` of each, by binning.
+
+    Cells of the radius's size, so every neighbour is in the cell or one of
+    the eight round it; thousands of trees cost a few array passes, not a
+    distance matrix.
+    """
+    counts = np.zeros(len(xy), dtype=np.int64)
+    if len(xy) < 2:
+        return counts
+    cells = np.floor((xy - xy.min(axis=0)) / radius).astype(np.int64)
+    order = np.lexsort((cells[:, 1], cells[:, 0]))
+    keys = cells[order]
+    buckets: dict[tuple[int, int], np.ndarray] = {}
+    starts = np.flatnonzero(np.r_[True, np.any(keys[1:] != keys[:-1], axis=1)])
+    ends = np.r_[starts[1:], len(keys)]
+    for start, end in zip(starts, ends):
+        buckets[(int(keys[start, 0]), int(keys[start, 1]))] = order[start:end]
+    r2 = radius * radius
+    for (cx, cy), members in buckets.items():
+        near = [buckets[(cx + dx, cy + dy)] for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                if (cx + dx, cy + dy) in buckets]
+        others = np.concatenate(near)
+        d2 = ((xy[members, None, :] - xy[None, others, :]) ** 2).sum(axis=2)
+        counts[members] = (d2 <= r2).sum(axis=1) - 1
+    return counts
+
+
+def tree_settings(trees: TreeSet, class_grid: np.ndarray | None, bbox: BBox | None) -> list[str]:
+    """Street, park, water, forest or yard for every tree (`TREE_SETTINGS`).
+
+    From the surface class map (row 0 the south edge, covering `bbox`) where
+    there is one; without it every tree is a street tree, which is what most
+    registered trees are.
+    """
+    if not trees.trees:
+        return []
+    xy = np.array([(t.x, t.y) for t in trees.trees], dtype=np.float64)
+    crowded = _neighbour_counts(xy, FOREST_RADIUS_M) >= FOREST_NEIGHBOURS
+    if class_grid is None or bbox is None:
+        return ["forest" if c else "street" for c in crowded]
+
+    from .surfaces import CLASS_GREEN, CLASS_NONE, CLASS_UNPAVED, CLASS_WATER
+
+    rows, cols = class_grid.shape
+    cell_x = bbox.width / cols
+    cell_y = bbox.height / rows
+    col = np.clip(((xy[:, 0] - bbox.xmin) / cell_x).astype(int), 0, cols - 1)
+    row = np.clip(((xy[:, 1] - bbox.ymin) / cell_y).astype(int), 0, rows - 1)
+    under = class_grid[row, col]
+
+    # Water within reach: the largest class in a small window round each tree.
+    reach = max(1, int(np.ceil(SETTING_WATER_REACH_M / min(cell_x, cell_y))))
+    water = class_grid == CLASS_WATER
+    near_water = np.zeros(len(xy), dtype=bool)
+    if water.any():
+        for index in range(len(xy)):
+            r0, r1 = max(0, row[index] - reach), min(rows, row[index] + reach + 1)
+            c0, c1 = max(0, col[index] - reach), min(cols, col[index] + reach + 1)
+            near_water[index] = bool(water[r0:r1, c0:c1].any())
+
+    settings = []
+    for index in range(len(xy)):
+        soft = under[index] in (CLASS_GREEN, CLASS_UNPAVED)
+        if near_water[index]:
+            settings.append("water")
+        elif crowded[index] and soft:
+            settings.append("forest")
+        elif under[index] == CLASS_GREEN:
+            settings.append("park")
+        elif under[index] == CLASS_NONE:
+            # Unclassified ground is mostly private: gardens and yards.
+            settings.append("yard")
+        else:
+            settings.append("street")
+    return settings
+
+
+def write_tree_list(
+    trees: TreeSet,
+    geo,
+    out_dir: Path,
+    filename: str = "trees.json",
+    *,
+    class_grid: np.ndarray | None = None,
+    bbox: BBox | None = None,
+) -> Path:
     """Write the spawn list Unity can instantiate prefabs from.
 
     Positions are given in the model's local frame as well as in RD, so a prefab
     can be dropped straight in without the caller redoing the origin shift.
+    Each tree also says what it stands in (`tree_settings`), which is what the
+    Unity importer's tree palette picks a species by.
     """
     import json
 
+    settings = tree_settings(trees, class_grid, bbox)
     records = []
-    for tree in trees.trees:
+    for index, tree in enumerate(trees.trees):
         local_x, local_y = geo.rd_to_local(tree.x, tree.y)
         record = tree.to_dict()
+        record["setting"] = settings[index]
         record["local"] = {
             "x": round(local_x, 3),
             # Unity Z is RD northing; Y comes from the ground height.
@@ -1264,6 +1370,7 @@ def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.j
             "ground_z_nap minus metadata.ground_z_offset_nap for local Y"
         ),
         "source": "BGT vegetatieobject_punt, heights from AHN DSM minus DTM",
+        "settings": list(TREE_SETTINGS),
         "trees": records,
     }
 

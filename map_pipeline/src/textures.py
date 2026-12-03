@@ -116,16 +116,25 @@ def _normal_entry(files: dict) -> dict:
     raise TextureUnavailable("asset publishes no normal map")
 
 
+def _arm_entry(files: dict) -> dict:
+    """AO, roughness and metal packed in R, G and B: one file for three maps."""
+    for key in ("arm", "ARM"):
+        entry = files.get(key)
+        if isinstance(entry, dict) and entry:
+            return entry
+    raise TextureUnavailable("asset publishes no AO/rough/metal map")
+
+
 def fetch_texture(
     slug: str, work_dir: Path, *, timeout_s: float = 60.0, kind: str = "diffuse"
 ) -> Path:
-    """Download one texture's albedo (or its normal map), or return the cached copy.
+    """Download one texture's albedo (or another of its maps), or return the cached copy.
 
-    `kind` is "diffuse" or "normal".
+    `kind` is "diffuse", "normal" or "arm" (AO, roughness, metal in R, G, B).
     """
     cache = _cache_dir(work_dir)
     cache.mkdir(parents=True, exist_ok=True)
-    tag = RESOLUTION if kind == "diffuse" else f"normal_{RESOLUTION}"
+    tag = RESOLUTION if kind == "diffuse" else f"{kind}_{RESOLUTION}"
 
     for existing in cache.glob(f"{slug}_{tag}.*"):
         return existing
@@ -143,7 +152,12 @@ def fetch_texture(
         files = response.json()
         meta_path.write_text(json.dumps(files), encoding="utf-8")
 
-    entry = _normal_entry(files) if kind == "normal" else _diffuse_entry(files)
+    if kind == "normal":
+        entry = _normal_entry(files)
+    elif kind == "arm":
+        entry = _arm_entry(files)
+    else:
+        entry = _diffuse_entry(files)
     url = _pick_file(entry)
     suffix = Path(url).suffix or ".jpg"
     path = cache / f"{slug}_{tag}{suffix}"

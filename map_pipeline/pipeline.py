@@ -90,6 +90,7 @@ from src.facade import (  # noqa: E402
     generate_water_texture,
 )
 from src.barriers import BarrierSet, build_barriers  # noqa: E402
+from src.kit_materials import build_kit_materials  # noqa: E402
 from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
 from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402
 from src.signs import (  # noqa: E402
@@ -1312,7 +1313,13 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 keep_off=harbour.no_trees,
             )
             if len(trees):
-                write_tree_list(trees, config.geo, out_dir)
+                write_tree_list(
+                    trees, config.geo, out_dir,
+                    # What each tree stands in -- street, park, water's
+                    # edge, wood, garden -- for Unity's species palette.
+                    class_grid=surfaces.class_grid if want_surfaces else None,
+                    bbox=config.bbox,
+                )
                 if bool(config.trees["geometry"]):
                     tree_texture = generate_tree_texture(
                         work_dir, size_px=int(config.trees["texture_px"])
@@ -1694,6 +1701,18 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             paving_entry = scene_entry(build_paving_textures(used, work_dir, targets=targets))
 
     with Stage("scene description", next_step(), total):
+        # Steel, paint, wood and glass for what the furniture and vehicle
+        # atlases flattened to one colour each (src/kit_materials.py).
+        kit = None
+        if (furniture_texture is not None or vehicle_texture is not None) and bool(
+            config.export.get("pbr_materials", True)
+        ):
+            kit = build_kit_materials(
+                work_dir,
+                car_paint=CAR_PAINT,
+                size_px=int(config.export.get("pbr_texture_px", 1024)),
+                photo=bool(config.export.get("pbr_photo_textures", True)),
+            )
         write_scene_description(
             name=config.name,
             geo=config.geo,
@@ -1721,6 +1740,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             vehicle_texture=vehicle_texture,
             vehicles_cfg=config.vehicles,
             car_colours=len(CAR_PAINT),
+            kit=kit,
             rail_texture=rail_texture,
             rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
             structure_texture=structure_texture,

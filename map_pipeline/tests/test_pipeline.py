@@ -17348,5 +17348,245 @@ class TestTrafficSigns(unittest.TestCase):
         self.assertEqual(record["onderborden"], [{"code": "OTHER", "text": "uitgezonderd"}])
 
 
+
+class TestKitMaterials(unittest.TestCase):
+    """The furniture and vehicle atlases as physical surfaces (src/kit_materials.py)."""
+
+    def _build(self, tmp):
+        from src.facade import CAR_PAINT
+        from src.kit_materials import build_kit_materials
+
+        return build_kit_materials(Path(tmp), car_paint=CAR_PAINT, size_px=32, photo=False)
+
+    def test_every_atlas_patch_has_a_surface(self):
+        from src.facade import CAR_PAINT, FURNITURE_PATCHES
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = self._build(tmp)
+        patches = {name for name, *_rest in FURNITURE_PATCHES}
+        self.assertEqual(set(kit["atlases"]["M_furniture"]), patches)
+        # A patch without a surface would keep its one flat colour.
+        for table in kit["atlases"].values():
+            for surface in table:
+                self.assertIn(surface, kit["surfaces"], surface)
+        self.assertEqual(
+            sum(1 for name in kit["surfaces"] if name.startswith("car_")), len(CAR_PAINT)
+        )
+        for name, surface in kit["surfaces"].items():
+            self.assertTrue(surface["set"] is None or surface["set"] in kit["sets"], name)
+            self.assertTrue(0.0 <= surface["metallic"] <= 1.0, name)
+            self.assertTrue(0.0 <= surface["smoothness"] <= 1.0, name)
+
+    def test_the_maps_are_laid_out_as_urp_reads_them(self):
+        from PIL import Image
+
+        from src.kit_materials import KIT_MASK_SUFFIX, KIT_NORMAL_SUFFIX, TEXTURE_SETS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = self._build(tmp)
+            for name, entry in kit["sets"].items():
+                self.assertTrue(entry["normal"].endswith(KIT_NORMAL_SUFFIX))
+                self.assertTrue(entry["mask"].endswith(KIT_MASK_SUFFIX))
+                with Image.open(Path(tmp) / entry["mask"]) as mask:
+                    # Metal in RGB, smoothness in A.
+                    self.assertEqual(mask.mode, "RGBA")
+                    pixels = np.asarray(mask, dtype=np.float64) / 255.0
+                spec = TEXTURE_SETS[name]
+                self.assertAlmostEqual(float(pixels[..., 0].mean()), spec.metallic, delta=0.02)
+                self.assertAlmostEqual(
+                    float(pixels[..., 3].mean()), 1.0 - spec.roughness, delta=0.1
+                )
+                with Image.open(Path(tmp) / entry["normal"]) as normal:
+                    n = np.asarray(normal, dtype=np.float64) / 255.0 * 2 - 1
+                # Pointing out of the surface: a normal map read the wrong way
+                # round has its blue near zero.
+                self.assertGreater(float(n[..., 2].mean()), 0.8)
+                if spec.neutral:
+                    with Image.open(Path(tmp) / entry["colour"]) as colour:
+                        rgb = np.asarray(colour, dtype=np.float64)
+                    # Light and grey, so the material's colour decides the hue.
+                    self.assertGreater(rgb.mean(), 190)
+                    self.assertLess(np.abs(rgb[..., 0] - rgb[..., 2]).mean(), 2.0)
+
+    def test_the_vehicle_atlas_matches_build_vehicles(self):
+        """process.py samples car colour slot i at ((i + 0.5) / n, 0.75)."""
+        from src.kit_materials import vehicle_atlas_uv
+
+        table = vehicle_atlas_uv(6)
+        self.assertEqual(table["car_0"], [0.5 / 6, 0.75])
+        self.assertEqual(table["car_5"], [5.5 / 6, 0.75])
+        self.assertEqual(table["hull"], [0.25, 0.25])
+        self.assertEqual(table["post"], [0.75, 0.25])
+        process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        self.assertIn("return np.array([(slot + 0.5) / n_colours, 0.75])", process)
+        self.assertIn("hull_uv = np.array([0.25, 0.25])", process)
+        self.assertIn("post_uv = np.array([0.75, 0.25])", process)
+
+
+class TestTreeSettings(unittest.TestCase):
+    """What a tree stands in, for Unity's species palette (src/trees.py)."""
+
+    def _trees(self, points):
+        from src.trees import Tree, TreeSet
+
+        return TreeSet(trees=[
+            Tree(x=x, y=y, ground_z_nap=0.0, height_m=12.0, crown_radius_m=3.0,
+                 trunk_height_m=3.0, measured=True)
+            for x, y in points
+        ])
+
+    def test_settings_from_the_ground_and_the_neighbours(self):
+        from src.surfaces import CLASS_GREEN, CLASS_NONE, CLASS_PAVED, CLASS_WATER
+        from src.trees import tree_settings
+
+        # 100 m square at 1 m a cell, row 0 the south edge.
+        grid = np.full((100, 100), CLASS_PAVED, dtype=np.uint8)
+        grid[:, 50:] = CLASS_GREEN
+        grid[90:, :] = CLASS_WATER
+        grid[:20, :20] = CLASS_NONE
+        wood = [(70 + dx, 30 + dy) for dx in (0, 3, 6) for dy in (0, 3, 6)]
+        points = [(10.0, 50.0), (60.0, 60.0), (40.0, 86.0), (10.0, 10.0)] + wood
+        settings = tree_settings(self._trees(points), grid, BBox(0, 0, 100, 100))
+        self.assertEqual(settings[:4], ["street", "park", "water", "yard"])
+        self.assertEqual(set(settings[4:]), {"forest"})
+
+    def test_without_a_class_map_crowds_are_still_woods(self):
+        from src.trees import tree_settings
+
+        wood = [(dx, dy) for dx in (0, 2, 4) for dy in (0, 2, 4)]
+        settings = tree_settings(self._trees([(500.0, 500.0)] + wood), None, None)
+        self.assertEqual(settings[0], "street")
+        self.assertEqual(set(settings[1:]), {"forest"})
+
+    def test_the_spawn_list_says_it(self):
+        from types import SimpleNamespace
+
+        from src.trees import TREE_SETTINGS, write_tree_list
+
+        geo = SimpleNamespace(rd_to_local=lambda x, y: (x - 50.0, y - 50.0))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_tree_list(self._trees([(10.0, 10.0)]), geo, Path(tmp))
+            listed = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(listed["settings"], list(TREE_SETTINGS))
+        self.assertIn(listed["trees"][0]["setting"], TREE_SETTINGS)
+
+
+class TestUnityMaterialNames(unittest.TestCase):
+    """The names the Unity importer's material bridge and tree tools key on."""
+
+    def test_the_names_are_the_ones_the_pipeline_writes(self):
+        import inspect
+
+        from src.kit_materials import KIT_MASK_SUFFIX, KIT_NORMAL_SUFFIX
+        from src.trees import write_tree_list
+
+        names = TestUnityPackage._constants("Editor/TerreinLabNames.cs")
+        self.assertEqual(names["MaskMapSuffix"], KIT_MASK_SUFFIX)
+        self.assertEqual(names["NormalMapSuffix"], KIT_NORMAL_SUFFIX)
+        default = inspect.signature(write_tree_list).parameters["filename"].default
+        self.assertEqual(names["TreesFile"], default)
+        process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        self.assertIn(f'MATERIALS_FILE = "{names["MaterialsFile"]}"', process)
+        for group in ("RegisteredTreesGroup", "DetectedTreesGroup"):
+            self.assertIn(f'("{names[group]}", ', process)
+        # A mask map is linear data with its alpha kept, never a colour.
+        settings = (TestUnityPackage.PACKAGE / "Editor" / "TerreinLabImportSettings.cs").read_text(
+            encoding="utf-8"
+        )
+        case = settings.split("case TextureRole.MaskMap:", 1)[1].split("break;", 1)[0]
+        self.assertIn("importer.sRGBTexture = false;", case)
+        self.assertIn("importer.alphaIsTransparency = false;", case)
+
+
+_KIT_SCENE = r"""
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+source, work, out = sys.argv[-3:]
+spec = importlib.util.spec_from_file_location("process", source)
+process = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(process)
+sys.path.insert(0, str(Path(source).parent.parent))
+from src.facade import CAR_PAINT
+from src.kit_materials import build_kit_materials
+
+process.reset_scene()
+work, out = Path(work), Path(out)
+kit = build_kit_materials(work, car_paint=CAR_PAINT, size_px=16, photo=False)
+atlas = process.make_textured_material("M_furniture", work / "kit_steel.png", 0.55)
+fence = process.make_cutout_material("M_fence", work / "kit_paint.png", 0.6)
+uv = kit["atlases"]["M_furniture"]
+verts, faces, uvs, slots = [], [], [], []
+offset = 0
+for box, name, slot in (
+    ((0, 0, 2, 0.12, 0.12, 4), "metal", 0),
+    ((1, 0, 0.45, 3.6, 0.45, 0.05), "wood", 0),
+    ((3, 0, 1, 2, 0.05, 2), None, 1),
+):
+    v, f = process._box(*box)
+    verts.append(v)
+    faces.append(f + offset)
+    offset += len(v)
+    uvs.append(np.tile(uv[name] if name else [0.2, 0.3], (len(f) * 3, 1)))
+    slots += [slot] * len(f)
+faces = np.vstack(faces)
+n = len(faces)
+obj = process.build_mesh_object(
+    "Furniture", np.vstack(verts), faces.reshape(-1), np.arange(0, n * 3, 3),
+    np.full(n, 3), np.vstack(uvs), np.array(slots), [atlas, fence], False,
+)
+counted = process.apply_kit_materials({"kit": kit}, work, out)
+loops = np.zeros(len(obj.data.loops) * 2, dtype=np.float32)
+obj.data.uv_layers.active.data.foreach_get("uv", loops)
+process.write_material_list(out)
+json.dump({
+    "counted": counted,
+    "slots": [m.name for m in obj.data.materials],
+    "uv_span": float(np.ptp(loops.reshape(-1, 2)[:, 0])),
+    "listed": json.loads((out / "materials.json").read_text())["materials"],
+}, open(out / "result.json", "w"))
+"""
+
+
+@unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
+class TestKitMaterialsInBlender(unittest.TestCase):
+    """apply_kit_materials and write_material_list run in Blender."""
+
+    def test_atlas_faces_become_physical_materials(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            script = folder / "kit.py"
+            script.write_text(_KIT_SCENE, encoding="utf-8")
+            (folder / "work" / "area").mkdir(parents=True)
+            (folder / "out").mkdir()
+            result = subprocess.run(
+                [sys.executable, str(script), str(REPO_ROOT / "blender" / "process.py"),
+                 str(folder / "work" / "area"), str(folder / "out")],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            found = json.loads((folder / "out" / "result.json").read_text(encoding="utf-8"))
+            copied = sorted(p.name for p in (folder / "out").glob("kit_*.png"))
+
+        self.assertEqual(found["counted"], {"metal": 12, "wood": 12})
+        # The fence keeps its own material; the atlas is gone.
+        self.assertEqual(found["slots"], ["M_kit_metal", "M_kit_wood", "M_fence"])
+        # Box UVs in metres over the tile: a 3.6 m bench on a 1.8 m tile spans
+        # two repeats, where the atlas UVs spanned nothing at all.
+        self.assertGreater(found["uv_span"], 1.5)
+        listed = found["listed"]
+        self.assertEqual(listed["M_kit_metal"]["metallic"], 1.0)
+        self.assertEqual(listed["M_kit_metal"]["mask_map"], "kit_steel_ms.png")
+        self.assertTrue(listed["M_fence"]["alpha_clip"])
+        self.assertTrue(listed["M_fence"]["double_sided"])
+        self.assertIn("kit_wood_normal.png", copied)
+
+
 if __name__ == "__main__":
     unittest.main(argv=[a for a in sys.argv if a != "--offline"], verbosity=2)

@@ -39,6 +39,27 @@ namespace TerreinLab.Importing
         /// <summary>The one material every tree shares (<c>blender/process.py</c>).</summary>
         public const string TreeMaterial = "M_tree";
 
+        /// <summary>The tree spawn list, one record per tree (<c>write_tree_list</c> in <c>src/trees.py</c>).</summary>
+        public const string TreesFile = "trees.json";
+
+        /// <summary>
+        /// The physical description of every material, which the FBX cannot carry
+        /// (<c>write_material_list</c> in <c>blender/process.py</c>).
+        /// </summary>
+        public const string MaterialsFile = "materials.json";
+
+        /// <summary>
+        /// The suffix of every metallic-smoothness map: metal in R, smoothness in A, as URP Lit
+        /// reads them (<c>KIT_MASK_SUFFIX</c> in <c>src/kit_materials.py</c>).
+        /// </summary>
+        public const string MaskMapSuffix = "_ms.png";
+
+        /// <summary>The parent the FBX gives the registered trees (<c>build_trees</c> in <c>blender/process.py</c>).</summary>
+        public const string RegisteredTreesGroup = "Trees_registered";
+
+        /// <summary>The parent the FBX gives the detected trees (<c>build_trees</c> in <c>blender/process.py</c>).</summary>
+        public const string DetectedTreesGroup = "Trees_detected";
+
         /// <summary>The value of <c>crs</c> in the metadata of every TerreinLab model.</summary>
         public const string RdCrs = "EPSG:28992";
 

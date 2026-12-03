@@ -726,6 +726,16 @@ DEFAULTS: dict[str, Any] = {
         # leaves the trunk alone at a quarter of the triangles, for a sim that
         # treats leaves as soft.
         "collision_tree_crowns": True,
+        # The street furniture, cars and boats as physical materials --
+        # steel, paint, wood, glass -- each with colour, normal and
+        # metal/smoothness maps, instead of one flat colour per face. Written
+        # for URP Lit; materials.json beside the FBX tells the Unity importer
+        # what the FBX cannot (src/kit_materials.py).
+        "pbr_materials": True,
+        # Photographed sets from Poly Haven (CC0, cached once for every
+        # area); false draws them, offline and identical every run.
+        "pbr_photo_textures": True,
+        "pbr_texture_px": 1024,
     },
 }
 
