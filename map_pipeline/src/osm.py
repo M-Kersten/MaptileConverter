@@ -43,7 +43,7 @@ API_URL = "https://api.openstreetmap.org/api/0.6/map"
 # city centre stays well under the API's 50,000-node limit.
 TILE_DEG = 0.004
 # Bumped when what a cached tile keeps changes.
-CACHE_VERSION = "osm5"
+CACHE_VERSION = "osm6"
 ATTRIBUTION = "© OpenStreetMap contributors (ODbL). https://www.openstreetmap.org/copyright"
 
 

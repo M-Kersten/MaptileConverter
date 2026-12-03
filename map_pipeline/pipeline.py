@@ -123,6 +123,7 @@ from src.structures import (  # noqa: E402
 from src.waterworks import fetch_waterworks  # noqa: E402
 from src.doors import door_meshes  # noqa: E402
 from src.landmarks import fetch_landmarks, landmark_meshes, save_landmarks  # noqa: E402
+from src.solar import solar_meshes  # noqa: E402
 from src.surfaces import (  # noqa: E402
     CLASS_NAMES,
     SurfaceSet,
@@ -938,6 +939,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     want_usage = bool(config.usage["enabled"])
     want_vehicles = bool(config.vehicles["cars"] or config.vehicles["boats"])
     want_rails = bool(config.rails["enabled"])
+    want_solar = bool(config.structures.get("solar_panels", True))
     want_structures = bool(
         config.structures["bridges"] or config.structures["tunnels"]
     )
@@ -1065,7 +1067,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         # floors are, and later the road paint and the lights. The same cached
         # tiles the street objects read. A failed read is empty.
         street_osm = None
-        if bool(config.facade.get("landmarks", True)) or want_traffic:
+        if bool(config.facade.get("landmarks", True)) or want_traffic or want_solar:
             street_osm = fetch_osm_ways(config.bbox.buffered(30.0), cache_dir=work_dir / "_osm")
         buildings = build_buildings(
             config.bbox,
@@ -1091,6 +1093,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         landmark_file = None
         shapes = landmark_meshes(buildings, landmarks, terrain)
         shapes.update(door_meshes(buildings, osm=street_osm, terrain=terrain))
+        # The solar panels OpenStreetMap maps, in the parks and on the roofs.
+        if want_solar and street_osm:
+            solar, buildings.solar_stats = solar_meshes(street_osm, buildings, terrain, config.bbox)
+            shapes.update(solar)
         if shapes:
             landmark_file = save_landmarks(shapes, work_dir / "landmarks.npz")
 

@@ -722,6 +722,7 @@ src/waterworks.py  the water boards' bridges, locks and weirs, and their geometr
 src/landmarks.py   TOP10NL types, rijksmonumenten, windmill sails, wind turbines
 src/kinds.py       what kind of building each is, from OSM, TOP10NL, the monuments and the BAG
 src/doors.py       a door to every closed building, on the wall that faces its road
+src/solar.py       solar parks as tables on posts, and the arrays on the roofs, from OSM
 src/vehicles.py    cars in the parking bays, boats between the mooring posts
 src/rails.py       railway, tram and metro track from BGT spoor
 src/structures.py  bridge decks and piers, and tunnels below ground
@@ -809,7 +810,7 @@ outliner and an empty that everything in it hangs from:
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
 | `Street furniture`, `Barriers`, `Vehicles`, `Rail`, `Structures` | as named; in the layered style `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
 | `Traffic` | `TrafficLights`, `RoadMarkings`, `RoadSymbols` and `StreetCovers` |
-| `Landmarks` | `WindmillSails` and `WindTurbines` |
+| `Landmarks` | `WindmillSails`, `WindTurbines`, `SolarPanels` and `SolarPosts` |
 | `Collision` | the physics proxies, hidden; see [Collision shapes](#collision-shapes) |
 
 **Trees are instances.** Ten thousand trees share twelve meshes: three kinds,
@@ -2713,6 +2714,32 @@ south-westerly, sized to the body 3DBAG has. Every wind turbine in RIVM's
 register gets a tower to its registered hub height and a three-bladed rotor of
 its registered diameter. They are in the `Landmarks` collection, as
 `WindmillSails` and `WindTurbines`.
+
+**Solar panels** come from OpenStreetMap (`src/solar.py`). From the aerial a
+solar park is a field painted dark blue, flat from any angle but straight
+down; OSM maps the parks, and in the Netherlands mostly row by row:
+
+* **A mapped row** (`power=generator`, `generator:source=solar`, no wider than
+  12 m) is one table on posts. Its shape says which kind: a row running
+  east-west is tilted 20 degrees to the south, low edge 0.8 m, top at most
+  3.2 m; a row running north-south is an east-west tent, two panels at 10
+  degrees on a ridge down the middle. Heights are above the surveyed ground
+  under each corner, and a long row is cut every 20 m so it follows the field.
+* **A park with only its fence mapped** (`power=plant`, `plant:source=solar`,
+  no rows inside), or a generator area too wide to be a row, is filled with
+  south-facing rows of our own: 3.8 m deep, every 6 m, 4 m inside the fence,
+  laid only where a row's whole depth fits.
+* **A roof array** (`generator:location=roof`, or a solar generator over a
+  3DBAG building) lies 15 cm above the roof 3DBAG measured, in 2 m cells that
+  bend over a ridge where the array crosses one.
+
+Zonnepark Cothen (13.9 MW, 129 rows mapped, each 4.25 m by about 140 m) comes
+out as 11,000 panel and 68,000 post triangles. A row is kept by the model whose
+area its middle is in. What OSM does not map stays as the aerial shows it: a
+roof with panels nobody mapped keeps them in its photo only. Parks drawn as
+multipolygon relations are not read, since the OSM tiles keep ways only.
+They are in the `Landmarks` collection, as `SolarPanels` (dark glass) and
+`SolarPosts`. `structures.solar_panels: false` leaves them out.
 
 ## Building function
 

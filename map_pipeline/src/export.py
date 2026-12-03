@@ -385,7 +385,7 @@ def write_scene_description(
             if traffic_texture is not None
             else {}
         ),
-        # Windmill sails and wind turbines, as triangles.
+        # Windmill sails, wind turbines, doors and solar panels, as triangles.
         "landmarks": {"file": landmark_file.name} if landmark_file is not None else {},
         # Barriers share the furniture atlas, so they are gated on the same
         # texture existing rather than on one of their own.

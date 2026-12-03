@@ -3350,6 +3350,9 @@ LANDMARK_OBJECTS = {
     # npz key: object name, plain material
     "sails": ("WindmillSails", ("Wieken", (0.12, 0.09, 0.07), 0.8)),
     "turbines": ("WindTurbines", ("Windturbine", (0.86, 0.87, 0.88), 0.4)),
+    # Solar panels (src/solar.py): dark glass, and galvanised posts.
+    "solar_panels": ("SolarPanels", ("Zonnepaneel", (0.025, 0.035, 0.07), 0.15)),
+    "solar_posts": ("SolarPosts", ("Zonnepaneelpaal", (0.55, 0.57, 0.58), 0.5)),
 }
 # The doors of sheds, barns and kiosks (src/doors.py): part of the buildings.
 DOOR_OBJECTS = {

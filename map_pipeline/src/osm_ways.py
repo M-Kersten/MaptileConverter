@@ -47,8 +47,9 @@ NODE_KEYS = (
 )
 
 # Ways that are not roads but are street detail: a bicycle parking drawn as
-# an area, a planter. Everything else -- buildings above all, four fifths of a
-# city download -- is the registers' business and is dropped.
+# an area, a planter, and the solar panels (`solar.is_solar`). Everything
+# else -- buildings above all, four fifths of a city download -- is the
+# registers' business and is dropped.
 AREA_TAGS = {
     "amenity": {"bicycle_parking"},
     "man_made": {"planter"},
@@ -68,6 +69,10 @@ def keep_way(tags: dict) -> bool:
     if "highway" in tags:
         return True
     if telling_building(tags):
+        return True
+    from .solar import is_solar
+
+    if is_solar(tags):
         return True
     return any(tags.get(key) in values for key, values in AREA_TAGS.items())
 

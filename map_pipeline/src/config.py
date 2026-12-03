@@ -584,6 +584,10 @@ DEFAULTS: dict[str, Any] = {
         # The water boards' register of bridges, locks and weirs: a bridge's
         # clearance over the water, and the locks' gates and weirs' crests.
         "water_boards": True,
+        # The solar panels OpenStreetMap maps: rows in the parks as tables on
+        # posts, parks with only a fence filled with rows, and the arrays on
+        # the roofs (src/solar.py).
+        "solar_panels": True,
         # Used only when the surface model has no reading over a deck, which is
         # rare. A Dutch road bridge clears what it crosses by about this much.
         "fallback_clearance_m": 5.0,
