@@ -16,6 +16,7 @@
     --bg-100: #06202a;
     --bg-200: #0b2c38;
     --bg-300: #113542;
+    --bg-hover: #143d4c;         /* a filled button under the pointer, one step up from its ground */
     --glass: rgba(6, 32, 42, 0.9);
     --glass-deep: rgba(4, 22, 29, 0.95);
     --text-primary: #ffffff;
@@ -24,6 +25,7 @@
     --text-subtle: #5b7a8b;
     --signal: #ca6302;
     --signal-bright: #e8871e;
+    --signal-deep: #b35702;      /* hover and press on orange: white on it stays above 4.5:1 */
     --on-signal-bright: #031319;
     --line: #173c4a;
     --line-control: #5b7a8b;
@@ -35,7 +37,6 @@
     --radius-md: 8px;
     --radius-lg: 12px;
     --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.35);
-    --shadow-signal-glow: 0 0 0 1px rgba(232, 135, 30, 0.6), 0 0 18px rgba(202, 99, 2, 0.45);
     --font-heading: "Rijksoverheid Sans Heading", "Fira Sans", "Segoe UI", system-ui, sans-serif;
     --font-text: "Rijksoverheid Sans Text", "Fira Sans", "Segoe UI", system-ui, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -63,7 +64,7 @@
   .appbar .tabs { margin-right: auto; }
   .tabs { display: inline-flex; gap: 2px; padding: 4px; border-radius: 999px;
           background: var(--bg-000); box-shadow: inset 0 0 0 1px var(--line); }
-  .tab { display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer; padding: 8px 18px;
+  .tab { display: inline-flex; align-items: center; gap: 8px; border: 0; cursor: pointer; padding: 8px 18px; white-space: nowrap;
          border-radius: 999px; background: transparent; color: var(--text-muted);
          font: 600 15px/20px var(--font-text); transition: color .15s, background .15s; }
   .tab:hover { color: var(--text-primary); }
@@ -88,12 +89,16 @@
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px;
          min-height: 40px; padding: 0 16px; border-radius: var(--radius-md);
          border: 1px solid transparent; background: var(--bg-200); color: var(--text-primary);
-         font-size: 16px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-  .btn:hover:not(:disabled) { background: #143d4c; }
+         font-size: 16px; font-weight: 700; cursor: pointer; white-space: nowrap;
+         transition: background-color .15s, border-color .15s, color .15s, transform 80ms; }
+  /* Hover steps the fill one shade; a press sinks the button a pixel. */
+  .btn:hover:not(:disabled) { background: var(--bg-hover); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled { background: var(--bg-200); color: var(--text-subtle); cursor: not-allowed; box-shadow: none; }
   .btn.primary { background: var(--signal); font-size: 19px; min-height: 48px; padding: 0 24px; }
-  .btn.primary:hover:not(:disabled) { background: var(--signal); box-shadow: var(--shadow-signal-glow); }
+  .btn.primary:hover:not(:disabled) { background: var(--signal-deep); }
   .btn.outline { background: transparent; border-color: var(--line-control); }
+  .btn.outline:hover:not(:disabled) { background: var(--bg-200); border-color: var(--text-muted); }
   .btn.ghost { background: transparent; }
   .btn.ghost:hover:not(:disabled) { background: var(--bg-200); }
   .btn.icon { width: 40px; padding: 0; }
@@ -114,20 +119,24 @@
   .seg input:checked + span { background: var(--bg-200); color: var(--text-primary); }
   .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
 
-  /* Switch: a checkbox drawn as a toggle; on is the accent orange. */
+  /* Switch: a checkbox drawn as a toggle. On is a light track: a list of
+     switches stays calm, and orange is left for what moves you forward. */
   .switch { appearance: none; -webkit-appearance: none; width: 40px; height: 22px; flex: none;
             border-radius: 999px; background: var(--bg-000); border: 1px solid var(--line-control);
-            position: relative; cursor: pointer; margin: 0; transition: background 140ms; }
+            position: relative; cursor: pointer; margin: 0; transition: background-color 140ms, border-color 140ms; }
   .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-                   border-radius: 999px; background: var(--text-muted); transition: transform 140ms; }
-  .switch:checked { background: var(--signal-bright); border-color: var(--signal-bright); }
-  .switch:checked::after { transform: translateX(18px); background: var(--on-signal-bright); }
+                   border-radius: 999px; background: var(--text-muted); transition: transform 140ms cubic-bezier(.2, 0, 0, 1); }
+  .switch:hover:not(:disabled) { border-color: var(--text-muted); }
+  .switch:checked { background: var(--text-secondary); border-color: var(--text-secondary); }
+  .switch:checked::after { transform: translateX(18px); background: var(--bg-000); }
   .switch:disabled { opacity: .45; cursor: not-allowed; }
 
   .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-control);
              border-radius: var(--radius-sm); background: var(--bg-000); }
-  .stepper button { width: 34px; height: 38px; border: 0; background: transparent; color: var(--text-primary);
-                    cursor: pointer; font-size: 18px; }
+  .stepper button { display: grid; place-items: center; width: 34px; height: 38px; border: 0; background: transparent;
+                    color: var(--text-primary); cursor: pointer; border-radius: var(--radius-xs); transition: background-color .15s; }
+  .stepper button svg { width: 16px; height: 16px; }
+  .stepper button:hover { background: var(--bg-200); }
   .stepper input { width: 72px; height: 38px; border: 0; background: transparent; text-align: center;
                    color: var(--text-secondary); font-size: 15px; font-variant-numeric: lining-nums tabular-nums; }
   .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
@@ -154,13 +163,19 @@
     .topbar .brand .tagline { display: none; }
     .tab { padding: 6px 14px; font-size: 14px; }
     #topNav .brand .wordmark { display: none; }
-    #searchCard { top: 76px; }
   }
   .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; }
   .title { display: flex; flex-direction: column; gap: 2px; }
   .title h1 { font-family: var(--font-heading); font-size: 28px; line-height: 36px; }
   .head .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-  #modelFilter { width: 260px; }
+  /* The search stands as tall as the button beside it. */
+  #modelFilter { width: 260px; height: 48px; font-size: 16px; }
+  @media (max-width: 700px) {
+    .head .actions { width: 100%; }
+    #modelFilter { flex: 1 1 180px; width: auto; }
+    #newArea { flex: 1 1 auto; }
+  }
+  #modelsCredit { margin-top: -8px; }
 
   .run { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 24px;
          background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-lg); }
@@ -170,10 +185,12 @@
   .run h2 { font-size: 20px; line-height: 26px; }
   .run .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
   .pbar { height: 8px; border-radius: 999px; background: var(--bg-000); overflow: hidden; }
-  .pfill { height: 100%; width: 0; background: var(--signal); border-radius: 999px; transition: width 360ms cubic-bezier(.4,0,.2,1); }
+  /* The fill is scaled, not resized: --p (0 to 1) is set by the page. */
+  .pfill { height: 100%; width: 100%; background: var(--signal); transform: scaleX(var(--p, 0)); transform-origin: left;
+           transition: transform 360ms cubic-bezier(.4,0,.2,1); }
   .pfill.done { background: var(--success); }
   .pfill.fail { background: var(--danger); }
-  .pfill.indeterminate { width: 30% !important; animation: slide 1.4s linear infinite; }
+  .pfill.indeterminate { width: 30%; transform: none; animation: slide 1.4s linear infinite; }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
   .prow { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px; color: var(--text-muted); }
   .prow #pstage { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -190,7 +207,11 @@
                    padding: 4px 10px; border-radius: 999px; background: var(--glass-deep); color: var(--text-primary);
                    font-size: 13px; line-height: 18px; font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
   .shotbtn .chip svg { width: 16px; height: 16px; }
-  .shotbtn:hover .chip, .shotbtn:focus-visible .chip { background: var(--signal); box-shadow: var(--shadow-signal-glow); }
+  .shotbtn:hover .chip, .shotbtn:focus-visible .chip { background: var(--signal-deep); box-shadow: 0 0 0 1px var(--signal-deep); }
+  /* The picture is the way into 3D: it leans in a little under the pointer. */
+  .card .shotbtn { overflow: hidden; }
+  .shotbtn .shot { transition: transform .3s cubic-bezier(.2, 0, 0, 1); }
+  .shotbtn:hover .shot { transform: scale(1.025); }
   .shotbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .card .noimg { display: grid; place-items: center; color: var(--text-muted); font-size: 14px; }
   .card .body { display: flex; flex-direction: column; gap: 6px; padding: 16px; flex: 1 1 auto; }
@@ -218,33 +239,43 @@
   #selLabel { position: absolute; left: -2px; top: -28px; padding: 3px 8px; border-radius: var(--radius-xs);
               background: var(--signal-bright); color: var(--on-signal-bright); font-size: 12px; line-height: 16px;
               font-weight: 700; white-space: nowrap; }
-  #zoomUI { position: absolute; left: 16px; bottom: 232px; display: flex; flex-direction: column; gap: 4px; padding: 4px;
+  /* The two bars are measured (--nav-h, --bar-h, set by the page), so what
+     floats between them stays clear of both at any width and whatever the
+     build bar holds. */
+  #viewBuild { --nav-h: 60px; --bar-h: 160px; --clear-top: calc(32px + var(--nav-h)); }
+  /* Zoom, position and the photo's credit: one column above the build bar. */
+  .mapdock { position: absolute; left: 16px; bottom: calc(var(--bar-h) + 32px); display: flex; flex-direction: column;
+             align-items: flex-start; gap: 6px; }
+  #zoomUI { display: flex; flex-direction: column; gap: 4px; padding: 4px;
             background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius-md); }
-  #zoomUI button { width: 36px; height: 36px; border: 0; background: transparent; color: var(--text-primary);
-                   font-size: 20px; cursor: pointer; border-radius: var(--radius-sm); }
+  #zoomUI button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; background: transparent;
+                   color: var(--text-primary); cursor: pointer; border-radius: var(--radius-sm); transition: background .15s; }
+  #zoomUI button svg { width: 18px; height: 18px; }
   #zoomUI button:hover { background: var(--bg-200); }
-  #mapUI { position: absolute; left: 16px; bottom: 202px; font: 12px/16px var(--mono); color: var(--text-muted);
+  #zoomUI button:active { background: var(--bg-300); }
+  #mapUI { font: 12px/16px var(--mono); color: var(--text-muted);
            background: rgba(3, 19, 25, .7); padding: 2px 6px; border-radius: var(--radius-xs); }
-  .attrib { position: absolute; left: 16px; bottom: 180px; font-size: 12px; line-height: 16px; color: var(--text-muted);
+  .attrib { font-size: 12px; line-height: 16px; color: var(--text-muted);
             background: rgba(3, 19, 25, .7); padding: 2px 6px; border-radius: var(--radius-xs); }
 
   .float { position: absolute; background: var(--glass); border: 1px solid var(--line);
            border-radius: var(--radius-lg); box-shadow: var(--shadow-panel); }
-  #searchCard { top: 92px; left: 16px; width: 400px; max-width: calc(100% - 32px); padding: 20px;
+  #searchCard { top: var(--clear-top); left: 16px; width: 400px; max-width: calc(100% - 32px); padding: 20px;
                 display: flex; flex-direction: column; gap: 12px; }
   #searchCard .title h1 { font-size: 24px; line-height: 30px; }
   #searchWrap { position: relative; }
   #results { position: absolute; left: 0; right: 0; top: 44px; z-index: 10; display: none; max-height: 320px; overflow: auto;
              background: var(--bg-000); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-panel); }
-  #results div { padding: 8px 12px; cursor: pointer; font-size: 15px; line-height: 20px; }
-  #results div:hover { background: var(--bg-200); }
-  #results .t { color: var(--text-muted); font-size: 12px; line-height: 16px; padding: 0; }
+  #results [role="option"] { padding: 8px 12px; cursor: pointer; font-size: 15px; line-height: 20px; }
+  #results [role="option"]:hover, #results [aria-selected="true"] { background: var(--bg-200); }
+  #results .t { display: block; color: var(--text-muted); font-size: 12px; line-height: 16px; }
   #topNav { top: 16px; left: 16px; right: 16px; padding: 8px 8px 8px 12px; gap: 8px 24px; }
   #topNav .brand { gap: 12px; }
   #topNav .brand img { border-radius: 10px; }
   #topNav .brand .name { font-size: 22px; line-height: 28px; }
 
-  #layers { top: 92px; right: 16px; width: 340px; max-width: calc(100% - 32px); max-height: calc(100% - 290px);
+  #layers { top: var(--clear-top); right: 16px; width: 340px; max-width: calc(100% - 32px);
+            max-height: calc(100% - var(--nav-h) - var(--bar-h) - 64px);
             overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
   .lhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .lhead .overline { display: flex; align-items: center; gap: 6px; }
@@ -273,7 +304,7 @@
   .pmark .ray { position: absolute; left: 5px; top: -22px; width: 2px; height: 22px; background: #fff;
     transform-origin: 1px 29px; box-shadow: 0 0 3px rgba(0,0,0,.6); }
   .pmark.pinned { background: #3ddc97; }
-  #mapHint { position: absolute; left: 50%; top: 92px; transform: translateX(-50%); padding: 10px 16px;
+  #mapHint { position: absolute; left: 50%; top: var(--clear-top); transform: translateX(-50%); padding: 10px 16px;
     font-size: 14px; z-index: 5; }
   .subopt { padding: 0 0 8px 22px; border: 0; font-size: 13px; }
   .subopt label { color: var(--text-secondary); }
@@ -308,11 +339,39 @@
   .warn { color: var(--signal-bright) !important; }
   .err { padding: 10px 14px; border-radius: var(--radius-md); background: rgba(242, 109, 109, .12);
          border: 1px solid var(--danger); color: var(--text-primary); font-size: 14px; line-height: 20px; }
+  #barMore { display: none; }
+  #barMore svg { transition: transform .2s cubic-bezier(.2, 0, 0, 1); }
+  #barMore[aria-expanded="true"] svg { transform: rotate(180deg); }
   @media (min-width: 901px) { #toggleLayers { display: none; } }
   @media (max-width: 900px) {
-    #layers { top: auto; bottom: 16px; max-height: 40%; display: none; }
+    /* The layers open over the map on demand, above the build bar. */
+    #layers { top: auto; bottom: calc(var(--bar-h) + 32px); display: none;
+              max-height: calc(100% - var(--nav-h) - var(--bar-h) - 64px); }
     #layers.shown { display: flex; }
-    #zoomUI { bottom: 384px; } #mapUI { bottom: 354px; } .attrib { bottom: 330px; }
+  }
+  /* Phone: the build bar is a sheet. Closed it holds what to press and what it
+     costs; Instellingen opens the choices above it. */
+  @media (max-width: 700px) {
+    #topNav { flex-wrap: nowrap; padding: 6px; gap: 6px; }
+    #topNav .brand img { width: 36px; height: 36px; }
+    #topNav .tab { padding: 6px 12px; }
+    #toggleLayers { width: 40px; padding: 0; }
+    #toggleLayers .label { display: none; }
+    #searchCard { padding: 12px; gap: 8px; }
+    #searchCard .title, #searchCard > p { display: none; }
+    #buildBar { bottom: 12px; max-width: calc(100% - 24px); padding: 12px;
+                max-height: calc(100% - var(--nav-h) - 40px); overflow: auto; }
+    #buildBar:not(.open) .barrow > :not(.grow), #buildBar:not(.open) .notes { display: none; }
+    .barrow .grow { flex-basis: 100%; display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; }
+    .barrow .est { align-items: flex-start; text-align: left; }
+    #barMore { display: inline-flex; }
+    #run { grid-column: 1 / -1; width: 100%; }
+    .mapdock { left: 12px; bottom: calc(var(--bar-h) + 24px); }
+  }
+  /* Smallest phones: the Modellen tab is the way home, so the logo gives way. */
+  @media (max-width: 420px) {
+    #topNav .brand { display: none; }
+    #topNav { padding-left: 6px; }
   }
 
   /* ---------- 3D view ---------- */
@@ -323,7 +382,9 @@
   #viewerCanvas:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
   #viewerHead { top: 16px; left: 16px; max-width: calc(100% - 32px); padding: 8px 16px 8px 8px;
                 display: flex; align-items: center; gap: 12px; }
-  #viewerHead h1 { font-family: var(--font-heading); font-size: 20px; line-height: 26px; overflow-wrap: anywhere; }
+  #viewerHead > div { min-width: 0; }
+  #viewerHead h1 { font-family: var(--font-heading); font-size: 20px; line-height: 26px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #viewerTools { top: 16px; right: 16px; padding: 8px; display: flex; align-items: center; gap: 4px; }
   #viewerTools .help { margin: 0 8px; }
   #viewNorth svg { width: 26px; height: 26px; }
@@ -428,6 +489,24 @@
   .badge.run { background: var(--bg-200); color: var(--text-primary); }
   .badge.done { background: var(--success); color: var(--on-signal-bright); }
   .badge.fail { background: var(--danger); color: var(--on-signal-bright); }
+  /* The ask before a delete: small, the safe answer first, the red one last. */
+  dialog.confirm { width: min(460px, calc(100% - 32px)); }
+  .confirm .dbody { gap: 12px; }
+  .confirm h2 { font-family: var(--font-heading); font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+  .confirm p { color: var(--text-secondary); font-size: 15px; line-height: 22px; }
+  .confirm .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+  .btn.destroy { background: var(--danger); color: var(--on-signal-bright); }
+  .btn.destroy:hover:not(:disabled) { background: #f58585; }
+
+  /* Reduced motion: nothing slides, pulses or travels. State still shows,
+     as colour and as a still bar. */
+  @media (prefers-reduced-motion: reduce) {
+    .pfill { transition: none; }
+    .pfill.indeterminate { animation: none; width: 100%; opacity: .5; }
+    .dot.checking { animation: none; opacity: .5; }
+    .switch, .switch::after, #barMore svg, #viewerHint { transition: none; }
+    .btn:active:not(:disabled), .shotbtn:hover .shot { transform: none; }
+  }
 </style>
 </head>
 <body>
@@ -512,6 +591,7 @@
     </div>
 
     <ul class="grid" id="modelGrid" aria-label="Gebouwde modellen"></ul>
+    <p class="muted caption" id="modelsCredit" hidden>Luchtfoto's &copy; PDOK / Beeldmateriaal (CC BY 4.0)</p>
     <div class="empty" id="modelsEmpty" hidden>
       <p>Nog geen modellen. Kies een plek op de kaart en bouw je eerste model.</p>
       <button class="btn" id="emptyNew">Gebied kiezen</button>
@@ -529,12 +609,14 @@
     <canvas id="mlyCanvas"></canvas>
     <div id="marks"></div>
     <div class="float" id="mapHint" hidden></div>
-    <div id="zoomUI">
-      <button id="zin" aria-label="Inzoomen">+</button>
-      <button id="zout" aria-label="Uitzoomen">&minus;</button>
+    <div class="mapdock">
+      <div id="zoomUI">
+        <button id="zin" aria-label="Inzoomen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="zout" aria-label="Uitzoomen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      </div>
+      <div id="mapUI"></div>
+      <div class="attrib">Luchtfoto &copy; PDOK / Beeldmateriaal (CC BY 4.0)</div>
     </div>
-    <div id="mapUI"></div>
-    <div class="attrib">Luchtfoto &copy; PDOK / Beeldmateriaal (CC BY 4.0)</div>
   </div>
 
   <div class="float" id="searchCard">
@@ -547,8 +629,9 @@
         data-tip="Typ een plaats, straat, postcode of bekend gebouw: <b>Domtoren Utrecht</b>, <b>Delft</b>, <b>3011 AA</b>. Kies een resultaat en het vierkant springt erheen en krijgt die naam.">?</span>
     </label>
     <div id="searchWrap">
-      <input id="q" class="field" placeholder="Domtoren Utrecht, Delft, 3011 AA&hellip;" autocomplete="off">
-      <div id="results"></div>
+      <input id="q" class="field" placeholder="Domtoren Utrecht, Delft, 3011 AA&hellip;" autocomplete="off"
+        role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="results">
+      <div id="results" role="listbox" aria-label="Gevonden plaatsen"></div>
     </div>
     <p class="muted small">Of werk op de kaart: klik om het vierkant te verplaatsen, sleep om te schuiven, scroll om te zoomen.</p>
   </div>
@@ -562,7 +645,10 @@
       <button class="tab" id="backToModels">Modellen <span class="count" id="navCount2"></span></button>
       <button class="tab" aria-current="page">Nieuw gebied</button>
     </nav>
-    <button class="btn ghost" id="toggleLayers" aria-controls="layers">Lagen</button>
+    <button class="btn ghost" id="toggleLayers" aria-controls="layers" aria-expanded="false" aria-label="Lagen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>
+      <span class="label">Lagen</span>
+    </button>
     <button class="btn ghost icon" id="openAbout" aria-label="Wat je krijgt en hoe je het opent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg></button>
   </header>
 
@@ -626,10 +712,10 @@
             data-tip="Hoe breed het vierkant is, in meters. <b>1000 m</b> is een vierkante kilometer, waar dit gereedschap op is afgesteld. Groter duurt langer en geeft zwaardere bestanden, en niet zachtjes: twee keer zo breed is ongeveer vier keer het werk.">?</span>
         </label>
         <div class="stepper">
-          <button id="sizeDown" aria-label="Smaller">&minus;</button>
+          <button id="sizeDown" aria-label="Smaller"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
           <input id="size" type="number" value="1000" min="200" max="4000" step="50" aria-label="Breedte in meters">
           <span class="unit">m</span>
-          <button id="sizeUp" aria-label="Breder">+</button>
+          <button id="sizeUp" aria-label="Breder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
       </div>
       <div>
@@ -668,6 +754,10 @@
           <span id="estimate"></span>
           <span class="muted caption" id="buildSummary"></span>
         </div>
+        <button class="btn outline" id="barMore" aria-expanded="false" aria-controls="buildBar">
+          Instellingen
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
         <button class="btn primary" id="run">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
           <span id="runLabel">Model bouwen</span>
@@ -866,6 +956,19 @@
   </div>
 </dialog>
 
+<!-- Asked before anything is thrown away. Filled by askConfirm(). -->
+<dialog id="confirmDialog" class="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+  <div class="dbody">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="err" id="confirmError" hidden></div>
+    <div class="buttons">
+      <button class="btn ghost" id="confirmCancel">Annuleren</button>
+      <button class="btn destroy" id="confirmOk"></button>
+    </div>
+  </div>
+</dialog>
+
 <div id="tipbox" role="tooltip"></div>
 
 <script>
@@ -887,6 +990,9 @@
 --------------------------------------------------------------------------- */
 const TOP_X = -285401.92, TOP_Y = 903401.92, TILE = 256;
 const TILE_URL = "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:28992";
+// The same photo as one picture of any rectangle, for the cards of models
+// that have no rendered preview.
+const WMS_URL = "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0";
 const MIN_Z = 6, MAX_Z = 16;
 
 const res  = z => (12288000 / Math.pow(2, z)) * 0.00028;
@@ -924,25 +1030,52 @@ $("navNew").onclick = () => showBuild();
 $("openAboutTop").onclick = () => $("aboutDialog").showModal();
 $("emptyNew").onclick = () => showBuild();
 $("backToModels").onclick = () => showModels();
-$("toggleLayers").onclick = () => $("layers").classList.toggle("shown");
+$("toggleLayers").onclick = () => {
+  const shown = $("layers").classList.toggle("shown");
+  $("toggleLayers").setAttribute("aria-expanded", String(shown));
+};
+$("barMore").onclick = () => {
+  const open = $("buildBar").classList.toggle("open");
+  $("barMore").setAttribute("aria-expanded", String(open));
+};
 
 function viewport() { return { w: mapEl.clientWidth, h: mapEl.clientHeight }; }
 
-/* Centre on the selection and pick the zoom where it fills a comfortable part
-   of the view, above the build bar. */
-function fitToSelection(fraction = 0.6) {
+/* The bar along the top and the build bar along the bottom change height with
+   the width and with what they hold. Their heights go to CSS, so the panels and
+   the map's own controls float between them instead of under them. */
+const barWatch = new ResizeObserver(() => {
+  const nav = $("topNav").offsetHeight, bar = $("buildBar").offsetHeight;
+  if (!nav || !bar) return;                       // the view is hidden
+  $("viewBuild").style.setProperty("--nav-h", nav + "px");
+  $("viewBuild").style.setProperty("--bar-h", bar + "px");
+});
+barWatch.observe($("topNav"));
+barWatch.observe($("buildBar"));
+
+/* The band of map you can actually see: below the top bar, above the build bar. */
+function clearBand() {
   const { w, h } = viewport();
+  const top = 32 + $("topNav").offsetHeight;
+  const bottom = Math.max(top + 120, h - $("buildBar").offsetHeight - 32);
+  return { w, h, top, bottom };
+}
+
+/* Centre the selection in that band and pick the zoom where it fills a
+   comfortable part of it. */
+function fitToSelection(fraction = 0.85) {
+  const { w, h, top, bottom } = clearBand();
   if (!w || !h) return;
-  const budget = Math.min(w, h) * fraction;
+  const budget = Math.min(w - 32, bottom - top) * fraction;
   let best = MIN_Z;
   for (let z = MIN_Z; z <= MAX_Z; z++) {
     if (sel.size / res(z) <= budget) best = z; else break;
   }
   view.z = best;
   view.x = sel.x;
-  // Shifted down a little, so the square sits in the clear part of the map
-  // rather than behind the bar along the bottom.
-  view.y = sel.y - 70 * res(best);
+  // Screen y grows downwards and RD y upwards: to show the square above the
+  // middle of the window, the view's centre moves south of it.
+  view.y = sel.y + ((top + bottom) / 2 - h / 2) * res(best);
   render();
 }
 
@@ -1126,10 +1259,51 @@ async function postPhoto(route, body) {
   return r.ok;
 }
 
+/* Ask before throwing something away, in the page's own dialog. `run` does
+   the work and throws to say it failed; the dialog then stays open with the
+   reason, so the answer is never a second popup. Resolves true once done. */
+function askConfirm({ title, text, ok, run }) {
+  const dlg = $("confirmDialog"), okBtn = $("confirmOk"), error = $("confirmError");
+  $("confirmTitle").textContent = title;
+  $("confirmText").textContent = text;
+  okBtn.textContent = ok;
+  okBtn.disabled = false;
+  error.hidden = true;
+  return new Promise(resolve => {
+    const finish = result => { dlg.onclose = null; dlg.close(); resolve(result); };
+    $("confirmCancel").onclick = () => finish(false);
+    dlg.onclose = () => resolve(false);                  // Escape
+    dlg.oncancel = e => { if (okBtn.disabled) e.preventDefault(); };   // not mid-delete
+    okBtn.onclick = async () => {
+      okBtn.disabled = true;
+      try { await run(); finish(true); }
+      catch (err) {
+        error.textContent = err.message || String(err);
+        error.hidden = false;
+        okBtn.disabled = false;
+      }
+    };
+    dlg.showModal();
+    $("confirmCancel").focus();
+  });
+}
+
+async function postOrThrow(route, body) {
+  const r = await fetch(route, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `fout ${r.status}`);
+  return d;
+}
+
 async function deletePhoto(name) {
-  if (!confirm(`${name} weghalen?`)) return;
-  await postPhoto("/api/photos/delete", { name });
-  await loadOwnPhotos();
+  const done = await askConfirm({
+    title: `${name} weghalen?`,
+    text: `De foto gaat weg uit de foto's van "${areaName()}" en wordt bij het volgende model niet meer gebruikt.`,
+    ok: "Foto weghalen",
+    run: () => postOrThrow("/api/photos/delete", { area: areaName(), name }),
+  });
+  if (done) await loadOwnPhotos();
 }
 
 function startPlacing(name) {
@@ -1398,7 +1572,7 @@ function updateAreaPlain() {
 let drag = null;
 
 mapEl.addEventListener("pointerdown", e => {
-  if (e.target.closest("#zoomUI")) return;
+  if (e.target.closest(".mapdock")) return;
   mapEl.setPointerCapture(e.pointerId);
   drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: 0 };
   mapEl.classList.add("dragging");
@@ -1456,8 +1630,8 @@ function setSize(v) {
   updateQuality();
   // Refit only when the square has grown past the window, so a deliberate zoom
   // is not undone on every keystroke.
-  const { w, h } = viewport();
-  if (sel.size / res(view.z) > Math.min(w, h) * 0.95) fitToSelection();
+  const { w, top, bottom } = clearBand();
+  if (sel.size / res(view.z) > Math.min(w, bottom - top) * 0.95) fitToSelection();
   else render();
   refreshEstimate();
 }
@@ -1468,44 +1642,83 @@ $("sizeUp").onclick = () => setSize(sel.size + 250);
 window.addEventListener("resize", render);
 
 /* ---------- geocoder ---------- */
-let searchTimer = null;
+/* A combobox: type, then the arrow keys walk the places found and Enter takes
+   one (the first, if none was walked to). Escape closes the list. */
+let searchTimer = null, places = [], placeAt = -1;
 const resultsEl = $("results");
+
+function showResults(open) {
+  resultsEl.style.display = open ? "block" : "none";
+  $("q").setAttribute("aria-expanded", String(open));
+  if (!open) setActive(-1);
+}
+
+function setActive(i) {
+  placeAt = i;
+  resultsEl.querySelectorAll('[role="option"]').forEach((row, n) => {
+    row.setAttribute("aria-selected", String(n === i));
+    if (n === i) row.scrollIntoView({ block: "nearest" });
+  });
+  if (i >= 0) $("q").setAttribute("aria-activedescendant", `place-${i}`);
+  else $("q").removeAttribute("aria-activedescendant");
+}
+
+function pickPlace(item) {
+  sel.x = item.x;
+  sel.y = item.y;
+  showResults(false);
+  $("q").value = item.label;
+  $("name").value = slug(item.label);
+  loadOwnPhotos();
+  updateAreaPlain();
+  fitToSelection();
+}
 
 $("q").addEventListener("input", () => {
   clearTimeout(searchTimer);
   const term = $("q").value.trim();
-  if (term.length < 2) { resultsEl.style.display = "none"; return; }
+  if (term.length < 2) { places = []; showResults(false); return; }
   searchTimer = setTimeout(async () => {
     try {
       const r = await fetch("/api/geocode?q=" + encodeURIComponent(term));
       const data = await r.json();
+      places = data.results || [];
       resultsEl.innerHTML = "";
-      if (!data.results || !data.results.length) {
-        resultsEl.style.display = "none";
-        return;
-      }
-      for (const item of data.results) {
+      places.forEach((item, i) => {
         const row = document.createElement("div");
-        row.innerHTML = `${escapeHtml(item.label)}<div class="t">${escapeHtml(item.type)}</div>`;
-        row.onclick = () => {
-          sel.x = item.x;
-          sel.y = item.y;
-          resultsEl.style.display = "none";
-          $("q").value = item.label;
-          $("name").value = slug(item.label);
-          loadOwnPhotos();
-          updateAreaPlain();
-          fitToSelection();
-        };
+        row.id = `place-${i}`;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", "false");
+        row.innerHTML = `${escapeHtml(item.label)}<span class="t">${escapeHtml(item.type)}</span>`;
+        // mousedown, so the field keeps the focus while the list is clicked.
+        row.addEventListener("mousedown", e => { e.preventDefault(); pickPlace(item); });
         resultsEl.appendChild(row);
-      }
-      resultsEl.style.display = "block";
-    } catch { resultsEl.style.display = "none"; }
+      });
+      showResults(places.length > 0);
+    } catch { places = []; showResults(false); }
   }, 250);
 });
 
+$("q").addEventListener("keydown", e => {
+  const open = resultsEl.style.display === "block";
+  if (e.key === "ArrowDown" && places.length) {
+    e.preventDefault();
+    if (!open) showResults(true);
+    setActive((placeAt + 1) % places.length);
+  } else if (e.key === "ArrowUp" && open) {
+    e.preventDefault();
+    setActive(placeAt <= 0 ? places.length - 1 : placeAt - 1);
+  } else if (e.key === "Enter" && open && places.length) {
+    e.preventDefault();
+    pickPlace(places[Math.max(placeAt, 0)]);
+  } else if (e.key === "Escape" && open) {
+    e.preventDefault();
+    showResults(false);
+  }
+});
+
 document.addEventListener("click", e => {
-  if (!e.target.closest("#searchWrap")) resultsEl.style.display = "none";
+  if (!e.target.closest("#searchWrap")) showResults(false);
 });
 
 function slug(text) {
@@ -1817,13 +2030,39 @@ function areaMeta(a) {
     if (!isNaN(when)) parts.push(when.toLocaleString("nl-NL", {
       day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
   }
-  return parts.join(" · ");
+  // Each part kept whole on its line: a wrap falls between "1000 m" and the
+  // date, never inside either.
+  return parts.map(p => p.replace(/ /g, " ")).join(" · ");
 }
 
 function areaShot(a) {
   const shots = a.previews || [];
   const best = shots.find(p => /oblique/.test(p.name)) || shots[0];
-  return best ? best.url : null;
+  return best ? best.url : aerialShot(a);
+}
+
+/* Without a rendered preview: the aerial photo of the very square that was
+   built, a 16:9 band through its middle, at the card's own size. */
+function aerialShot(a) {
+  const b = a.metadata && a.metadata.bbox_rd;
+  if (!Array.isArray(b) || b.length !== 4) return null;
+  const [x0, y0, x1, y1] = b, mid = (y0 + y1) / 2, half = (x1 - x0) * 9 / 32;
+  const q = new URLSearchParams({
+    SERVICE: "WMS", VERSION: "1.3.0", REQUEST: "GetMap", LAYERS: "Actueel_orthoHR", STYLES: "",
+    CRS: "EPSG:28992", BBOX: [x0, mid - half, x1, mid + half].map(v => v.toFixed(1)).join(","),
+    WIDTH: "640", HEIGHT: "360", FORMAT: "image/jpeg",
+  });
+  return `${WMS_URL}?${q}`;
+}
+const isAerial = a => !(a.previews || []).length && !!aerialShot(a);
+
+/* A picture that cannot be fetched (no internet for the aerial) becomes the
+   plain "no picture" tile instead of a broken image. */
+function noPicture(img) {
+  const tile = document.createElement("div");
+  tile.className = `${img.className} noimg`;
+  tile.textContent = "Geen voorbeeldbeeld";
+  img.replaceWith(tile);
 }
 
 function checksLine(v) {
@@ -1869,14 +2108,16 @@ function renderAreas() {
 
   const grid = $("modelGrid");
   grid.innerHTML = "";
+  $("modelsCredit").hidden = !shown.some(isAerial);
   for (const a of shown) {
     const li = document.createElement("li");
     li.className = "card";
     const shot = areaShot(a);
     const checks = checksLine(a.validation);
     const viewable = can3d(a);
+    const what = isAerial(a) ? "Luchtfoto" : "Voorbeeldbeeld";
     const picture = shot
-      ? `<img class="shot" src="${shot}" alt="${viewable ? "" : `Voorbeeldbeeld van ${escapeHtml(a.name)}`}" loading="lazy">`
+      ? `<img class="shot" src="${escapeHtml(shot)}" alt="${viewable ? "" : `${what} van ${escapeHtml(a.name)}`}" loading="lazy">`
       : `<div class="shot noimg">Geen voorbeeldbeeld</div>`;
     li.innerHTML =
       // The picture opens the 3D view too; the button below is the way in
@@ -1890,13 +2131,13 @@ function renderAreas() {
          <span class="checks">${checks.ok === false ? ICON_FAIL : checks.ok ? ICON_OK : ""}${escapeHtml(checks.text)}</span>
          <div class="buttons">
            ${viewable ? `<button class="btn" data-3d aria-label="${escapeHtml(a.name)} in 3D bekijken">${ICON_CUBE}In 3D</button>` : ""}
-           <button class="btn${viewable ? " ghost" : ""}" data-open>Bekijken</button>
-           <button class="btn ghost" data-rebuild>Opnieuw bouwen</button>
+           <button class="btn${viewable ? " ghost" : ""}" data-open aria-label="${escapeHtml(a.name)} bekijken" title="Bestanden, controles en opnieuw bouwen">Bekijken</button>
          </div>
        </div>`;
     for (const button of li.querySelectorAll("[data-3d]")) button.onclick = () => open3d(a);
     li.querySelector("[data-open]").onclick = () => openModel(a);
-    li.querySelector("[data-rebuild]").onclick = () => rebuild(a);
+    const img = li.querySelector("img.shot");
+    if (img) img.onerror = () => noPicture(img);
     grid.appendChild(li);
   }
   if (areas.length && !shown.length) {
@@ -1936,21 +2177,21 @@ function rebuild(a) {
   showBuild();
 }
 $("rebuildModel").onclick = () => { if (openArea) rebuild(openArea); };
+$("runThumb").onerror = () => { $("runThumb").hidden = true; $("runNoThumb").hidden = false; };
 
 $("deleteModel").onclick = async () => {
   if (!openArea) return;
   const name = openArea.name;
-  if (!confirm(`${name} verwijderen?\n\nDe map output/${name}/ met het model en work/${name}/ ` +
-               "met de tussenbestanden gaan weg. Dit kan niet ongedaan worden.")) return;
-  try {
-    const r = await fetch("/api/delete", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }) });
-    const data = await r.json();
-    if (!r.ok) throw new Error(data.error || r.status);
-  } catch (err) {
-    alert(`${name} is niet verwijderd: ${err.message}`);
-    return;
-  }
+  const done = await askConfirm({
+    title: `${name} verwijderen?`,
+    text: `De map output/${name}/ met het model en work/${name}/ met de tussenbestanden gaan weg. ` +
+          "Dit kan niet ongedaan worden.",
+    ok: "Model verwijderen",
+    run: () => postOrThrow("/api/delete", { name }).catch(err => {
+      throw new Error(`${name} is niet verwijderd: ${err.message}`);
+    }),
+  });
+  if (!done) return;
   $("modelDialog").close();
   openArea = null;
   loadAreas();
@@ -2057,7 +2298,7 @@ function showProgress(data) {
   bar.classList.toggle("indeterminate", indeterminate);
   bar.classList.toggle("done", data.status === "done");
   bar.classList.toggle("fail", ["failed", "cancelled", "interrupted"].includes(data.status));
-  if (!indeterminate) bar.style.width = `${Math.round((data.fraction || 0) * 100)}%`;
+  if (!indeterminate) bar.style.setProperty("--p", Math.min(1, Math.max(0, data.fraction || 0)));
 
   const step = data.total_steps
     ? `Stap ${Math.min(data.step, data.total_steps)} van ${data.total_steps} · ` : "";
@@ -2550,7 +2791,7 @@ function status3d(title, text, { fraction = null, error = false } = {}) {
   $("viewerBar").hidden = error;
   const fill = $("viewerFill");
   fill.classList.toggle("indeterminate", fraction === null && !error);
-  if (fraction !== null) fill.style.width = `${Math.round(fraction * 100)}%`;
+  if (fraction !== null) fill.style.setProperty("--p", Math.min(1, Math.max(0, fraction)));
   $("viewerStatusButtons").hidden = !error;
 }
 
@@ -2587,6 +2828,7 @@ async function open3d(area, { push = true, retry = false, camera = null } = {}) 
   $("viewBuild").hidden = true;
   $("view3d").hidden = false;
   $("viewerTitle").textContent = area.name;
+  $("viewerTitle").title = area.name;
   $("viewerMeta").textContent = areaMeta(area);
   $("viewerInfo").hidden = true;
   $("viewerCoords").textContent = "";
