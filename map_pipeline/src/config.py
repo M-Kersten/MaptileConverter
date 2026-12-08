@@ -626,6 +626,10 @@ DEFAULTS: dict[str, Any] = {
     "usage": {
         # BAG building function, joined to 3DBAG on the building id.
         "enabled": True,
+        # And the addresses of the units in each building (src/addresses.py),
+        # shown when a building is clicked: one record per unit, about three
+        # times the records of the function alone.
+        "addresses": True,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,

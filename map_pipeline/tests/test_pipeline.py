@@ -14915,14 +14915,15 @@ class TestUIPage(unittest.TestCase):
 
     def test_every_property_a_model_carries_has_a_label(self):
         """What a click shows of a building or a tree. maptile_* are the
-        pipeline's own bookkeeping and stay out of it."""
+        pipeline's own bookkeeping and stay out of it; a property the page
+        names as null it leaves out on purpose."""
         source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
         carried = {
             key for key in re.findall(r'\b(?:obj|tree|terrain|water)\["(\w+)"\]\s*=', source)
             if not key.startswith("maptile_")
         }
         self.assertTrue(carried, "found no object properties; the pattern moved")
-        labelled = set(re.findall(r"^\s*(\w+): \[", re.search(
+        labelled = set(re.findall(r"^\s*(\w+): (?:\[|null)", re.search(
             r"const PROPERTY = \{(.*?)\n\};", self.html, re.S).group(1), re.M))
         self.assertEqual(carried - labelled, set())
 
@@ -16072,7 +16073,8 @@ class TestUnityPackage(unittest.TestCase):
         keys = self._constants("Runtime/TerreinLabProperties.cs")
         self.assertEqual(
             set(keys),
-            {"BagIdKey", "BuildYearKey", "HeightMKey", "KindKey", "DetectedKey",
+            {"BagIdKey", "BuildingNameKey", "AddressKey", "AddressCountKey", "OccupantsKey",
+             "BuildYearKey", "HeightMKey", "KindKey", "DetectedKey",
              "MaptileRoleKey", "MaptileGroundKey"},
         )
         process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
@@ -17434,6 +17436,88 @@ class TestBuildingKinds(unittest.TestCase):
         self.assertEqual(classify_archetype(mosque), ARCH_MOSQUE)
         self.assertEqual(kind_label(mosque), "moskee")
         self.assertEqual(corner.ground_kind, "hotel")
+        self.assertEqual(corner.occupants, [], "unnamed points are no one")
+
+    def test_openstreetmap_names_buildings_and_what_is_in_them(self):
+        from src.buildings import BuildingSet, occupants_label
+        from src.landmarks import apply_landmarks
+        from src.osm_ways import OsmData, OsmNode, OsmWay
+
+        house = self._building("NL.IMBAG.Pand.0344100000000001", 0, 0, 10, 10)
+        shop = self._building("NL.IMBAG.Pand.0344100000000002", 20, 0, 40, 10)
+        block = self._building("NL.IMBAG.Pand.0344100000000003", 50, 0, 70, 20)
+        market = self._building("NL.IMBAG.Pand.0344100000000004", 80, 0, 100, 20)
+        osm = OsmData(
+            buildings=[
+                # A name and nothing else is still a name.
+                OsmWay(1, np.zeros((0, 2)), (), {
+                    "building": "house", "ref:bag": "344100000000001", "name": "Huize Welgelegen"}),
+                # A bakery is in the building; the name is the bakery's.
+                OsmWay(2, np.zeros((0, 2)), (), {
+                    "building": "yes", "shop": "bakery", "ref:bag": "344100000000002",
+                    "name": "Bakkerij Bart"}),
+                # A supermarket is the building.
+                OsmWay(3, np.zeros((0, 2)), (), {
+                    "building": "retail", "shop": "supermarket", "ref:bag": "344100000000004",
+                    "name": "Albert Heijn"}),
+            ],
+            nodes=[OsmNode(10, (25.0, 5.0), {"shop": "chemist", "name": "Kruidvat"}),
+                   OsmNode(11, (26.0, 5.0), {"shop": "bakery", "name": "Bakkerij Bart"}),
+                   OsmNode(12, (55.0, 5.0), {"amenity": "cafe", "name": "De Gouden Leeuw"}),
+                   OsmNode(13, (56.0, 5.0), {"office": "lawyer", "name": "Mr. Jansen"}),
+                   OsmNode(14, (57.0, 5.0), {"shop": "books", "name": "Broese"}),
+                   OsmNode(15, (58.0, 5.0), {"craft": "tailor", "name": "Kleermakerij"}),
+                   OsmNode(16, (59.0, 5.0), {"highway": "street_lamp", "name": "lamp 4"}),
+                   OsmNode(17, (85.0, 5.0), {"shop": "supermarket", "name": "Albert Heijn"})],
+        )
+        stats = apply_landmarks(BuildingSet(buildings=[house, shop, block, market]), None, osm=osm)
+        self.assertEqual(house.landmark_name, "Huize Welgelegen")
+        self.assertEqual(shop.landmark_name, "", "a bakery does not name the building")
+        self.assertEqual(shop.occupants, ["Bakkerij Bart", "Kruidvat"], "once, however often it is mapped")
+        self.assertEqual((market.landmark_name, market.occupants), ("Albert Heijn", []))
+        self.assertEqual(stats["occupants"], 5)
+        self.assertEqual(occupants_label(block), "De Gouden Leeuw, Mr. Jansen, Broese +1")
+        self.assertEqual(occupants_label(house), "")
+
+    def test_the_bag_gives_each_building_its_address(self):
+        from src.addresses import Unit, format_address, format_postcode, parse_unit
+        from src.usage import UsageSet
+
+        panden, dam = parse_unit({
+            "openbare_ruimte": "Dam", "huisnummer": 1, "huisletter": "", "toevoeging": "",
+            "postcode": "1012JS", "woonplaats": "Amsterdam", "status": "Verblijfsobject in gebruik",
+            "pandidentificatie": "0363100012168052",
+        })
+        self.assertEqual(panden, ["0363100012168052"])
+        self.assertEqual(format_address([dam]), "Dam 1, 1012 JS Amsterdam")
+        self.assertEqual(format_postcode("3511AB"), "3511 AB")
+        self.assertEqual(format_postcode(""), "")
+        self.assertIsNone(parse_unit({"openbare_ruimte": "Dam", "huisnummer": 2,
+                                      "pandidentificatie": "1", "status": "Verblijfsobject ingetrokken"}))
+        self.assertIsNone(parse_unit({"openbare_ruimte": "Dam", "pandidentificatie": "1"}))
+        spread, _ = parse_unit({"openbare_ruimte": "Dam", "huisnummer": 3,
+                                "pandidentificatie": "0363100012168052, 0363100012168053"})
+        self.assertEqual(spread, ["0363100012168052", "0363100012168053"], "one unit, two buildings")
+
+        self.assertEqual(format_address([Unit("Oudegracht", 12, "A", "bis", "3511AB", "Utrecht")]),
+                         "Oudegracht 12A-bis, 3511 AB Utrecht")
+        flats = [Unit("Oudegracht", n, postcode="3511AB", place="Utrecht") for n in (30, 12, 14)]
+        corner = flats + [Unit("Lijnmarkt", 5, postcode="3511KE", place="Utrecht")]
+        self.assertEqual(format_address(flats), "Oudegracht 12–30 (3 adressen), 3511 AB Utrecht")
+        self.assertEqual(format_address(corner), "Oudegracht 12–30; Lijnmarkt 5 (4 adressen), Utrecht",
+                         "two postcodes: only the place")
+        stacked = [Unit("Dam", 7, addition=str(i), place="Amsterdam") for i in range(1, 4)]
+        self.assertEqual(format_address(stacked), "Dam 7 (3 adressen), Amsterdam")
+        many = [Unit(f"Straat {i}", 1, place="Utrecht") for i in range(5)]
+        self.assertEqual(format_address(many),
+                         "Straat 0 1; Straat 1 1; Straat 2 1; +2 straten (5 adressen), Utrecht")
+        border = [Unit("Grensweg", 1, place="Utrecht"), Unit("Grensweg", 2, place="Zeist")]
+        self.assertEqual(format_address(border), "Grensweg 1, Utrecht; Grensweg 2, Zeist (2 adressen)")
+        self.assertEqual(format_address([]), "")
+
+        usage = UsageSet(addresses={"0363100012168052": [dam]})
+        self.assertEqual(usage.addresses_for("NL.IMBAG.Pand.0363100012168052"), [dam])
+        self.assertEqual(usage.addresses_for("NL.IMBAG.Pand.1"), [])
 
     def test_osm_keeps_the_buildings_that_say_something(self):
         from src.osm_ways import parse_elements
@@ -17447,9 +17531,11 @@ class TestBuildingKinds(unittest.TestCase):
             {"type": "way", "id": 11, "nodes": [1, 2, 3, 1],
              "tags": {"building": "house", "ref:bag": "344100000000002"}},
             {"type": "way", "id": 12, "nodes": [1, 2, 3, 1], "tags": {"building": "church"}},
+            {"type": "way", "id": 13, "nodes": [1, 2, 3, 1],
+             "tags": {"building": "house", "ref:bag": "344100000000003", "name": "Huize Welgelegen"}},
         ]
         data = parse_elements(elements)
-        self.assertEqual([w.id for w in data.buildings], [10])
+        self.assertEqual([w.id for w in data.buildings], [10, 13], "a name says something")
 
     def test_buildings_with_nothing_in_them_are_sheds_garages_and_barns(self):
         from src.buildings import (

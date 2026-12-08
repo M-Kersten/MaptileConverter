@@ -7,7 +7,8 @@ namespace TerreinLab
 {
     /// <summary>
     /// The custom properties one object of a TerreinLab model carries, as Blender wrote them into
-    /// the FBX: <c>bag_id</c>, <c>build_year</c> and <c>height_m</c> on a building, <c>kind</c> on a
+    /// the FBX: <c>bag_id</c>, <c>address</c>, <c>building_name</c>, <c>build_year</c> and <c>height_m</c>
+    /// on a building, <c>kind</c> on a
     /// road, <c>height_m</c> and <c>detected</c> on a tree, <c>maptile_role</c> and
     /// <c>maptile_ground</c> on the pieces of ground.
     /// </summary>
@@ -35,6 +36,21 @@ namespace TerreinLab
     {
         /// <summary>The BAG building identifier, such as <c>NL.IMBAG.Pand.0344100000031316</c>.</summary>
         public const string BagIdKey = "bag_id";
+
+        /// <summary>What a building is called, from OpenStreetMap or TOP10NL, such as <c>Domkerk</c>.</summary>
+        public const string BuildingNameKey = "building_name";
+
+        /// <summary>
+        /// A building's address from the BAG: its one address, or each street's run of numbers with the
+        /// count, such as <c>Oudegracht 12–30 (14 adressen), 3511 AB Utrecht</c>.
+        /// </summary>
+        public const string AddressKey = "address";
+
+        /// <summary>How many addressed units the BAG has in a building.</summary>
+        public const string AddressCountKey = "address_count";
+
+        /// <summary>The named shops, cafes and offices OpenStreetMap places in a building.</summary>
+        public const string OccupantsKey = "occupants";
 
         /// <summary>The original construction year of a building, from 3DBAG.</summary>
         public const string BuildYearKey = "build_year";
@@ -76,6 +92,15 @@ namespace TerreinLab
 
         /// <summary>The BAG building identifier, or null when this is not a building.</summary>
         public string BagId => GetString(BagIdKey);
+
+        /// <summary>What a building is called, or null when no register names it.</summary>
+        public string BuildingName => GetString(BuildingNameKey);
+
+        /// <summary>A building's address, or null when the BAG has none for it.</summary>
+        public string Address => GetString(AddressKey);
+
+        /// <summary>The named shops, cafes and offices in a building, or null.</summary>
+        public string Occupants => GetString(OccupantsKey);
 
         /// <summary>The construction year of a building, or null when there is none.</summary>
         public int? BuildYear => TryGetInt(BuildYearKey, out int year) ? year : (int?)null;

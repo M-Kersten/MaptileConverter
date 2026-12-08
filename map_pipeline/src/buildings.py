@@ -74,7 +74,13 @@ class Building:
     # What TOP10NL or the monument register says the building is: "kerk",
     # "toren", "parkeerdak, parkeerdek, parkeergarage". Empty for most.
     landmark: str = ""
+    # What it is called: OpenStreetMap's name on its BAG id, or TOP10NL's.
     landmark_name: str = ""
+    # The names of the shops, cafes and offices OpenStreetMap places in it.
+    occupants: list = field(default_factory=list)
+    # Its address from the BAG (src/addresses.py) and how many units have one.
+    address: str = ""
+    address_count: int = 0
     # The rijksmonument number, when the building is one.
     monument: int | None = None
     monument_category: str = ""
@@ -1331,6 +1337,20 @@ def kind_label(building: Building) -> str:
     return _ARCHETYPE_LABELS.get(getattr(building, "archetype", None), "")
 
 
+# The names one label lists before it says how many more there are.
+MAX_OCCUPANTS = 3
+
+
+def occupants_label(building: Building) -> str:
+    """What is in a building, for whoever clicks on it: "Albert Heijn,
+    Kruidvat, HEMA +2"."""
+    names = list(getattr(building, "occupants", None) or [])
+    label = ", ".join(names[:MAX_OCCUPANTS])
+    if len(names) > MAX_OCCUPANTS:
+        label += f" +{len(names) - MAX_OCCUPANTS}"
+    return label
+
+
 def bay_height_for(building: Building, facade_cfg: dict) -> float:
     """Metres of wall one tile covers vertically, or 0 for one per storey."""
     name = ARCHETYPE_STYLE.get(building.archetype)
@@ -1520,11 +1540,23 @@ def save_buildings(
             [b.wall_height_m for b in buildings.buildings], dtype=np.float64
         ),
         floors=np.array([b.floors for b in buildings.buildings], dtype=np.int32),
-        # What the registers call it, and its rijksmonument number (0: none),
-        # for the Blender stage to carry onto the building's object.
+        # What the registers say it is and call it, what is in it, its address
+        # and its rijksmonument number (0: none), for the Blender stage to
+        # carry onto the building's object.
         landmark=np.array(
-            [getattr(b, "landmark_name", "") or getattr(b, "landmark", "")
-             for b in buildings.buildings], dtype="U64",
+            [getattr(b, "landmark", "") for b in buildings.buildings], dtype="U64",
+        ),
+        name=np.array(
+            [getattr(b, "landmark_name", "") for b in buildings.buildings], dtype="U64",
+        ),
+        occupants=np.array(
+            [occupants_label(b) for b in buildings.buildings], dtype="U128",
+        ),
+        address=np.array(
+            [getattr(b, "address", "") for b in buildings.buildings], dtype="U200",
+        ),
+        address_count=np.array(
+            [getattr(b, "address_count", 0) for b in buildings.buildings], dtype=np.int32,
         ),
         monument=np.array(
             [getattr(b, "monument", None) or 0 for b in buildings.buildings], dtype=np.int64
@@ -1658,10 +1690,18 @@ def build_buildings(
             if use is not None:
                 building.functions = use.groups
                 building.units = use.units
+            units = usage.addresses_for(building.identifier) if hasattr(usage, "addresses_for") else []
+            if units:
+                from .addresses import format_address
+
+                building.address = format_address(units)
+                building.address_count = len(units)
         LOG.info(
-            "matched BAG function to %d of %d buildings, %d of them with no units",
+            "matched BAG function to %d of %d buildings, %d of them with no units; "
+            "%d with an address",
             matched, len(result.buildings),
             sum(1 for b in result.buildings if b.units == 0),
+            sum(1 for b in result.buildings if b.address),
         )
 
     if landmarks or osm:

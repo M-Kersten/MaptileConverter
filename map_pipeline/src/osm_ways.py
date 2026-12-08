@@ -57,12 +57,12 @@ AREA_TAGS = {
 
 def telling_building(tags: dict) -> bool:
     """A building way worth keeping: joined to the BAG on ref:bag, and saying
-    more than "building=yes" (see `kinds.kind_from_osm`)."""
+    more than "building=yes" (see `kinds.kind_from_osm`) or with a name."""
     from .kinds import ground_kind_from_osm, kind_from_osm
 
     if "building" not in tags or "ref:bag" not in tags:
         return False
-    return bool(kind_from_osm(tags) or ground_kind_from_osm(tags))
+    return bool(tags.get("name") or kind_from_osm(tags) or ground_kind_from_osm(tags))
 
 
 def keep_way(tags: dict) -> bool:

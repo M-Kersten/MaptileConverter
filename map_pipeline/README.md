@@ -599,12 +599,15 @@ Other knobs worth knowing:
 | `vehicles.boat_occupancy` | `0.8` | The same for moorings. |
 | `rails.enabled` | `true` | Railway, tram and metro track from BGT `spoor`. |
 | `rails.step_m` | `4.0` | How far apart points along a track may get before the ground under it stops being followed. |
+| `rails.platforms` | `true` | Station platforms from BGT `kunstwerkdeel` type `perron`, built up to the rail beside them. See [Station platforms](#station-platforms). |
+| `rails.platform_above_rail_m` | `0.76` | How far a platform's top stands over the top of the rail: the Dutch standard. |
 | `structures.bridges` | `true` | Bridge decks and piers from BGT `overbruggingsdeel`, heights read off the AHN surface model. |
 | `structures.deck_thickness_m` | `0.8` | From a deck's top to its underside, edge beam included. The surface model sees only the top, so this is chosen. `0` is the old flat sheet. |
 | `structures.tunnels` | `true` | Tunnels from BGT `tunneldeel`: mouths read from the survey, the floor drawn between them. |
 | `structures.tunnel_water_depth_m` | `12.0` | The deepest the bed of the water over a tunnel is drawn. Nothing measures it; see below. |
 | `structures.tunnel_walls` | `true` | The tube: walls and a ceiling looking inward, and a headwall, cap and wing walls at each mouth. `false` leaves the floor alone. |
 | `usage.enabled` | `true` | BAG building function, deciding the ground storey. |
+| `usage.addresses` | `true` | Each building's address from the BAG units in it, shown when it is clicked. About three times the records of the function alone. |
 | `facade.floor_height_m` | `3.0` | Nominal storey height for the window grid. |
 | `facade.texture_px` | `512` | Pixels per storey tile. 512 over a 4 m tile is 128 px/m. |
 | `facade.normal_map` | `true` | Write a normal map beside each facade texture. |
@@ -730,10 +733,12 @@ src/doors.py       a door to every closed building, on the wall that faces its r
 src/solar.py       solar parks as tables on posts, and the arrays on the roofs, from OSM
 src/vehicles.py    cars in the parking bays, boats between the mooring posts
 src/rails.py       railway, tram and metro track from BGT spoor
+src/platforms.py   station platforms, built up to the rail beside them; the station track profile
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/passages.py    tunnels through buildings standing over a road or water
 src/tunnels.py     tunnel mouths read from the survey, the floor between them, the ground opened at each mouth
 src/usage.py       BAG building function, joined to 3DBAG on the building id
+src/addresses.py   BAG addresses per building, from the units in it
 src/export.py      metadata.json and the Blender scene description
 src/validate.py    the headless checks
 blender/process.py builds the scene, assigns materials, saves .blend, exports FBX
@@ -810,10 +815,11 @@ outliner and an empty that everything in it hangs from:
 | `Terrain Cutout` | layered style: the grass object |
 | `Terrain` | survey style: one object, the ground; its edges follow the outlines (see [Terrain](#terrain)) |
 | `Roads` | survey style: one object per street, junction and paving area (see [Roads](#roads)) |
-| `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `build_year`, `height_m` and `kind` as custom properties; `Doors`, `SteelDoors` and `DoorFrames` |
+| `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `address`, `building_name`, `occupants`, `build_year`, `height_m` and `kind` as custom properties (see [Addresses](#building-function) and [Names](#what-a-building-is)); `Doors`, `SteelDoors` and `DoorFrames` |
 | `Water` | water surfaces and beds |
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
 | `Street furniture`, `Barriers`, `Vehicles`, `Rail`, `Structures` | as named; in the layered style `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
+| `Perrons` | one object per station platform, `Perron_01` onwards from west to east, `maptile_role` `platform` (see [Station platforms](#station-platforms)) |
 | `Traffic` | `TrafficLights`, `RoadMarkings`, `RoadSymbols` and `StreetCovers` |
 | `Landmarks` | `WindmillSails`, `WindTurbines`, `SolarPanels` and `SolarPosts` |
 | `Collision` | the physics proxies, hidden; see [Collision shapes](#collision-shapes) |
@@ -948,9 +954,10 @@ the project alone. For a TerreinLab model it:
   and with instancing each shape is drawn in one batch. Marking the
   `Buildings` and `Roads` hierarchies *Static* is still yours to do;
 - **keeps the custom properties** of each object on a `TerreinLabProperties`
-  component: `bag_id`, `build_year` and `height_m` on a building, `kind` on a
-  road, `height_m` and `detected` on a tree, `maptile_role` on the pieces of
-  ground. The Inspector lists them, and scripts read them as `BagId`,
+  component: `bag_id`, `address`, `building_name`, `occupants`, `build_year`
+  and `height_m` on a building, `kind` on a road, `height_m` and `detected` on
+  a tree, `maptile_role` on the pieces of ground. The Inspector lists them, and
+  scripts read them as `BagId`, `Address`, `BuildingName`, `Occupants`,
   `BuildYear`, `HeightM`, `Kind`, `Detected` and `MaptileRole`;
 - **puts a `TerreinLabModel` component on the model's root**, holding the area
   name, `origin_rd` and `ground_z_offset_nap` from `metadata.json`, with
@@ -2837,9 +2844,17 @@ tables, chairs and a parasol each, in `Street furniture`.
 
 Every building carries its kind into the model in Dutch as the custom property
 `kind` ("kerk", "schuur of stal", "garageboxen"), every rijksmonument its
-number as `rijksmonument`, and a named landmark its name as `landmark`, next to
-`bag_id`, so a postprocessor can swap the Domtoren for a modelled one by name.
-A monument the BAG gives no year gets a historic wall.
+number as `rijksmonument`, and a building TOP10NL types its type as `landmark`
+("kerk", "toren"), next to `bag_id`, so a postprocessor can swap the Domtoren
+for a modelled one. A monument the BAG gives no year gets a historic wall.
+
+**Names.** A building OpenStreetMap names on its `ref:bag` carries that name as
+`building_name`; else the name TOP10NL gives a typed building. A name is the
+building's when OpenStreetMap says what the whole building is (a church, a
+school, a hotel, a supermarket); a building tagged only with a shop that sits
+in it, a bakery, gives the name to `occupants` instead. `occupants` lists the
+named shops, cafes, offices and hotels whose points lie inside the footprint,
+three of them and how many more: "De Gouden Leeuw, Mr. Jansen, Broese +1".
 
 **Windmills and wind turbines** are drawn from the registers too. A building
 whose kind is windmill gets four sails on its cap, facing the prevailing
@@ -2900,6 +2915,26 @@ street look as wrong as a blank wall along a shopping street, so only retail and
 public buildings get them; housing gets doors and windows. Where a building holds
 several uses, the most street-facing one wins — a shop under flats is a shop at
 street level.
+
+**Addresses** (`src/addresses.py`). A pand has no address of its own; its units
+do. The BAG's `verblijfsobject` layer carries each unit's street, number,
+postcode and place with the id of the pand it is in, so it is read over the
+area (30 m wider, for the units of a building the edge clips) and grouped on
+that id. A building gets one line as `address`, and the number of addressed
+units as `address_count`:
+
+| Units | `address` |
+|---|---|
+| one | `Dam 1, 1012 JS Amsterdam` |
+| a block on one street | `Oudegracht 12–30 (14 adressen), 3511 AB Utrecht` |
+| a corner, two postcodes | `Oudegracht 12–30; Lijnmarkt 5 (15 adressen), Utrecht` |
+
+The street with the most units comes first, at most three streets are named,
+and the postcode is only given when the units share one. Withdrawn and
+never-built units are left out. It is one record per unit, about three times
+the records of the pand layer (5,238 units against 1,693 buildings over a
+square kilometre of Utrecht centre); `usage.addresses: false` skips it, and a
+failed read costs the addresses only.
 
 ## Street photos
 

@@ -2506,6 +2506,10 @@ def build_buildings(
     years = data["build_year"] if "build_year" in data.files else None
     heights = data["height_m"] if "height_m" in data.files else None
     landmarks = data["landmark"] if "landmark" in data.files else None
+    names = data["name"] if "name" in data.files else None
+    occupants = data["occupants"] if "occupants" in data.files else None
+    addresses = data["address"] if "address" in data.files else None
+    address_counts = data["address_count"] if "address_count" in data.files else None
     monuments = data["monument"] if "monument" in data.files else None
     kind_labels = data["kind_label"] if "kind_label" in data.files else None
 
@@ -2548,12 +2552,22 @@ def build_buildings(
         # Carried into the FBX as user properties, where a Unity asset
         # postprocessor can read them.
         obj["bag_id"] = identifier
+        # What it is called, where it is and what is in it, for whoever
+        # clicks on it: OpenStreetMap or TOP10NL, the BAG's units, and the
+        # shops and offices OpenStreetMap places inside.
+        if names is not None and str(names[index]):
+            obj["building_name"] = str(names[index])
+        if addresses is not None and str(addresses[index]):
+            obj["address"] = str(addresses[index])
+            obj["address_count"] = int(address_counts[index])
+        if occupants is not None and str(occupants[index]):
+            obj["occupants"] = str(occupants[index])
         if years is not None:
             obj["build_year"] = int(years[index])
         if heights is not None:
             obj["height_m"] = round(float(heights[index]), 2)
-        # What the registers call it, and its rijksmonument number: a
-        # postprocessor can swap a named church for a modelled one by this.
+        # What TOP10NL types it as ("kerk", "toren"), and its rijksmonument
+        # number: a postprocessor can swap a church for a modelled one by this.
         if landmarks is not None and str(landmarks[index]):
             obj["landmark"] = str(landmarks[index])
         if monuments is not None and int(monuments[index]):

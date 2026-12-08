@@ -2743,8 +2743,15 @@ const LAYER_SUFFIX = {
 };
 /* What one object of a layer is called, where that says more than the layer. */
 const LAYER_ITEM = { "Buildings": "Gebouw", "Trees": "Boom", "Roads": "Weg" };
-/* The properties a clicked object carries, as the page names them. */
+/* The properties a clicked object carries, as the page names them, in the
+   order it lists them: what a building is called and where it is first.
+   null: not listed. */
 const PROPERTY = {
+  building_name: ["naam", v => String(v)],
+  address: ["adres", v => String(v)],
+  // The address already says it: "(14 adressen)".
+  address_count: null,
+  occupants: ["in gebouw", v => String(v)],
   bag_id: ["BAG-pand", v => String(v).replace(/^NL\.IMBAG\.Pand\./, "")],
   build_year: ["bouwjaar", v => String(v)],
   landmark: ["gebouwtype", v => String(v)],
@@ -3011,8 +3018,11 @@ function showObject(info) {
   $("infoName").textContent = info.name;
   const rows = [["laag", info.layerName && layerLabel(info.layerName) !== info.layerName
     ? `${layerLabel(info.layerName)} (${info.layerName})` : layerLabel(info.layerName)]];
-  for (const [key, value] of Object.entries(info.properties || {})) {
-    if (key.startsWith("maptile_")) continue;
+  const order = Object.keys(PROPERTY);
+  const rank = key => (order.includes(key) ? order.indexOf(key) : order.length);
+  const entries = Object.entries(info.properties || {}).sort(([a], [b]) => rank(a) - rank(b));
+  for (const [key, value] of entries) {
+    if (key.startsWith("maptile_") || PROPERTY[key] === null) continue;
     const [label, format] = PROPERTY[key] || [key, v => String(v)];
     rows.push([label, format(value)]);
   }

@@ -97,7 +97,7 @@ SOURCES: tuple[Source, ...] = (
         id="usage",
         label="Building function (BAG)",
         provider="PDOK",
-        contributes="what each building is for, which picks its ground storey",
+        contributes="what each building is for, which picks its ground storey, and its address",
         toggles=(("usage", "enabled"),),
         fallback_url="https://service.pdok.nl/lv/bag/wfs/v2_0",
     ),

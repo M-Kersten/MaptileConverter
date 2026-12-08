@@ -117,6 +117,8 @@ class UsageSet:
     details: dict[str, PandUse] = field(default_factory=dict)
     objects_read: int = 0
     counts: dict[str, int] = field(default_factory=dict)
+    # The addressed units in each building (`addresses.Unit`), when read.
+    addresses: dict[str, list] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.by_pand)
@@ -131,6 +133,9 @@ class UsageSet:
 
     def use_for(self, identifier: str) -> PandUse | None:
         return self.details.get(self._key(identifier))
+
+    def addresses_for(self, identifier: str) -> list:
+        return self.addresses.get(self._key(identifier), [])
 
     def stats(self) -> dict:
         return {
@@ -180,27 +185,28 @@ def parse_pand(properties: dict) -> tuple[str, PandUse] | None:
     )
 
 
-def fetch_usage(
+def bag_features(
+    type_name: str,
+    property_names: str,
     bbox: BBox,
     *,
     usage_cfg: dict,
-) -> UsageSet:
-    """Read BAG buildings over `bbox` with their functions and unit counts.
+    session: requests.Session | None = None,
+):
+    """The properties of every feature of one BAG WFS layer over `bbox`.
 
     The WFS pages with startIndex rather than follow-on links, so paging is
     driven by a counter until a short page comes back.
     """
-    result = UsageSet()
-    session = requests.Session()
+    session = session or requests.Session()
     page_size = int(usage_cfg["page_limit"])
-    max_pages = int(usage_cfg["max_pages"])
-
-    for page in range(max_pages):
+    label = type_name.split(":")[-1]
+    for page in range(int(usage_cfg["max_pages"])):
         params = {
             "service": "WFS",
             "version": "2.0.0",
             "request": "GetFeature",
-            "typeNames": "bag:pand",
+            "typeNames": type_name,
             "srsName": "EPSG:28992",
             "bbox": (
                 f"{bbox.xmin:.3f},{bbox.ymin:.3f},"
@@ -209,9 +215,7 @@ def fetch_usage(
             "count": page_size,
             "startIndex": page * page_size,
             "outputFormat": "application/json",
-            # The outline is not needed: 3DBAG has the shape, this is only
-            # about what the building is for.
-            "propertyName": "identificatie,gebruiksdoel,aantal_verblijfsobjecten,status",
+            "propertyName": property_names,
         }
         response = get_with_retry(
             WFS_URL,
@@ -219,26 +223,48 @@ def fetch_usage(
             timeout=float(usage_cfg["timeout_s"]),
             max_retries=int(usage_cfg["max_retries"]),
             session=session,
-            description=f"BAG pand page {page}",
+            description=f"BAG {label} page {page}",
         )
         try:
             payload = response.json()
         except ValueError:
-            LOG.warning("BAG WFS returned non-JSON; stopping at page %d", page)
-            break
-
+            LOG.warning("BAG WFS returned non-JSON for %s; stopping at page %d", label, page)
+            return
         features = payload.get("features", [])
         for feature in features:
-            parsed = parse_pand(feature.get("properties", {}) or {})
-            if parsed is None:
-                continue
-            identifier, use = parsed
-            result.objects_read += 1
-            result.details[identifier] = use
-            result.by_pand[identifier] = use.group
-
+            yield feature.get("properties", {}) or {}
         if len(features) < page_size:
-            break
+            return
+
+
+def fetch_usage(
+    bbox: BBox,
+    *,
+    usage_cfg: dict,
+) -> UsageSet:
+    """Read BAG buildings over `bbox` with their functions and unit counts,
+    and, unless `usage.addresses` is off, the addresses of their units."""
+    result = UsageSet()
+    session = requests.Session()
+
+    # The outline is not needed: 3DBAG has the shape, this is only about what
+    # the building is for.
+    for properties in bag_features(
+        "bag:pand", "identificatie,gebruiksdoel,aantal_verblijfsobjecten,status",
+        bbox, usage_cfg=usage_cfg, session=session,
+    ):
+        parsed = parse_pand(properties)
+        if parsed is None:
+            continue
+        identifier, use = parsed
+        result.objects_read += 1
+        result.details[identifier] = use
+        result.by_pand[identifier] = use.group
+
+    if usage_cfg.get("addresses", True):
+        from .addresses import fetch_addresses
+
+        result.addresses = fetch_addresses(bbox, usage_cfg=usage_cfg, session=session)
 
     result.counts = {
         FUNCTION_NAMES[group]: sum(
@@ -270,6 +296,7 @@ __all__ = [
     "FUNCTION_SPORT",
     "PandUse",
     "UsageSet",
+    "bag_features",
     "fetch_usage",
     "groups_from_gebruiksdoel",
     "parse_pand",

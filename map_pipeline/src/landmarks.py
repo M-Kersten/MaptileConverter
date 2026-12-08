@@ -368,15 +368,29 @@ def footprint(building):
     return None if shape.is_empty else shape
 
 
+# A named point with one of these is someone in the building: a shop, a cafe,
+# an office, a hotel.
+OCCUPANT_KEYS = ("shop", "amenity", "office", "craft", "tourism", "leisure", "healthcare")
+
+
+def occupant_name(tags: dict) -> str:
+    """The name of the business or service an OpenStreetMap point is, or ""."""
+    name = str(tags.get("name") or "").strip()
+    if name and any(key in tags for key in OCCUPANT_KEYS):
+        return name[:64]
+    return ""
+
+
 def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
     """Tell each building what the registers say it is.
 
-    Sets `kind` and `ground_kind` (src/kinds.py), `landmark` and
-    `landmark_name` (what TOP10NL calls it), and `monument` (the rijksmonument
-    number). The sources are read most exact first, each filling in only what
-    an earlier one left empty: an OpenStreetMap building joined on its BAG id,
-    a TOP10NL polygon, a monument point. Points of interest inside a building
-    give its ground floor.
+    Sets `kind` and `ground_kind` (src/kinds.py), `landmark` (what TOP10NL
+    types it), `landmark_name` (what OpenStreetMap or TOP10NL calls it),
+    `occupants` (the named shops and offices in it) and `monument` (the
+    rijksmonument number). The sources are read most exact first, each
+    filling in only what an earlier one left empty: an OpenStreetMap building
+    joined on its BAG id, a TOP10NL polygon, a monument point. Points of
+    interest inside a building give its ground floor and its occupants.
     """
     import shapely
 
@@ -386,7 +400,7 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
     )
 
     stats = {"typed": 0, "monuments": 0, "from_osm": 0, "from_top10nl": 0,
-             "from_monuments": 0, "ground_floors": 0}
+             "from_monuments": 0, "ground_floors": 0, "occupants": 0}
     owners = list(getattr(buildings, "buildings", None) or [])
     if not owners:
         return stats
@@ -408,8 +422,14 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
         ground = ground_kind_from_osm(tags)
         if ground:
             building.ground_kind = stronger_ground(building.ground_kind, ground)
-        if tags.get("name") and not building.landmark_name and kind:
-            building.landmark_name = str(tags["name"])[:64]
+        # The name of what it is: a church, a school, a hotel, a supermarket
+        # (`kinds.kind_from_osm`). A building tagged with a shop that is not
+        # what it is, a bakery, carries the shop's name: that is what is in it.
+        name = str(tags.get("name") or "").strip()[:64]
+        if name and (kind or not ground):
+            building.landmark_name = building.landmark_name or name
+        elif name and name not in building.occupants:
+            building.occupants.append(name)
 
     shapes, kept = [], []
     for building in owners:
@@ -465,16 +485,24 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
                 building.kind = kind
                 stats["from_monuments"] += 1
 
-    # What the points inside a building say about its ground floor.
+    # What the points inside a building say about its ground floor, and who
+    # is in it.
     for node in (getattr(osm, "nodes", None) or []):
         ground = ground_kind_from_osm(node.tags)
-        if not ground:
+        name = occupant_name(node.tags)
+        if not ground and not name:
             continue
         point = shapely.Point(*node.xy)
         hits = tree.query(point, predicate="within")
         if not len(hits):
             continue
         building = kept[int(hits[0])]
+        # The supermarket's own point in the supermarket is the building.
+        if name and name not in building.occupants and name != building.landmark_name:
+            building.occupants.append(name)
+            stats["occupants"] += 1
+        if not ground:
+            continue
         before = building.ground_kind
         building.ground_kind = stronger_ground(building.ground_kind, ground)
         if building.ground_kind != before:
@@ -482,10 +510,10 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
 
     LOG.info(
         "building kinds: %d from OpenStreetMap, %d from TOP10NL, %d from the "
-        "monument register; %d rijksmonumenten placed; %d ground floors from "
-        "points inside",
+        "monument register; %d rijksmonumenten placed; %d ground floors and "
+        "%d named occupants from points inside",
         stats["from_osm"], stats["from_top10nl"], stats["from_monuments"],
-        stats["monuments"], stats["ground_floors"],
+        stats["monuments"], stats["ground_floors"], stats["occupants"],
     )
     return stats
 
