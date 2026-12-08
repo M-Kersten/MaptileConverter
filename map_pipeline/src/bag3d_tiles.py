@@ -34,8 +34,9 @@ from pathlib import Path
 import numpy as np
 import requests
 
+from .bgt import cached
 from .geo import BBox
-from .http_util import ServiceError, get_with_retry, short_error
+from .http_util import ServiceError, get_with_retry, must_reuse, short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def ensure_tile(
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / (tile_id.replace("/", "-") + ".city.json.gz")
-    if path.is_file() and path.stat().st_size > 0:
+    if (path.is_file() and path.stat().st_size > 0) or must_reuse(path):
         return path
 
     url = tile_url(tile_id, base_url=base_url, version=version)
@@ -180,8 +181,13 @@ def read_tile(path: Path, bbox: BBox, lod: str, result) -> int:
     """
     from .buildings import _extract_feature, decode_vertices
 
-    with gzip.open(path, "rb") as handle:
-        document = json.load(handle)
+    # data.3dbag.nl serves the gzip with Content-Encoding: gzip, so requests
+    # unpacks it on the way in and the cache holds plain JSON under the .gz
+    # name. Either form is read.
+    raw = path.read_bytes()
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    document = json.loads(raw)
 
     transform = document.get("transform")
     if not transform:
@@ -227,19 +233,23 @@ def fetch_buildings_from_tiles(
     from .buildings import BuildingSet
 
     session = requests.Session()
-    tile_ids = tile_ids_for_bbox(
+    tile_ids = cached(
+        f"3dbag_tiles_{version}",
         bbox,
-        index_url=index_url,
-        timeout=min(timeout, 60.0),
-        max_retries=max_retries,
-        session=session,
+        lambda: tile_ids_for_bbox(
+            bbox,
+            index_url=index_url,
+            timeout=min(timeout, 60.0),
+            max_retries=max_retries,
+            session=session,
+        ),
     )
     cache = cache_dir_for(work_dir, version)
-    cached = sum(1 for t in tile_ids if (cache / (t.replace("/", "-") + ".city.json.gz")).is_file())
+    on_disk = sum(1 for t in tile_ids if (cache / (t.replace("/", "-") + ".city.json.gz")).is_file())
     LOG.info(
         "3DBAG static tiles: %d over this bbox, %d already cached in %s",
         len(tile_ids),
-        cached,
+        on_disk,
         cache,
     )
 

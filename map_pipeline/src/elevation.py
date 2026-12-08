@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .geo import BBox, tile_edges, build_grid_coords
-from .http_util import ServiceError, get_with_retry, short_error
+from .http_util import ServiceError, get_with_retry, must_reuse, short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -244,8 +244,12 @@ def fetch_dtm_geotiff(
     the operation URL advertised in the capabilities document, which currently
     points at a path that 404s, and it serialises a list-valued coverage id into
     the query string. A plain GET avoids both problems.
+
+    Online the coverage is fetched every run; offline the last one is used.
     """
     coverage_id = _coverage_id(ahn_model)
+    if must_reuse(out_path):
+        return out_path
 
     if verify_capabilities:
         try:

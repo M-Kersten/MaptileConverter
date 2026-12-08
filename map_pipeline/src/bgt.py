@@ -19,13 +19,13 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import numpy as np
 import requests
 
 from .geo import BBox
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError, get_with_retry, must_reuse
 
 LOG = logging.getLogger(__name__)
 
@@ -34,8 +34,9 @@ RD_URI = "http://www.opengis.net/def/crs/EPSG/0/28992"
 
 # Where a run parks the collections it has already read. The BGT is slow
 # enough per collection that reading one twice is worth avoiding, and it
-# means a re-run over the same area starts instantly. The NWB road network is
-# cached alongside.
+# means a re-run over the same area starts instantly. The other answers about
+# the area are kept alongside: the NWB road network, the BAG functions, the
+# 3DBAG buildings and its tile index. An --offline run has only these.
 CACHE_DIRNAME = "_bgt"
 _cache_dir: Path | None = None
 
@@ -46,11 +47,31 @@ def use_cache(work_dir: Path | None) -> None:
     _cache_dir = None if work_dir is None else Path(work_dir) / CACHE_DIRNAME
 
 
-def _cache_path(collection: str, bbox: BBox) -> Path | None:
+def cache_path(name: str, bbox: BBox) -> Path | None:
     if _cache_dir is None:
         return None
     key = f"{bbox.xmin:.1f}_{bbox.ymin:.1f}_{bbox.xmax:.1f}_{bbox.ymax:.1f}"
-    return _cache_dir / f"{collection}_{key}.json.gz"
+    return _cache_dir / f"{name}_{key}.json.gz"
+
+
+def cached(name: str, bbox: BBox, fetch: Callable[[], Any]) -> Any:
+    """What `fetch()` answers for `name` over `bbox`, asked once per area.
+
+    The answer is stored as gzipped JSON and read back on every later run, so
+    it has to be plain data.
+    """
+    path = cache_path(name, bbox)
+    if path is not None and (path.is_file() or must_reuse(path)):
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            return json.load(handle)
+    value = fetch()
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staging = path.with_suffix(path.suffix + ".part")
+        with gzip.open(staging, "wt", encoding="utf-8") as handle:
+            json.dump(value, handle)
+        staging.replace(path)
+    return value
 
 
 def collection_url(collection: str) -> str:
@@ -152,26 +173,32 @@ def fetch_current(
     max_pages: int = 200,
 ) -> tuple[list[dict], FetchStats]:
     """Read one collection and keep only the current version of each object."""
-    cached = _cache_path(collection, bbox)
-    if cached is not None and cached.is_file():
-        with gzip.open(cached, "rt", encoding="utf-8") as handle:
-            stored = json.load(handle)
-        stats = FetchStats(collection=collection, **stored["stats"])
-        LOG.info("%s (cached)", stats.summary())
-        return stored["features"], stats
+    stored = cached(
+        collection,
+        bbox,
+        lambda: _read_current(
+            collection,
+            bbox,
+            class_field=class_field,
+            page_limit=page_limit,
+            timeout=timeout,
+            max_retries=max_retries,
+            max_pages=max_pages,
+        ),
+    )
+    stats = FetchStats(collection=collection, **stored["stats"])
+    LOG.info("%s", stats.summary())
+    return stored["features"], stats
 
+
+def _read_current(
+    collection: str, bbox: BBox, *, class_field: str | None, **paging: Any
+) -> dict:
     stats = FetchStats(collection=collection)
     features: list[dict] = []
     seen_ids: set[str] = set()
 
-    for payload in iter_pages(
-        collection,
-        bbox,
-        page_limit=page_limit,
-        timeout=timeout,
-        max_retries=max_retries,
-        max_pages=max_pages,
-    ):
+    for payload in iter_pages(collection, bbox, **paging):
         stats.pages += 1
         for feature in payload.get("features", []):
             stats.raw_features += 1
@@ -194,26 +221,16 @@ def fetch_current(
                 stats.classes[value] = stats.classes.get(value, 0) + 1
 
     stats.current_features = len(features)
-    LOG.info("%s", stats.summary())
-    if cached is not None:
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        staging = cached.with_suffix(cached.suffix + ".part")
-        with gzip.open(staging, "wt", encoding="utf-8") as handle:
-            json.dump(
-                {
-                    "features": features,
-                    "stats": {
-                        "pages": stats.pages,
-                        "raw_features": stats.raw_features,
-                        "current_features": stats.current_features,
-                        "superseded_dropped": stats.superseded_dropped,
-                        "classes": stats.classes,
-                    },
-                },
-                handle,
-            )
-        staging.replace(cached)
-    return features, stats
+    return {
+        "features": features,
+        "stats": {
+            "pages": stats.pages,
+            "raw_features": stats.raw_features,
+            "current_features": stats.current_features,
+            "superseded_dropped": stats.superseded_dropped,
+            "classes": stats.classes,
+        },
+    }
 
 
 def polygon_rings(geometry: dict | None) -> list[list[np.ndarray]]:
@@ -314,6 +331,8 @@ __all__ = [
     "BGT_BASE",
     "FetchStats",
     "RD_URI",
+    "cache_path",
+    "cached",
     "collection_url",
     "fetch_current",
     "is_current",

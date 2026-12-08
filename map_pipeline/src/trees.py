@@ -15,21 +15,17 @@ each object is kept.
 from __future__ import annotations
 
 import logging
-import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
 
 import numpy as np
-import requests
 
+from .bgt import fetch_current
 from .elevation import NODATA_CUTOFF, fetch_dtm_geotiff
 from .geo import BBox
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError
 
 LOG = logging.getLogger(__name__)
-
-RD_URI = "http://www.opengis.net/def/crs/EPSG/0/28992"
 
 
 @dataclass
@@ -94,67 +90,6 @@ class TreeSet:
             "superseded_dropped": self.superseded_dropped,
             "pages_fetched": self.pages_fetched,
         }
-
-
-def iter_bgt_pages(
-    bbox: BBox,
-    *,
-    api_url: str,
-    page_limit: int = 1000,
-    timeout: float = 120.0,
-    max_retries: int = 4,
-    max_pages: int = 100,
-) -> Iterator[dict]:
-    """Page through a BGT collection over `bbox`, in RD.
-
-    ``bbox-crs`` and ``crs`` both have to be set: the OGC API default is
-    lon/lat, and an RD bbox read as degrees selects nothing at all rather than
-    failing.
-    """
-    session = requests.Session()
-    url: str | None = api_url
-    params: dict[str, Any] | None = {
-        "bbox": f"{bbox.xmin:.3f},{bbox.ymin:.3f},{bbox.xmax:.3f},{bbox.ymax:.3f}",
-        "bbox-crs": RD_URI,
-        "crs": RD_URI,
-        "limit": page_limit,
-        "f": "json",
-    }
-    seen: set[str] = set()
-
-    for page_index in range(max_pages):
-        response = get_with_retry(
-            url,
-            params=params,
-            timeout=timeout,
-            max_retries=max_retries,
-            session=session,
-            description=f"BGT page {page_index}",
-        )
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ServiceError(
-                f"BGT page {page_index} was not JSON: {response.text[:300]}"
-            ) from exc
-
-        yield payload
-
-        next_links = [
-            link.get("href")
-            for link in payload.get("links", [])
-            if link.get("rel") == "next" and link.get("href")
-        ]
-        if not next_links:
-            return
-        next_url = next_links[0]
-        if next_url in seen:
-            LOG.warning("BGT paging repeated a URL; stopping")
-            return
-        seen.add(next_url)
-        url, params = next_url, None
-
-    LOG.warning("stopped after %d BGT pages", max_pages)
 
 
 def _load_ndsm(
@@ -634,52 +569,37 @@ def build_trees(
 
     LOG.info("querying BGT trees for %s", bbox)
     points: list[tuple[float, float]] = []
-    seen_ids: set[str] = set()
     seen_spots: set[tuple[float, float]] = set()
 
-    for payload in iter_bgt_pages(
+    features, stats = fetch_current(
+        "vegetatieobject_punt",
         bbox,
-        api_url=str(trees_cfg["api_url"]),
         page_limit=int(trees_cfg["page_limit"]),
         timeout=float(trees_cfg["timeout_s"]),
         max_retries=int(trees_cfg["max_retries"]),
         max_pages=int(trees_cfg["max_pages"]),
-    ):
-        result.pages_fetched += 1
-        for feature in payload.get("features", []):
-            result.raw_features += 1
-            properties = feature.get("properties", {}) or {}
+    )
+    result.pages_fetched = stats.pages
+    result.raw_features = stats.raw_features
+    result.superseded_dropped = stats.superseded_dropped
+    for feature in features:
+        geometry = feature.get("geometry") or {}
+        if geometry.get("type") != "Point":
+            continue
+        x, y = geometry["coordinates"][:2]
 
-            # Every past version of an object is returned alongside the current
-            # one. A closed registration means this row has been superseded.
-            if properties.get("eind_registratie"):
-                result.superseded_dropped += 1
-                continue
-
-            identifier = properties.get("lokaal_id")
-            if identifier:
-                if identifier in seen_ids:
-                    result.superseded_dropped += 1
-                    continue
-                seen_ids.add(identifier)
-
-            geometry = feature.get("geometry") or {}
-            if geometry.get("type") != "Point":
-                continue
-            x, y = geometry["coordinates"][:2]
-
-            if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
-                result.outside_bbox_dropped += 1
-                continue
-            # The same tree registered twice under two identifiers, at the
-            # same spot to the centimetre: two at Utrecht Centraal. Two trees
-            # in one place is one tree drawn twice, crowns through each other.
-            spot = (round(float(x), 2), round(float(y), 2))
-            if spot in seen_spots:
-                result.superseded_dropped += 1
-                continue
-            seen_spots.add(spot)
-            points.append((float(x), float(y)))
+        if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
+            result.outside_bbox_dropped += 1
+            continue
+        # The same tree registered twice under two identifiers, at the
+        # same spot to the centimetre: two at Utrecht Centraal. Two trees
+        # in one place is one tree drawn twice, crowns through each other.
+        spot = (round(float(x), 2), round(float(y), 2))
+        if spot in seen_spots:
+            result.superseded_dropped += 1
+            continue
+        seen_spots.add(spot)
+        points.append((float(x), float(y)))
 
     LOG.info(
         "BGT returned %d features, %d are current trees inside the bbox",
@@ -1233,7 +1153,6 @@ __all__ = [
     "Tree",
     "TreeSet",
     "build_trees",
-    "iter_bgt_pages",
     "save_trees",
     "write_tree_list",
 ]

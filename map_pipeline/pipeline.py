@@ -63,6 +63,7 @@ from src.export import (  # noqa: E402
     write_metadata,
     write_scene_description,
 )
+from src import http_util  # noqa: E402
 from src.http_util import host_of, probe_targets  # noqa: E402
 from src.sources import (  # noqa: E402
     BY_ID,
@@ -210,6 +211,8 @@ def write_timings(
             # know whether it ran.
             "preview": bool(args.preview) if args is not None else False,
             "skip_blender": bool(args.skip_blender) if args is not None else False,
+            # Downloads are much of a run's time, and an offline run has none.
+            "offline": bool(args.offline) if args is not None else False,
         },
         # A run that stopped at the preflight took seconds and did no work.
         # Calibrating the estimate on it would drag every prediction down.
@@ -544,7 +547,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     active = enabled_sources(config.as_dict())
     LOG.info("sources: %s", ", ".join(source.label for source in active))
 
-    if not args.skip_preflight:
+    if not (args.skip_preflight or args.offline):
         # Cheaper to ask now than to find out at stage five. Only the sources
         # this run actually uses are checked, and only once per host.
         LOG.info("checking the services this run needs")
@@ -1231,10 +1234,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="do not check the data services are reachable before starting",
     )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="build from what earlier runs left in work/ and send no request; "
+        "stops at the first file that is not there",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
     setup_logging(args.verbose)
+    http_util.OFFLINE = args.offline
 
     try:
         config = load_config(args.config)

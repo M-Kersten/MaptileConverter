@@ -13,7 +13,8 @@ size happens to fill the tile — scale is the first thing the eye catches.
 
 Nothing here is required. The download happens once per area, the result is
 cached under the work directory, and a run with no network falls back to the
-procedural wall, so the pipeline stays repeatable offline.
+procedural wall. A run started with --offline stops instead, naming the
+texture it does not have.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .http_util import get_with_retry, short_error
+from .http_util import get_with_retry, must_reuse, short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ def fetch_texture(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> Path
 
     for existing in cache.glob(f"{slug}_{RESOLUTION}.*"):
         return existing
+    # Offline, with nothing on disk, this ends the run.
+    must_reuse(cache / f"{slug}_{RESOLUTION}.{FORMAT}")
 
     meta_path = cache / f"{slug}.json"
     if meta_path.is_file():
@@ -138,7 +141,7 @@ def texture_size_m(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> tup
     cache.mkdir(parents=True, exist_ok=True)
     index_path = cache / "assets.json"
 
-    if index_path.is_file():
+    if index_path.is_file() or must_reuse(index_path):
         index = json.loads(index_path.read_text(encoding="utf-8"))
     else:
         response = get_with_retry(

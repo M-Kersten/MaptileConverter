@@ -595,15 +595,17 @@ class TestTrees(unittest.TestCase):
         from src import trees as trees_module
         from src.geo import BBox
 
-        page = {"features": [
+        from src.bgt import FetchStats
+
+        features = [
             {"properties": {"lokaal_id": "a"},
              "geometry": {"type": "Point", "coordinates": [50.0, 50.0]}},
             {"properties": {"lokaal_id": "b"},
              "geometry": {"type": "Point", "coordinates": [50.001, 50.002]}},
             {"properties": {"lokaal_id": "c"},
              "geometry": {"type": "Point", "coordinates": [60.0, 50.0]}},
-        ]}
-        cfg = {"api_url": "x", "page_limit": 10, "timeout_s": 1, "max_retries": 0,
+        ]
+        cfg = {"page_limit": 10, "timeout_s": 1, "max_retries": 0,
                "max_pages": 1, "detect": False, "min_height_m": 2.0, "max_height_m": 30.0,
                "default_height_m": 7.0, "crown_radius_ratio": 0.25,
                "trunk_height_ratio": 0.3, "crown_search_m": 2.0}
@@ -611,7 +613,8 @@ class TestTrees(unittest.TestCase):
             geotiff_path=None, surface=lambda x, y: np.zeros(len(np.atleast_1d(x))),
         )
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(trees_module, "iter_bgt_pages", lambda *a, **k: [page]), \
+                mock.patch.object(trees_module, "fetch_current",
+                                  lambda *a, **k: (features, FetchStats("vegetatieobject_punt"))), \
                 mock.patch.object(trees_module, "_load_ndsm",
                                   lambda *a, **k: (np.full((100, 100), 9.0), (0, 0, 100, 100))):
             result = trees_module.build_trees(
@@ -1408,6 +1411,97 @@ class TestServiceFailures(unittest.TestCase):
         self.assertEqual(len(down), 1)
         self.assertIn("api.3dbag.nl", down[0])
         self.assertIn("buildings (3DBAG)", down[0])
+
+
+class TestOffline(unittest.TestCase):
+    """--offline builds from what earlier runs left and stops at the first gap."""
+
+    def setUp(self):
+        from src import http_util
+
+        http_util.OFFLINE = True
+        self.addCleanup(setattr, http_util, "OFFLINE", False)
+
+    def test_nothing_is_requested(self):
+        from src.http_util import check_reachable, get_with_retry
+
+        with self.assertRaises(SystemExit) as caught:
+            get_with_retry("https://api.pdok.nl/x", description="BGT page 0")
+        self.assertIn("api.pdok.nl", str(caught.exception))
+        self.assertEqual(
+            check_reachable("https://api.3dbag.nl/collections/pand"), (False, "offline")
+        )
+
+    def test_a_kept_answer_is_read_and_a_missing_one_named(self):
+        from src import bgt, http_util
+        from src.geo import BBox
+
+        bbox = BBox(136500, 455700, 136900, 456100)
+        with tempfile.TemporaryDirectory() as tmp:
+            bgt.use_cache(Path(tmp))
+            self.addCleanup(bgt.use_cache, None)
+            with self.assertRaises(SystemExit) as caught:
+                bgt.cached("wegdeel", bbox, lambda: self.fail("fetched offline"))
+            self.assertIn(str(bgt.cache_path("wegdeel", bbox)), str(caught.exception))
+
+            http_util.OFFLINE = False
+            bgt.cached("wegdeel", bbox, lambda: {"features": [1]})
+            http_util.OFFLINE = True
+            self.assertEqual(
+                bgt.cached("wegdeel", bbox, lambda: self.fail("fetched offline")),
+                {"features": [1]},
+            )
+
+    def test_a_raster_is_used_as_it_is_or_named(self):
+        from src.elevation import fetch_dtm_geotiff
+        from src.geo import BBox
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ahn_dtm.tif"
+
+            def fetch():
+                return fetch_dtm_geotiff(
+                    BBox(0, 0, 10, 10), path, wcs_url="https://service.pdok.nl/x"
+                )
+
+            with self.assertRaises(SystemExit) as caught:
+                fetch()
+            self.assertIn(str(path), str(caught.exception))
+            path.write_bytes(b"kept")
+            self.assertEqual(fetch(), path)
+            self.assertEqual(path.read_bytes(), b"kept")
+
+    def test_the_aerial_starts_again_from_the_photo_as_fetched(self):
+        """The relighting paints over aerial.png; painting it twice is wrong."""
+        import json
+
+        from src.geo import BBox
+        from src.imagery import build_aerial
+
+        bbox = BBox(0, 0, 10, 10)
+        cfg = {"size_px": 4, "timeout_s": 1, "max_retries": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "aerial_fetched.png").write_bytes(b"photo")
+            (work / "aerial_fetched.json").write_text(json.dumps({
+                "bbox_rd": bbox.as_list(), "size_px": 4, "layer": "Actueel",
+                "layer_name": "Actueel_orthoHR", "source": "wms",
+            }))
+            (work / "aerial.png").write_bytes(b"relit")
+            result = build_aerial(bbox, work, aerial_cfg=cfg)
+            self.assertEqual((work / "aerial.png").read_bytes(), b"photo")
+            self.assertEqual(result.layer_name, "Actueel_orthoHR")
+            # Kept for another size, it is not this run's photo.
+            with self.assertRaises(SystemExit):
+                build_aerial(bbox, work, aerial_cfg={**cfg, "size_px": 8})
+
+    def test_a_missing_tile_is_named(self):
+        from src.bag3d_tiles import ensure_tile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as caught:
+                ensure_tile("10/490/596", Path(tmp))
+        self.assertIn("10-490-596.city.json.gz", str(caught.exception))
 
 
 class TestShadowCasting(unittest.TestCase):
@@ -5180,6 +5274,53 @@ class TestBag3dTiles(unittest.TestCase):
         from src.buildings import _extract_feature
 
         self.assertIn("vertices", inspect.signature(_extract_feature).parameters)
+
+    def test_a_tile_reads_whether_or_not_it_arrived_gzipped(self):
+        """data.3dbag.nl sends tiles with Content-Encoding: gzip, so requests
+        unpacks them and the cache holds plain JSON under the .gz name. Read
+        offline, from the caches alone."""
+        import gzip
+        import json
+
+        from src import bgt, http_util
+        from src.bag3d_tiles import cache_dir_for, fetch_buildings_from_tiles
+        from src.geo import BBox
+
+        tile = {
+            "transform": {"scale": [1.0, 1.0, 1.0], "translate": [136400.0, 455400.0, 0.0]},
+            "vertices": [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0],
+                         [0, 0, 6], [10, 0, 6], [10, 10, 6], [0, 10, 6]],
+            "CityObjects": {"b1": {
+                "type": "Building",
+                "geographicalExtent": [136400, 455400, 0, 136410, 455410, 6],
+                "geometry": [{
+                    "type": "MultiSurface", "lod": "2.2",
+                    "boundaries": [[[4, 5, 6, 7]], [[0, 1, 5, 4]]],
+                    "semantics": {
+                        "surfaces": [{"type": "RoofSurface"}, {"type": "WallSurface"}],
+                        "values": [0, 1],
+                    },
+                }],
+            }},
+        }
+        payload = json.dumps(tile).encode()
+        bbox = BBox(136000, 455000, 137000, 456000)
+        self.addCleanup(bgt.use_cache, None)
+        self.addCleanup(setattr, http_util, "OFFLINE", False)
+        triangles = []
+        for data in (payload, gzip.compress(payload)):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "area"
+                bgt.use_cache(work)
+                http_util.OFFLINE = False
+                bgt.cached("3dbag_tiles_v1", bbox, lambda: ["10/490/596"])
+                path = cache_dir_for(work, "v1") / "10-490-596.city.json.gz"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+                http_util.OFFLINE = True
+                result = fetch_buildings_from_tiles(bbox, work, version="v1")
+                triangles.append([b.n_triangles for b in result.buildings])
+        self.assertEqual(triangles, [[4], [4]])
 
 
 class TestDependencies(unittest.TestCase):

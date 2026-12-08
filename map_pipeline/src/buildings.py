@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterator, Sequence
 import numpy as np
 import requests
 
+from .bgt import cache_path, cached
 from .facade_uv import fit_wall_u, tile_widths
 from .geo import BBox
 from .http_util import (
@@ -147,6 +148,9 @@ class BuildingSet:
 # --------------------------------------------------------------------------
 # API access
 # --------------------------------------------------------------------------
+
+# The API's pages for an area are kept with the area's BGT answers.
+API_CACHE = "3dbag_pand"
 
 
 def iter_api_pages(
@@ -612,7 +616,7 @@ def fetch_buildings(
         remaining = sources[index + 1 :]
         try:
             if source == "api":
-                if remaining and not _api_answers(buildings_cfg):
+                if remaining and not _api_answers(bbox, buildings_cfg):
                     failures.append("api: did not answer the preflight probe")
                     continue
                 return _fetch_from_api(bbox, buildings_cfg)
@@ -632,13 +636,17 @@ def fetch_buildings(
     )
 
 
-def _api_answers(buildings_cfg: dict) -> bool:
+def _api_answers(bbox: BBox, buildings_cfg: dict) -> bool:
     """A short knock on the API before committing the full timeout budget.
 
     Without this a dead API costs timeout x retries -- twelve minutes on the
     defaults -- before the fallback gets a turn, which is long enough that
-    people kill the run instead of waiting for it to recover itself.
+    people kill the run instead of waiting for it to recover itself. An answer
+    an earlier run kept needs no knock.
     """
+    kept = cache_path(API_CACHE, bbox)
+    if kept is not None and kept.is_file():
+        return True
     probe = str(
         buildings_cfg.get("probe_url") or "https://api.3dbag.nl/collections/pand"
     )
@@ -677,14 +685,21 @@ def _fetch_from_api(bbox: BBox, buildings_cfg: dict) -> BuildingSet:
     seen: set[str] = set()
 
     LOG.info("querying 3DBAG for %s at LoD %s", bbox, lod)
-    for payload in iter_api_pages(
+    pages = cached(
+        API_CACHE,
         bbox,
-        api_url=str(buildings_cfg["api_url"]),
-        page_limit=int(buildings_cfg["page_limit"]),
-        timeout=float(buildings_cfg["timeout_s"]),
-        max_retries=int(buildings_cfg["max_retries"]),
-        max_pages=int(buildings_cfg["max_pages"]),
-    ):
+        lambda: list(
+            iter_api_pages(
+                bbox,
+                api_url=str(buildings_cfg["api_url"]),
+                page_limit=int(buildings_cfg["page_limit"]),
+                timeout=float(buildings_cfg["timeout_s"]),
+                max_retries=int(buildings_cfg["max_retries"]),
+                max_pages=int(buildings_cfg["max_pages"]),
+            )
+        ),
+    )
+    for payload in pages:
         result.pages_fetched += 1
 
         # Each page carries its own quantisation grid, so it must be decoded

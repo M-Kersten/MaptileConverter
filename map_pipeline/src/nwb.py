@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from .geo import BBox
-from .http_util import get_with_retry, short_error
+from .http_util import get_with_retry, must_reuse, short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -147,7 +147,7 @@ def fetch_centrelines(
     if cache_dir is not None:
         key = f"{bbox.xmin:.1f}_{bbox.ymin:.1f}_{bbox.xmax:.1f}_{bbox.ymax:.1f}"
         cache = Path(cache_dir) / f"nwb_wegvakken_{key}.json.gz"
-        if cache.is_file():
+        if cache.is_file() or must_reuse(cache):
             with gzip.open(cache, "rt", encoding="utf-8") as handle:
                 features = json.load(handle)
             network = parse_features(features)

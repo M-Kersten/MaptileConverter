@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import requests
 
+from .bgt import cached
 from .geo import BBox
 from .http_util import get_with_retry
 
@@ -107,21 +107,16 @@ def _group_from_gebruiksdoel(value: str) -> int:
     return FUNCTION_OTHER
 
 
-def fetch_usage(
-    bbox: BBox,
-    *,
-    usage_cfg: dict,
-) -> UsageSet:
-    """Read BAG verblijfsobjecten over `bbox` and group them by building.
+def _read_units(bbox: BBox, usage_cfg: dict) -> list[dict]:
+    """Every verblijfsobject over `bbox`.
 
     The WFS pages with startIndex rather than follow-on links, so paging is
     driven by a counter until a short page comes back.
     """
-    result = UsageSet()
     session = requests.Session()
     page_size = int(usage_cfg["page_limit"])
     max_pages = int(usage_cfg["max_pages"])
-    seen_groups: dict[str, set[int]] = {}
+    units: list[dict] = []
 
     for page in range(max_pages):
         params = {
@@ -153,19 +148,33 @@ def fetch_usage(
             break
 
         features = payload.get("features", [])
-        for feature in features:
-            properties = feature.get("properties", {}) or {}
-            pand = properties.get("pandidentificatie")
-            purpose = properties.get("gebruiksdoel")
-            if not pand or not purpose:
-                continue
-            result.objects_read += 1
-            seen_groups.setdefault(str(pand), set()).add(
-                _group_from_gebruiksdoel(str(purpose))
-            )
-
+        units.extend(features)
         if len(features) < page_size:
             break
+    return units
+
+
+def fetch_usage(
+    bbox: BBox,
+    *,
+    usage_cfg: dict,
+) -> UsageSet:
+    """Read BAG verblijfsobjecten over `bbox` and group them by building."""
+    result = UsageSet()
+    seen_groups: dict[str, set[int]] = {}
+
+    for feature in cached(
+        "bag_verblijfsobject", bbox, lambda: _read_units(bbox, usage_cfg)
+    ):
+        properties = feature.get("properties", {}) or {}
+        pand = properties.get("pandidentificatie")
+        purpose = properties.get("gebruiksdoel")
+        if not pand or not purpose:
+            continue
+        result.objects_read += 1
+        seen_groups.setdefault(str(pand), set()).add(
+            _group_from_gebruiksdoel(str(purpose))
+        )
 
     # A building holding several units takes the most street-facing function.
     for pand, groups in seen_groups.items():

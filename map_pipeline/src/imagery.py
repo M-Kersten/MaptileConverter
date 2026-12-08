@@ -16,15 +16,17 @@ The WMTS mosaic is the fallback for when WMS refuses or throttles.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 
 from .geo import BBox, tile_edges
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError, get_with_retry, must_reuse
 
 LOG = logging.getLogger(__name__)
 
@@ -436,47 +438,67 @@ def write_world_file(path: Path, bbox: BBox, size_px: int) -> Path:
 
 
 def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResult:
-    """Fetch the ortho for `bbox`, trying WMS first and WMTS as fallback."""
+    """Fetch the ortho for `bbox`, trying WMS first and WMTS as fallback.
+
+    The relighting stage paints over aerial.png, so the photo as fetched is
+    kept beside it with a note of what it is. An offline run starts from that.
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     out_path = work_dir / "aerial.png"
+    fetched = work_dir / "aerial_fetched.png"
+    note = work_dir / "aerial_fetched.json"
     size_px = int(aerial_cfg["size_px"])
     timeout = float(aerial_cfg["timeout_s"])
     max_retries = int(aerial_cfg["max_retries"])
 
-    layer_name, layer_title = resolve_layer_name(
-        str(aerial_cfg["wms_url"]), str(aerial_cfg["layer"]), timeout=min(timeout, 120)
-    )
-    LOG.info("aerial layer %r resolves to WMS name %r", layer_title, layer_name)
-
-    source = "wms"
-    try:
-        fetch_aerial_wms(
-            bbox,
-            out_path,
-            layer_name=layer_name,
-            size_px=size_px,
-            wms_url=str(aerial_cfg["wms_url"]),
-            max_request_px=int(aerial_cfg["max_request_px"]),
-            request_format=str(aerial_cfg["request_format"]),
-            timeout=timeout,
-            max_retries=max_retries,
+    if must_reuse(fetched) and must_reuse(note):
+        kept = json.loads(note.read_text(encoding="utf-8"))
+        if kept["bbox_rd"] != bbox.as_list() or kept["size_px"] != size_px:
+            raise SystemExit(
+                f"--offline: {fetched} is {kept['size_px']} px over "
+                f"{kept['bbox_rd']}, not {size_px} px over {bbox.as_list()}"
+            )
+        layer_name, layer_title, source = (
+            kept["layer_name"], kept["layer"], kept["source"]
         )
-    except Exception as exc:  # noqa: BLE001 - this is exactly what WMTS is for
-        LOG.warning("WMS path failed (%s); falling back to WMTS tiles", exc)
-        fetch_aerial_wmts(
-            bbox,
-            out_path,
-            layer_name=layer_name,
-            size_px=size_px,
-            wmts_url=str(aerial_cfg["wmts_url"]),
-            timeout=timeout,
-            max_retries=max_retries,
+    else:
+        layer_name, layer_title = resolve_layer_name(
+            str(aerial_cfg["wms_url"]),
+            str(aerial_cfg["layer"]),
+            timeout=min(timeout, 120),
         )
-        source = "wmts"
+        LOG.info("aerial layer %r resolves to WMS name %r", layer_title, layer_name)
 
+        source = "wms"
+        try:
+            fetch_aerial_wms(
+                bbox,
+                fetched,
+                layer_name=layer_name,
+                size_px=size_px,
+                wms_url=str(aerial_cfg["wms_url"]),
+                max_request_px=int(aerial_cfg["max_request_px"]),
+                request_format=str(aerial_cfg["request_format"]),
+                timeout=timeout,
+                max_retries=max_retries,
+            )
+        except Exception as exc:  # noqa: BLE001 - this is exactly what WMTS is for
+            LOG.warning("WMS path failed (%s); falling back to WMTS tiles", exc)
+            fetch_aerial_wmts(
+                bbox,
+                fetched,
+                layer_name=layer_name,
+                size_px=size_px,
+                wmts_url=str(aerial_cfg["wmts_url"]),
+                timeout=timeout,
+                max_retries=max_retries,
+            )
+            source = "wmts"
+
+    shutil.copyfile(fetched, out_path)
     write_world_file(out_path, bbox, size_px)
 
-    return AerialResult(
+    result = AerialResult(
         path=out_path,
         bbox=bbox,
         size_px=size_px,
@@ -484,6 +506,8 @@ def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResul
         layer_title=layer_title,
         source=source,
     )
+    note.write_text(json.dumps(result.to_dict()), encoding="utf-8")
+    return result
 
 
 __all__ = [

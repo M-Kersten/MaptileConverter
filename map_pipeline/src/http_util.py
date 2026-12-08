@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -15,6 +16,10 @@ import requests
 LOG = logging.getLogger(__name__)
 
 USER_AGENT = "TerreinLab/1.0 (offline 3D map pipeline)"
+
+# Set by ``pipeline.py --offline``: the run builds from what earlier runs left
+# in the work directory and sends no request at all.
+OFFLINE = False
 
 # Connect and read are bounded separately. A read can legitimately take minutes
 # — a 12000 px aerial mosaic or a 2000x2000 AHN tile is a lot of bytes — but a
@@ -79,6 +84,24 @@ def short_error(exc: BaseException) -> str:
     return text if len(text) < 160 else text[:157] + "..."
 
 
+def must_reuse(path: Path) -> bool:
+    """True when the run is offline, so `path` is used as it is, not fetched.
+
+    Offline, a file that is not there ends the run, naming it. SystemExit
+    rather than ServiceError because several stages take a failed fetch as
+    optional and go on without it: offline, that would build a different
+    model without saying so. Online this is False and the caller fetches.
+    """
+    if not OFFLINE:
+        return False
+    if not path.is_file():
+        raise SystemExit(
+            f"--offline: {path} is not there. Build once without --offline "
+            f"to fetch it."
+        )
+    return True
+
+
 def looks_like_xml(payload: bytes) -> bool:
     head = payload.lstrip()[:64]
     return any(head.startswith(marker) for marker in _XML_SNIFF)
@@ -118,6 +141,10 @@ def get_with_retry(
     Retries on transport errors, on 5xx and 429, and — when `expect_binary` is
     set — on OGC exception documents returned under HTTP 200.
     """
+    if OFFLINE:
+        # Every fetch that has a file to fall back on stops at must_reuse
+        # first; reaching here means a request nothing caches.
+        raise SystemExit(f"--offline: {description} would need {host_of(url)}")
     http = session or requests
     delay = 2.0
     last_error: Exception | None = None
@@ -205,6 +232,8 @@ def check_reachable(url: str, timeout: float = 8.0) -> tuple[bool, str]:
     404 or a 400, proves the host is up and answering, which is all the caller
     needs to know before committing to a long run.
     """
+    if OFFLINE:
+        return False, "offline"
     try:
         response = requests.get(
             url,
@@ -290,6 +319,7 @@ __all__ = [
     "host_of",
     "is_unreachable",
     "looks_like_xml",
+    "must_reuse",
     "preflight",
     "probe_targets",
     "retry_call",
