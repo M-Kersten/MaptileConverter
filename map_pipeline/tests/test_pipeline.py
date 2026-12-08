@@ -4456,19 +4456,32 @@ class TestStructures(unittest.TestCase):
         self.assertAlmostEqual(float(z.max()), 12.0)
         self.assertAlmostEqual(float(z.min()), 2.0)
 
-    def test_a_deck_takes_the_median_of_what_the_dsm_sees(self):
+    def test_a_deck_is_read_below_what_stands_on_it(self):
         """The DSM over a bridge also holds railings and passing lorries."""
         from src.structures import deck_height
 
         def sampler(x, y):
             readings = np.full(len(np.atleast_1d(x)), 9.0)
-            # A gantry and a lorry, which a mean would follow and a median not.
+            # A gantry and a lorry, which a mean would follow.
             readings[::7] = 40.0
             return readings
 
         self.assertAlmostEqual(
             deck_height([self._square()], sampler, ground=0.0), 9.0, places=6
         )
+
+    def test_trees_over_a_singel_bridge_do_not_lift_its_deck(self):
+        """Two readings in five in the crowns, as over the Maliebaan bridge:
+        the median was the crowns' doing, 0.2 m above the road."""
+        from src.structures import deck_height
+
+        def sampler(x, y):
+            n = len(np.atleast_1d(x))
+            readings = 3.7 + 0.3 * np.sin(np.arange(n))  # the road, kerbs and railings
+            readings[np.arange(n) % 5 < 2] = 12.0  # the crowns
+            return readings
+
+        self.assertAlmostEqual(deck_height([self._square()], sampler, ground=0.0), 3.7, delta=0.1)
 
     def test_a_small_deck_is_read_over_itself_not_its_edges(self):
         """Read at its triangles' corners, an Amsterdam canal bridge was six
@@ -5071,6 +5084,95 @@ class TestTunnels(unittest.TestCase):
 
         warnings = _retired_keys({"structures": {"tunnel_depth_m": 18.0, "tunnel_ramp_m": 350.0}})
         self.assertEqual(len(warnings), 2)
+
+
+class TestBridgeApproaches(unittest.TestCase):
+    """The street up to a canal bridge is the street, not a slope to the canal.
+
+    AHN files a bridge's ramps with the bridge: the bare earth has a hole a few
+    metres into each street, and the hole, filled in from all round, sloped
+    each street down toward the canal right where it met the deck.
+    """
+
+    @staticmethod
+    def _street(x, y):
+        return np.where(x < 50.0, 3.4, 3.1)
+
+    def _run(self):
+        from types import SimpleNamespace
+
+        import rasterio
+        import shapely
+        from rasterio.transform import from_origin
+
+        from src.structures import fill_approaches
+        from src.surfaces import WaterBody
+
+        # A canal running north, x 45..55; a deck across it, x 44..56.
+        canal = WaterBody(rings=[_rect_ring(45.0, 0.0, 55.0, 100.0)], level_nap=0.5,
+                          area_m2=1000.0, measured=True)
+        deck = shapely.box(44.0, 46.0, 56.0, 54.0)
+
+        def hole(x, y):
+            ramp = ((x >= 40.0) & (x < 44.0)) | ((x > 56.0) & (x <= 60.0))
+            approach = ramp & (y >= 46.0) & (y <= 54.0)
+            # A hole somewhere else in the street, not by a bridge.
+            elsewhere = (x >= 30.0) & (x < 35.0) & (y >= 70.0) & (y < 75.0)
+            return approach | elsewhere | ((x >= 44.0) & (x <= 56.0))
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        tif = Path(tmp.name) / "dtm.tif"
+        centres = 0.25 + 0.5 * np.arange(200)
+        cx, cy = np.meshgrid(centres, 100.0 - centres)
+        band = np.where(hole(cx, cy), np.nan, self._street(cx, cy)).astype(np.float32)
+        with rasterio.open(
+            tif, "w", driver="GTiff", width=200, height=200, count=1,
+            dtype="float32", transform=from_origin(0.0, 100.0, 0.5, 0.5),
+        ) as dataset:
+            dataset.write(band[None])
+
+        xs = ys = np.arange(101, dtype=np.float64)
+        gx, gy = np.meshgrid(xs, ys)
+        # The hole as the fill left it: sunk toward the canal.
+        heights = np.where(hole(gx, gy), 1.5, self._street(gx, gy))
+        terrain = SimpleNamespace(xs=xs, ys=ys, heights=heights, measured=heights.copy(),
+                                  geotiff_path=tif)
+        filled = fill_approaches(terrain, [(deck, (0.0, 1.0))], water=[canal])
+        return terrain, filled
+
+    def test_the_street_before_a_deck_is_at_street_height(self):
+        terrain, filled = self._run()
+        self.assertGreater(filled, 0)
+        for grid in (terrain.heights, terrain.measured):
+            # [iy, ix]: the west street at 3.4, the east one at 3.1.
+            self.assertAlmostEqual(grid[50, 41], 3.4, places=4)
+            self.assertAlmostEqual(grid[47, 43], 3.4, places=4)
+            self.assertAlmostEqual(grid[50, 59], 3.1, places=4)
+            self.assertAlmostEqual(grid[53, 57], 3.1, places=4)
+
+    def test_the_street_reaches_the_deck_at_its_height(self):
+        """The ground between two nodes is read off both: with the node
+        across the deck's end at the canal's bed, the street still sloped
+        down to the deck's edge. That node is the abutment."""
+        from src.elevation import _bilinear_on_grid
+
+        terrain, _ = self._run()
+        self.assertAlmostEqual(terrain.heights[50, 45], 3.4, places=4)
+        self.assertAlmostEqual(terrain.heights[50, 55], 3.1, places=4)
+        edge = _bilinear_on_grid(terrain.measured, terrain.xs, terrain.ys,
+                                 np.array([44.0, 43.5, 56.0, 56.5]), np.full(4, 50.0))
+        np.testing.assert_allclose(edge, [3.4, 3.4, 3.1, 3.1], atol=1e-4)
+
+    def test_only_the_ramps_are_filled(self):
+        terrain, _ = self._run()
+        # Under the deck and in the canal: the ground under the bridge's own.
+        self.assertAlmostEqual(terrain.heights[50, 50], 1.5)
+        self.assertAlmostEqual(terrain.heights[50, 46], 1.5)
+        self.assertAlmostEqual(terrain.heights[50, 54], 1.5)
+        self.assertAlmostEqual(terrain.heights[20, 50], 1.5)
+        # A hole away from any bridge is the fill's to close.
+        self.assertAlmostEqual(terrain.heights[72, 32], 1.5)
 
 
 class TestDeckSlab(unittest.TestCase):
@@ -8735,7 +8837,7 @@ def _layered_fixture():
 class TestLayeredSurfaces(unittest.TestCase):
     """What the layered style fetches besides its own ground."""
 
-    def _build(self, surfaces_cfg: dict, keep_areas: bool):
+    def _build(self, surfaces_cfg: dict, keep_areas: bool, **extra):
         from types import SimpleNamespace
         from unittest import mock
 
@@ -8780,7 +8882,7 @@ class TestLayeredSurfaces(unittest.TestCase):
                     mock.patch.object(surfaces_module, "build_road_mesh", create=True):
                 return surfaces_module.build_surfaces(
                     bbox, Path(tmp), surfaces_cfg=cfg, terrain=terrain,
-                    keep_areas=keep_areas,
+                    keep_areas=keep_areas, **extra,
                 )
 
     def test_the_outlines_the_tree_detector_needs_are_kept(self):
@@ -8802,6 +8904,27 @@ class TestLayeredSurfaces(unittest.TestCase):
 
         # Without the layered ground nothing asks for the outlines.
         self.assertEqual(self._build({"road_geometry": False}, keep_areas=False).roads, [])
+
+    def test_the_ground_is_mended_by_the_water_before_the_roads_are_laid(self):
+        """The streets up to a canal bridge are filled once the water is
+        known, and the road mesh, laid on that ground, has to come after."""
+        from unittest import mock
+
+        order = []
+
+        class Laid(Exception):
+            pass
+
+        def lay(*_args, **_kwargs):
+            order.append("roads")
+            raise Laid
+
+        def mend(water):
+            order.append(("mend", len(water)))
+
+        with mock.patch("src.roads.build_road_mesh", lay), self.assertRaises(Laid):
+            self._build({}, keep_areas=False, before_roads=mend)
+        self.assertEqual(order, [("mend", 1), "roads"])
 
 
 class TestQuadTerrain(unittest.TestCase):
@@ -11090,8 +11213,12 @@ class TestTerminal(unittest.TestCase):
 
         self.assertEqual(self._yard(paint), [])
 
-    def _terminal(self, **switches):
-        """A quay with a crane track, a yard crane on it and a block of stacks."""
+    def _terminal(self, yard_kind="gesloten verharding", rails=True, basin_width=50.0, **switches):
+        """A quay with a crane track, a yard crane on it and a block of stacks.
+
+        `yard_kind` is the yard's BGT ``fysiek_voorkomen``; without `rails`
+        the BGT has no crane rails; `basin_width` is how wide the water is.
+        """
         from types import SimpleNamespace
         from unittest import mock
 
@@ -11104,8 +11231,9 @@ class TestTerminal(unittest.TestCase):
         from src.surfaces import WaterBody
 
         bbox = BBox(0.0, 0.0, 200.0, 200.0)
-        basin = WaterBody(rings=[np.array([[0, 0], [200, 0], [200, 50], [0, 50], [0, 0]], float)],
-                          level_nap=0.5, area_m2=10000.0, measured=True)
+        shore = 50.0 - basin_width
+        basin = WaterBody(rings=[np.array([[0, shore], [200, shore], [200, 50], [0, 50], [0, shore]], float)],
+                          level_nap=0.5, area_m2=200.0 * basin_width, measured=True)
 
         def line(y):
             return {"geometry": {"type": "LineString", "coordinates": [[10, y], [190, y]]},
@@ -11113,11 +11241,12 @@ class TestTerminal(unittest.TestCase):
                                    "relatieve_hoogteligging": 0}}
 
         square = [[0, 50], [200, 50], [200, 200], [0, 200], [0, 50]]
+        train = {"geometry": {"type": "LineString", "coordinates": [[10, 190], [190, 190]]},
+                 "properties": {"functie": "trein"}}
         features = {
-            "spoor": [line(60), line(80), {"geometry": {"type": "LineString", "coordinates": [[10, 190], [190, 190]]},
-                                           "properties": {"functie": "trein"}}],
+            "spoor": ([line(60), line(80)] if rails else []) + [train],
             "onbegroeidterreindeel": [{"geometry": {"type": "Polygon", "coordinates": [square]},
-                                       "properties": {"fysiek_voorkomen": "erf"}}],
+                                       "properties": {"fysiek_voorkomen": yard_kind}}],
             "pand": [{"geometry": {"type": "Polygon", "coordinates": [
                 [[150, 150], [190, 150], [190, 180], [150, 180], [150, 150]]]}, "properties": {}}],
         }
@@ -11207,6 +11336,25 @@ class TestTerminal(unittest.TestCase):
         self.assertLessEqual(boxes[:, 1].max(), 110.5)
         self.assertAlmostEqual(boxes[:, 2].min(), 3.0, places=6)
         self.assertAlmostEqual(boxes[:, 2].max(), 3.0 + 2 * CONTAINER_HEIGHT_M, delta=0.05)
+
+    def test_a_yard_that_is_someones_erf_has_no_containers(self):
+        """Stair towers and sheds in a block's courtyard are flat tops at
+        container heights too: 43 containers round the Maliebaan."""
+        built, _ = self._terminal(yard_kind="erf")
+        self.assertNotIn("container", built.counts)
+        self.assertEqual(built.counts.get("gantry_crane"), 1)
+
+    def test_a_harbour_quay_is_enough_without_crane_rails(self):
+        built, _ = self._terminal(rails=False)
+        self.assertEqual(built.counts.get("container"), 4 * 2 * 2)
+
+    def test_a_canal_with_no_crane_rails_is_no_terminal(self):
+        built, _ = self._terminal(rails=False, basin_width=30.0)
+        self.assertNotIn("container", built.counts)
+
+    def test_crane_rails_make_a_terminal_by_a_canal(self):
+        built, _ = self._terminal(basin_width=30.0)
+        self.assertEqual(built.counts.get("container"), 4 * 2 * 2)
 
     def test_every_crane_and_container_carries_a_paint(self):
         from src.harbour import CONTAINER, CRANE
@@ -12186,6 +12334,74 @@ class TestCollisionLayer(unittest.TestCase):
         self.assertAlmostEqual(ground_wall[:, 2].max(), 2.0, places=2)
         self.assertIn("parapet", built.kind_names)
         self.assertIn("wall", built.kind_names)
+
+    def test_a_wall_beside_a_bridges_end_is_a_wing_wall(self):
+        """The BGT puts a singel bridge's wing walls on the ground, level 0: a
+        garden wall's two metres, its top dropping with the bank into the
+        canal, a brown wedge each side of the Maliebaan bridge. A wing wall is
+        a parapet over the street, its foot down the bank; a wall down on a
+        wharf under the bridge stays a wall."""
+        import tempfile
+
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        def square(x0, y0, x1, y1):
+            return {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+
+        walls = [
+            # Along the west ramp, from the street out over the bank.
+            {"properties": {"type": "muur", "relatieve_hoogteligging": 0},
+             "geometry": square(30.0, 55.0, 45.5, 55.4)},
+            # Down on the wharf, under the bridge.
+            {"properties": {"type": "muur", "relatieve_hoogteligging": 0},
+             "geometry": square(46.0, 30.0, 46.4, 70.0)},
+        ]
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return (walls if collection == "scheiding_vlak" else []), {}
+
+        class Terrain:
+            def surface(self, x, y):
+                # Street at +3.1 m, the bank down to a wharf at +0.5 m, the
+                # canal from x 47 to 53.
+                x = np.atleast_1d(np.asarray(x, float))
+                return np.interp(np.abs(x - 50.0), [0.0, 3.0, 5.0, 7.0, 100.0], [-1.0, -1.0, 0.5, 3.1, 3.1])
+
+        def deck_at(x, y, reach=0.6):
+            # The deck from x 42 to 58 and y 45 to 55: a hump from the street
+            # at its ends to +3.85 m over the canal; past its ends, the street.
+            x = np.atleast_1d(np.asarray(x, float))
+            y = np.atleast_1d(np.asarray(y, float))
+            near = (x > 42 - reach) & (x < 58 + reach) & (y > 45 - reach) & (y < 55 + reach)
+            hump = np.interp(np.abs(x - 50.0), [0.0, 8.0], [3.85, 3.15])
+            return np.where(near, hump, np.nan)
+
+        real = barriers_module.fetch_current
+        barriers_module.fetch_current = fake_fetch
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                built = barriers_module.build_barriers(
+                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
+                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                                  "max_retries": 1, "max_pages": 1},
+                    terrain=Terrain(), deck_at=deck_at,
+                )
+        finally:
+            barriers_module.fetch_current = real
+        self.assertEqual(built.counts.get("wing_walls"), 1)
+        v = built.vertices
+        wing = v[(v[:, 1] > 54.9) & (v[:, 0] < 45.6)]
+        high = wing[wing[:, 2] > 3.5]
+        # Chest height over the street all along: no wedge down the bank ...
+        self.assertGreaterEqual(high[:, 2].min(), 3.1 + barriers_module.PARAPET_M - 0.01)
+        self.assertLessEqual(high[:, 2].max(), 3.85 + barriers_module.PARAPET_M + 0.01)
+        # ... and its foot on the bank where the bank is.
+        self.assertLess(wing[:, 2].min(), 0.5)
+        wharf = v[np.abs(v[:, 0] - 46.2) < 0.3]
+        self.assertTrue(len(wharf))
+        self.assertLess(wharf[:, 2].max(), 3.0)
+        self.assertIn("parapet", built.kind_names)
 
     def test_a_wall_in_a_tunnel_is_not_drawn_over_it(self):
         """The Maastunnel's dividing wall is in the BGT below ground; stood on

@@ -1318,7 +1318,9 @@ How it is built (`src/layered.py`):
   crane as a clump of tall trees, so the tree detector keeps 8 m off every
   crane, and off every container stack.
 * **Containers** (`layered.harbour_containers`). On BGT yard ground
-  (`onbegroeidterreindeel`), off the buildings, a flat top in the surface
+  (`onbegroeidterreindeel`, not an `erf`, someone's own yard) within 500 m
+  of a crane rail or of a quay on open water (wider than 40 m; a canal's
+  quays and a park's lake do not count), off the buildings, a flat top in the surface
   model at one to six container heights (2.59 m, or a high cube's 2.90 m) is
   a stack that many high. Each flat top is filled with containers 2.44 m
   wide, forty-footers where two twenty-foot lengths lie in a row, along the
@@ -1711,7 +1713,9 @@ water). A bridge's parapets are BGT walls up at the deck's level
 from the canal bed to above the deck, closing the canal under every bridge.
 A barrier above the ground now stands on the deck under it, read as the
 bridges stage reads the decks (`structures.deck_surface`). A deck's height is
-the median of the surface model over a 0.5 m grid inside it; read at the
+the 25th percentile of the surface model over a 0.5 m grid inside it (trees
+over a singel put 41% of one deck's readings in their crowns, and the median
+followed them); read at the
 corners of its triangles, a small canal bridge was six points on its edges,
 water and quay, and two of Amsterdam's 43 decks fell back to a guess five
 metres over the canal.
@@ -2338,10 +2342,42 @@ Erasmusbrug into the Maas.
 `pijler` — the deck and the piers holding it up, as separate polygons — and a
 deck is a hard surface, so the AHN *surface* model sees it where the terrain
 model, which is bare ground by definition, does not. Over a square kilometre of
-the Maas the DSM returns a reading on all seventeen decks. The height is a
-median over each deck rather than a point sample, because the DSM also caught
-the railings, the gantries and whatever was driving across when it was flown.
+the Maas the DSM returns a reading on all seventeen decks. The height is the
+25th percentile over each deck rather than a point sample, because the DSM also
+caught the railings, the gantries, the trees leaning over it and whatever was
+driving across when it was flown, all of it above the deck.
+
+**A canal bridge is a hump.** A deck over water that stands higher than the
+street beyond an end comes down to that street (`structures.deck_profile`):
+its crown at the deck's height over the middle of the water, each side easing
+down to the street at its end, never steeper than 15%. The singel bridge at
+the Maliebaan stood flat 0.7 m and 0.9 m above the streets at its two ends,
+a step up onto it. An end that leads onto water or onto another deck part
+stays at the deck's height, so a bridge in several parts is one hump. The
+street is read a metre past the end at five points spread evenly across it, a
+fifth in from either side: read per edge, the short jogs at a skewed end's
+corners outvoted its middle, and the banks beside the bridge brought the
+Maliebaan's east end down to 3.2 m with the street at 3.4. The
+railings, the parapets and whatever else stands on the deck follow it.
 Piers are extruded from the deck down to whatever they stand on.
+
+**The street up to a bridge is the street.** AHN files a canal bridge's ramps
+with the bridge, so the bare earth has a hole three to five metres into each
+street beyond the deck. The hole was filled in from all round, the canal
+included, and every street sloped down toward the water right where it met
+the deck: at the Maliebaan from 3.3 m to 1.5 m, a ditch in front of each end.
+The ramps are now filled from the street side (`structures.fill_approaches`):
+each empty point beyond a deck end takes the first surveyed height further
+out along the street. The fill goes one grid step and a half past the deck's
+end as well, under the deck: the ground between two grid nodes is read off
+both, and with the node across the end at the canal's bed the street still
+sloped a metre down to the deck's edge. That node is the abutment; the ground
+drops to the water under the bridge, out of sight. Further under the deck and
+in the water nothing changes, and a hole away from any bridge is still the
+general fill's. It runs once the water
+is known and before the roads are laid (`build_surfaces(before_roads=)`), so
+the road surface, the deck ends and everything standing there read the same
+ground.
 
 **A deck is a slab.** It was its top alone, a sheet laid over the canal. From
 the water, from the quay and from a car under a viaduct a bridge is mostly its
@@ -2394,7 +2430,12 @@ shoal across the water under the arch.
 Utrecht bridges as walls (`muur`) at level 1, with no height, and a wall is
 two metres: every bridge over the Oudegracht stood boxed in between brick
 walls a head taller than the people on it. A wall on a deck is a parapet of
-1 m now (`barriers.heights.parapet` changes it). A street photo taken on a
+1 m now (`barriers.heights.parapet` changes it). So is a wing wall: a wall
+the BGT puts on the ground within 3 m of a deck, on the street the deck comes
+down to. As a two-metre wall its top dropped with the bank into the canal, a
+brown wedge each side of the bridge; as a parapet its top stays 1 m over the
+street or the deck, and its foot goes down the bank. A wall down on a wharf
+under the bridge is metres below the deck and stays a wall. A street photo taken on a
 bridge stands on its deck as well: placed on the survey, the camera stood on
 the wharf four metres down, inside the bridge, and was matched against walls
 it could not see.

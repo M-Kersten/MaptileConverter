@@ -354,6 +354,14 @@ def _footprint_lookup(buildings):
 # tall: the BGT gives no height, and a wall's two metres boxed the bridges in.
 PARAPET_M = 1.0
 
+# A wall on the ground within this of a bridge deck, on ground no more than
+# `WING_STEP_M` below the deck there, is a wing wall: the parapet along the
+# bridge's ramp. The BGT puts it at level 0, so it got a garden wall's two
+# metres, and where the bank drops into the canal beside the abutment its top
+# dropped with it: a brown wedge either side of every Utrecht singel bridge.
+WING_REACH_M = 3.0
+WING_STEP_M = 0.5
+
 # A canopy left smaller than this once the buildings are cut out of it is a
 # sliver along a facade, not a roof.
 CANOPY_MIN_M2 = 4.0
@@ -690,6 +698,14 @@ def _span(base_z, style: BarrierStyle):
     return base_z - EMBED_M, base_z + style.height_m
 
 
+def _base_under(base, xy: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """A barrier's bottom on the ground `base` gives under each of `xy`,
+    embedded, never above `low` nor within a hand of its top."""
+    ground = np.asarray(base(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
+    below = np.where(np.isfinite(ground), ground - EMBED_M, low)
+    return np.minimum(np.minimum(below, low), high - 0.05)
+
+
 @dataclass(frozen=True)
 class BarrierStyle:
     """What one BGT type is drawn as."""
@@ -864,12 +880,14 @@ class BarrierSet:
         return out
 
 
-def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
+def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle, base=None):
     """One polyline into a closed prism, as ``(vertices, triangles)``.
 
     The base follows the terrain and the top follows the base, so a wall up a
     slope stays the same height all the way along rather than levelling off or
-    burying itself.
+    burying itself. With `base`, the base follows that instead and the top
+    stays `style.height_m` over `sampler`: a wing wall beside a bridge's ramp
+    keeps its top over the street while its foot goes down the bank.
 
     The ground is sampled at each rail, not once along the centreline. A wall
     has width, and the mitre at a corner widens it further -- up to two and a
@@ -896,6 +914,9 @@ def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
     low_left, _ = _span(ground_left, style)
     low_right, _ = _span(ground_right, style)
     _, high = _span(np.maximum(ground_left, ground_right), style)
+    if base is not None:
+        low_left = _base_under(base, left, low_left, high)
+        low_right = _base_under(base, right, low_right, high)
 
     n = len(points)
     # Four rails: left-low, left-high, right-high, right-low. Ordered around
@@ -962,8 +983,13 @@ def _extrude_rings(
     tolerance_m: float = 0.05,
     top_z: float | None = None,
     base_on_ground: bool = False,
+    base=None,
 ):
     """A polygon into a prism, as ``(vertices, triangles, uvs)``.
+
+    `base`, a second sampler, puts the bottom on the ground it gives while
+    the top stays `style.height_m` over `sampler` (`_sweep_line`); the ring
+    then follows the bends of `base`, the ground the foot has to meet.
 
     The outer ring and any holes all become vertical quads. The top of a
     strip -- most walls -- is a ladder of quads across it (`_strip_cap`);
@@ -1010,7 +1036,7 @@ def _extrude_rings(
     # that is flat anyway: an awning cut every metre was a hundred triangles
     # holding a flat plate flat, 26,580 of them over Hoek van Holland.
     if step_m > 0 and not flat_piece:
-        rings = [_ring_drape(ring, sampler, step_m, tolerance_m) for ring in rings]
+        rings = [_ring_drape(ring, base or sampler, step_m, tolerance_m) for ring in rings]
 
     cap_faces = None
     if len(rings) == 1:
@@ -1035,6 +1061,8 @@ def _extrude_rings(
             # notices; underground is not.
             ground = np.full(len(flat), float(ground.max()))
         low, high = _span(ground, style)
+        if base is not None and style.lift_m <= 0.0:
+            low = _base_under(base, flat, low, high)
 
     n = len(flat)
     vertices = np.vstack([
@@ -1173,6 +1201,42 @@ def build_barriers(
         deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(below.shape)
         return np.where(np.isfinite(deck), np.fmax(deck, below), below)
 
+    def deck_near(x, y):
+        """The deck within `WING_REACH_M`; past its end, the street its hump
+        comes down to (`structures.deck_profile`). NaN off every deck."""
+        try:
+            return deck_at(x, y, reach=WING_REACH_M)
+        except TypeError:  # a plain f(x, y), as in the tests
+            return deck_at(x, y)
+
+    def wing_top(x, y):
+        """What a wing wall's top stands over: the street or the deck."""
+        below = np.asarray(terrain.surface(x, y), dtype=np.float64)
+        deck = np.asarray(deck_near(x, y), dtype=np.float64).reshape(below.shape)
+        return np.where(np.isfinite(deck), np.fmax(deck, below), below)
+
+    def is_wing(geometry) -> bool:
+        """A wall beside a bridge's end, on the street the deck meets.
+
+        Not a wall down on a wharf under the bridge: its ground is metres
+        below the deck over it.
+        """
+        import shapely
+
+        try:
+            xy = shapely.get_coordinates(shapely.geometry.shape(geometry))
+        except Exception:  # noqa: BLE001 - a broken outline is just a wall
+            return False
+        if not len(xy):
+            return False
+        deck = np.asarray(deck_near(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
+        near = np.isfinite(deck)
+        if not near.any():
+            return False
+        ground = np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64)
+        ground = ground[np.isfinite(ground)]
+        return bool(len(ground)) and float(ground.max()) >= float(deck[near].min()) - WING_STEP_M
+
     def styled(table, collection, plus_type, raised=False):
         style = table.get((collection, plus_type))
         if style is not None and raised and style.name == "wall":
@@ -1212,6 +1276,18 @@ def build_barriers(
                 continue
             raised = level > 0
             ground = on_deck if raised and deck_at is not None else terrain.surface
+            base = None
+            table = LINE_STYLES if geometry_type in ("LineString", "MultiLineString") else AREA_STYLES
+            plain = table.get((collection, plus_type))
+            if (
+                not raised and deck_at is not None
+                and plain is not None and plain.name == "wall"
+                and is_wing(geometry)
+            ):
+                # A wing wall: a parapet over the street the bridge comes
+                # down to, its foot down the bank to the ground under it.
+                raised, ground, base = True, wing_top, terrain.surface
+                counts["wing_walls"] = counts.get("wing_walls", 0) + 1
 
             if geometry_type in ("LineString", "MultiLineString"):
                 style = styled(LINE_STYLES, collection, plus_type, raised)
@@ -1230,10 +1306,10 @@ def build_barriers(
                         if _length(piece) < MIN_LENGTH_M:
                             continue
                         dense, _profile = _drape_points(
-                            piece, ground, step_m, drape_tolerance_m
+                            piece, base or ground, step_m, drape_tolerance_m
                         )
                         verts, tris, uvs = _sweep_line(
-                            dense, ground, style
+                            dense, ground, style, base=base
                         )
                         if len(tris):
                             chunks.append(
@@ -1243,7 +1319,7 @@ def build_barriers(
                             fat = collider_for(style)
                             if fat is not None:
                                 c_verts, c_tris, _ = _sweep_line(
-                                    dense, ground, fat
+                                    dense, ground, fat, base=base
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))
@@ -1310,7 +1386,7 @@ def build_barriers(
                                 counts[key] = counts.get(key, 0) + 1
                         verts, tris, uvs = _extrude_rings(
                             rings, ground, style, step_m,
-                            tolerance_m=drape_tolerance_m, top_z=top,
+                            tolerance_m=drape_tolerance_m, top_z=top, base=base,
                         )
                         if len(tris):
                             chunks.append((verts, tris, uvs, style))
@@ -1319,7 +1395,7 @@ def build_barriers(
                             if fat is not None:
                                 c_verts, c_tris, _ = _extrude_rings(
                                     rings, ground, fat, step_m,
-                                    tolerance_m=drape_tolerance_m, top_z=top,
+                                    tolerance_m=drape_tolerance_m, top_z=top, base=base,
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))

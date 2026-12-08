@@ -436,6 +436,7 @@ def build_surfaces(
     network=None,
     keep_areas: bool = False,
     level_raster=None,
+    before_roads=None,
 ) -> SurfaceSet:
     """Fetch water and land cover, classify the terrain grid, build the roads.
 
@@ -448,6 +449,9 @@ def build_surfaces(
     bare-earth model filters out, keeping mostly the ships. ``keep_areas`` keeps every road, verge,
     island and terrain polygon with the layer the modellers' style draws it as
     (`SurfaceSet.areas`).
+    ``before_roads(water)`` runs once the water is known and before the
+    roads are laid on the ground: the pipeline mends the ground there that
+    only the water tells it how to (the streets up to a canal bridge).
     """
     import rasterio
 
@@ -635,6 +639,9 @@ def build_surfaces(
                 np.isnan(bed[mask]), level, np.minimum(bed[mask], level)
             )
         result.water_bed = np.flipud(bed)
+
+    if before_roads is not None and result.water:
+        before_roads(result.water)
 
     if result.roads:
         result.counts["road_parts"] = len(result.roads)

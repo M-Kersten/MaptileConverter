@@ -113,7 +113,7 @@ from src.imagery import build_aerial  # noqa: E402
 from src.rails import KIND_NAMES as RAIL_KIND_NAMES  # noqa: E402
 from src.rails import RailSet, build_rails, save_rails  # noqa: E402
 from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
-from src.structures import deck_outlines  # noqa: E402
+from src.structures import deck_outlines, fill_approaches  # noqa: E402
 from src.structures import (  # noqa: E402
     StructureSet,
     build_structures,
@@ -977,6 +977,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
 
     surfaces = SurfaceSet()
+    canal_decks = ()
     water_texture = None
     level_dsm = None
     if want_surfaces:
@@ -1019,6 +1020,22 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     cache_dir=work_dir / "_bgt",
                 )
 
+            # The survey has no ground on a canal bridge's ramps: AHN files
+            # them with the bridge, and the hole, filled in from all round,
+            # sank every street into the canal at the bridge. Filled from the
+            # street side instead, once the water is known and before the
+            # roads, or anything else, are laid on the ground.
+            approaches = {}
+
+            def mend_approaches(water):
+                approaches["decks"] = deck_outlines(
+                    config.bbox, structures_cfg=config.structures, water=water,
+                )
+                filled = fill_approaches(terrain, approaches["decks"], water=water)
+                if filled:
+                    LOG.info("%d terrain nodes on the streets up to bridges filled "
+                             "from the street", filled)
+
             surfaces = build_surfaces(
                 config.bbox,
                 work_dir,
@@ -1030,7 +1047,13 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # polygon as a layer of its own.
                 keep_areas=layered,
                 level_raster=level_dsm,
+                before_roads=(
+                    mend_approaches
+                    if want_structures and config.structures.get("bridges", True)
+                    else None
+                ),
             )
+            canal_decks = approaches.get("decks", ())
             if surfaces.class_grid is not None:
                 write_land_cover(surfaces, config.bbox, out_dir)
             # The layered style draws its water in a flat colour of its own,
@@ -1290,6 +1313,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 structures_cfg=config.structures,
                 terrain=terrain,
                 dsm_sampler=surface_at,
+                # The same water the bridges stage reads: a deck over it is a
+                # hump, and what stands on it follows.
+                water=surfaces.water if want_surfaces else None,
             )
 
     trees = TreeSet()

@@ -82,6 +82,12 @@ LADDER_BELOW_WATER_M = 1.0
 FITTED_QUAY_M = 1.0
 # No tree is found within this of a crane.
 CRANE_CLEAR_M = 8.0
+# Containers are looked for only this far from a crane rail or a harbour
+# quay (a quay on open water, as for the bollards): a terminal's yard runs
+# back from its quay, a deep one some hundreds of metres. And never on these
+# kinds of open ground, which are someone's own yard.
+TERMINAL_REACH_M = 500.0
+PRIVATE_YARDS = ("erf",)
 # How coarsely the ground under the surface model is sampled, for heights
 # above the paving.
 GROUND_STEP_M = 4.0
@@ -406,7 +412,7 @@ def build_harbour(
     if cranes or containers:
         _terminal(
             result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs,
-            cranes=cranes, containers=containers,
+            cranes=cranes, containers=containers, quays=quays,
         )
 
     if chunks:
@@ -453,7 +459,8 @@ def _shapes(collection: str, bbox: BBox, fetch_kwargs: dict, keep=None) -> list:
     return out
 
 
-def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, cranes, containers):
+def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, cranes, containers,
+              quays=()):
     """Crane rails, and what the surface model saw standing on the terminal."""
     import shapely
 
@@ -461,8 +468,8 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
 
     box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
     tracks = []
-    if cranes:
-        rails, levels = [], []
+    rails, levels = [], []
+    if cranes or containers:
         for line, props in _shapes(
             "spoor", bbox, fetch_kwargs,
             keep=lambda p: "kraan" in str(p.get("plus_functie") or "").lower(),
@@ -475,6 +482,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
                 if part.geom_type == "LineString" and part.length >= 2.0:
                     rails.append(part)
                     levels.append(level)
+    if cranes:
         length = 0.0
         for line, level in zip(rails, levels):
             count = max(int(np.ceil(line.length / 10.0)), 1)
@@ -542,7 +550,23 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
         result.crane_height = np.array(heights)
 
     if containers:
-        yard = [g for g, _ in _shapes("onbegroeidterreindeel", bbox, fetch_kwargs)]
+        # Only where a terminal can be: near a crane rail or a harbour quay.
+        port = _port_zone(rails, quays, wet)
+        if port is None:
+            return
+        # Open ground, and not an "erf": a house's or a block's own yard. Its
+        # sheds, stair towers and extensions are flat tops two and a half
+        # metres up as much as a stack is, and put 43 containers into the
+        # courtyards round the Maliebaan in Utrecht.
+        yard = [
+            piece
+            for g, _ in _shapes(
+                "onbegroeidterreindeel", bbox, fetch_kwargs,
+                keep=lambda p: str(p.get("fysiek_voorkomen") or "").lower() not in PRIVATE_YARDS,
+            )
+            for piece in shapely.get_parts(g.intersection(port))
+            if piece.geom_type == "Polygon" and not piece.is_empty
+        ]
         if not yard:
             return
         sheds = [g.buffer(1.0) for g, _ in _shapes("overigbouwwerk", bbox, fetch_kwargs)]
@@ -586,6 +610,31 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
             result.counts["container"] = built
             result.counts["container_stack"] = len(tiers)
             result.stack_tiers = np.array(tiers, dtype=np.int64)
+
+
+def _port_zone(rails, quays, wet):
+    """Where a container terminal can be, or None for nowhere in this area.
+
+    Within `TERMINAL_REACH_M` of a crane rail, or of a quay on open water
+    (wider than `2 * OPEN_WATER_M`). A canal's quays do not count, nor a pond
+    with no quay: the singels of Utrecht and a park's lake are no harbour.
+    """
+    import shapely
+
+    anchors = list(rails or ())
+    if quays and wet is not None:
+        open_water = wet.buffer(-OPEN_WATER_M)
+        if not open_water.is_empty:
+            anchors += [
+                q for q in quays
+                if q is not None and not q.is_empty
+                and shapely.distance(open_water, q) <= OPEN_WATER_M + 3.0
+            ]
+    if not anchors:
+        return None
+    zone = shapely.union_all(np.array(anchors, dtype=object)).buffer(TERMINAL_REACH_M)
+    shapely.prepare(zone)
+    return zone
 
 
 def _true_runs(flags: np.ndarray):
