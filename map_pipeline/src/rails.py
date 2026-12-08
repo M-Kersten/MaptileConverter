@@ -349,12 +349,18 @@ def build_track_geometry(
     step_m: float = DEFAULT_STEP_M,
     deck_sampler=None,
     tunnel_floor=None,
+    ground_at=None,
 ) -> None:
     """Turn centrelines into ballast and rail geometry, draped on the ground.
 
     ``deck_sampler`` supplies the height of track that the BGT marks as being
     above ground level. Without one, a viaduct is drawn at ground level and
     said to be.
+
+    ``ground_at(x, y)`` is the ground under track at grade where something
+    knows it better than ``sampler``, NaN elsewhere: beside a platform, the
+    station profile (`platforms.StationPlan.ground_at`). Track on a deck or in
+    a tunnel keeps its own.
     """
     ballast_tris, ballast_kind, ballast_uv = [], [], []
     rail_tris, rail_kind, rail_uv = [], [], []
@@ -370,6 +376,13 @@ def build_track_geometry(
         # One height across the track's width, because a track bed is level
         # across it. Sampling each edge separately would twist the rails.
         ground = np.asarray(sampler(points[:, 0], points[:, 1]), dtype=np.float64)
+        if line.level == 0 and ground_at is not None:
+            better = np.asarray(ground_at(points[:, 0], points[:, 1]), dtype=np.float64)
+            if np.isfinite(better).any():
+                ground = np.where(np.isfinite(better), better, ground)
+                rails.counts["tracks_on_a_station_profile"] = (
+                    rails.counts.get("tracks_on_a_station_profile", 0) + 1
+                )
         if line.level > 0 and deck_sampler is not None:
             ground = deck_sampler(points, ground)
         if line.level < 0:
@@ -552,6 +565,29 @@ def build_rails(
 
     if terrain is None:
         return result
+    return draw_rails(
+        result, work_dir, rails_cfg=rails_cfg, terrain=terrain, tunnel_floor=tunnel_floor,
+    )
+
+
+def draw_rails(
+    result: RailSet,
+    work_dir: Path,
+    *,
+    rails_cfg: dict,
+    terrain,
+    tunnel_floor=None,
+    ground_at=None,
+) -> RailSet:
+    """Draw the tracks `build_rails` fetched (with no terrain) on `terrain`.
+
+    The two halves are apart so that something can be learned from the
+    centrelines before they are drawn: which platforms stand along them, and
+    so `ground_at`, the station profile they are laid on there.
+    """
+    if not result.lines:
+        return result
+    elevated = sum(1 for line in result.lines if line.level > 0)
 
     deck_sampler = None
     if elevated:
@@ -577,6 +613,7 @@ def build_rails(
         step_m=float(rails_cfg.get("step_m", DEFAULT_STEP_M)),
         deck_sampler=deck_sampler,
         tunnel_floor=tunnel_floor,
+        ground_at=ground_at,
     )
 
     LOG.info(
@@ -625,6 +662,7 @@ __all__ = [
     "clip_line_to_bbox",
     "deck_from_dsm",
     "densify",
+    "draw_rails",
     "offset_normals",
     "save_rails",
 ]

@@ -252,6 +252,7 @@ def write_scene_description(
     vehicles_cfg: dict | None = None,
     rail_texture: Path | None = None,
     rail_kind_names: dict | None = None,
+    platform_file: str | None = None,
     structure_texture: Path | None = None,
     structure_brick: tuple[Path, Path] | None = None,
     deck_paving: str | None = None,
@@ -426,6 +427,9 @@ def write_scene_description(
             if rail_texture is not None
             else {}
         ),
+        # Station platforms (`src/platforms.py`): one object each, in plain
+        # materials by name, so a photographed paving of the same name wins.
+        "platforms": {"file": platform_file} if platform_file else {},
         "structures": (
             {
                 "file": "structures.npz",

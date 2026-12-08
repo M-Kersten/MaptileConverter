@@ -613,6 +613,11 @@ DEFAULTS: dict[str, Any] = {
         # How far apart points along a track may get before the ground under
         # it stops being followed.
         "step_m": 4.0,
+        # Station platforms (BGT kunstwerkdeel perron) beside train track, as
+        # bodies standing this high over the top of the rail: 0.76 m is the
+        # Dutch standard. See src/platforms.py.
+        "platforms": True,
+        "platform_above_rail_m": 0.76,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,

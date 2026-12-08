@@ -111,7 +111,14 @@ from src.traffic import (  # noqa: E402
 )
 from src.imagery import build_aerial  # noqa: E402
 from src.rails import KIND_NAMES as RAIL_KIND_NAMES  # noqa: E402
-from src.rails import RailSet, build_rails, save_rails  # noqa: E402
+from src.rails import RailSet, build_rails, draw_rails, save_rails  # noqa: E402
+from src.platforms import (  # noqa: E402
+    PlatformSet,
+    StationPlan,
+    build_platforms,
+    plan_stations,
+    save_platforms,
+)
 from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
 from src.structures import deck_outlines, fill_approaches  # noqa: E402
 from src.structures import (  # noqa: E402
@@ -170,6 +177,7 @@ from src.validate import (  # noqa: E402
     check_roof_atlas,
     check_traffic,
     check_rails,
+    check_platforms,
     check_signs,
     check_structures,
     check_vehicles,
@@ -947,6 +955,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     want_usage = bool(config.usage["enabled"])
     want_vehicles = bool(config.vehicles["cars"] or config.vehicles["boats"])
     want_rails = bool(config.rails["enabled"])
+    want_platforms = want_rails and bool(config.rails.get("platforms", True))
     want_solar = bool(config.structures.get("solar_panels", True))
     want_structures = bool(
         config.structures["bridges"] or config.structures["tunnels"]
@@ -964,7 +973,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         (
             want_trees, want_surfaces, want_furniture, want_signs, want_barriers,
             want_usage, want_roofs, want_traffic,
-            want_vehicles, want_rails, want_structures, want_photos,
+            want_vehicles, want_rails, want_platforms, want_structures, want_photos,
         )
     ) + (0 if args.skip_blender else 1)
     step = 0
@@ -1734,18 +1743,66 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
 
     rails = RailSet()
     rail_texture = None
+    station = StationPlan()
+    station_ground = None
     if want_rails:
         with Stage("railways (BGT)", next_step(), total):
+            # Track below ground runs on its tunnel's floor.
+            tunnel_floor = structures.tunnels.floor_at if len(structures.tunnels) else None
             rails = build_rails(
-                config.bbox, work_dir, rails_cfg=config.rails, terrain=terrain,
-                # Track below ground runs on its tunnel's floor.
-                tunnel_floor=(
-                    structures.tunnels.floor_at if len(structures.tunnels) else None
-                ),
+                config.bbox, work_dir, rails_cfg=config.rails, terrain=None,
+                tunnel_floor=tunnel_floor,
+            )
+            if want_platforms and rails.lines:
+                # Beside a platform the track is laid on the survey along its
+                # own centreline, not on the ground as drawn: on the layered
+                # ground's squares the platform's bump spills into the bed.
+                # So the platforms are found before the track is drawn.
+                survey_dtm = work_dir / "ahn_dtm.tif"
+                station = plan_stations(
+                    config.bbox,
+                    rails,
+                    raster_sampler(survey_dtm) if survey_dtm.is_file() else None,
+                    fetch_kwargs={
+                        "page_limit": int(config.rails.get("page_limit", 1000)),
+                        "timeout": float(config.rails.get("timeout_s", 180)),
+                        "max_retries": int(config.rails.get("max_retries", 4)),
+                        "max_pages": int(config.rails.get("max_pages", 200)),
+                    },
+                )
+                if len(station) and len(station.survey_z):
+                    station_ground = station.ground_at(terrain.surface)
+            rails = draw_rails(
+                rails, work_dir, rails_cfg=config.rails, terrain=terrain,
+                tunnel_floor=tunnel_floor, ground_at=station_ground,
             )
             if len(rails.ballast_tris) or len(rails.rail_tris):
                 save_rails(rails, work_dir / "rails.npz")
                 rail_texture = generate_rail_texture(work_dir)
+
+    platforms = PlatformSet()
+    if want_platforms:
+        with Stage("station platforms (BGT)", next_step(), total):
+            # Built up to the rail beside them, not read off the survey: a
+            # platform built after the AHN was flown is not in it. After the
+            # rails, whose rail tops they stand on; and the ground gives way
+            # where the survey's old bump would show, and under the ballast the
+            # station profile moved, so it is saved again.
+            platforms = build_platforms(
+                station,
+                rails,
+                terrain,
+                ground_at=station_ground,
+                above_rail_m=float(config.rails.get("platform_above_rail_m", 0.76)),
+                rail_step_m=float(config.rails.get("step_m", 4.0)),
+                # The ground under the ballast stops at a tunnel's ceiling.
+                tunnels=structures.tunnels if len(structures.tunnels) else None,
+            )
+            if len(platforms):
+                save_platforms(platforms, work_dir / "platforms.npz")
+                if ground_layers is not None:
+                    ground_layers.save(work_dir)
+                terrain.save(work_dir)
 
     if photo_textures is None:
         # No street photos: the walls are still drawn, from the registers.
@@ -1831,6 +1888,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             kit=kit,
             rail_texture=rail_texture,
             rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
+            platform_file="platforms.npz" if len(platforms) else None,
             structure_texture=structure_texture,
             structure_brick=structure_brick,
             deck_paving=deck_paving if ground_layers is not None else None,
@@ -1880,6 +1938,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 **({"guardrails": guardrails.stats()} if len(guardrails) else {}),
                 "vehicles": vehicles.stats(),
                 "railways": rails.stats(),
+                **({"platforms": platforms.stats()} if len(platforms) else {}),
                 "structures": {
                     **structures.stats(),
                     "deck_heights_from": "AHN DSM, median over each deck",
@@ -2015,6 +2074,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             report, vehicles if want_vehicles else None, config.bbox, surfaces
         )
         check_rails(report, rails if want_rails else None, terrain)
+        check_platforms(report, platforms if want_platforms else None, terrain)
         check_structures(
             report, structures if want_structures else None, terrain
         )

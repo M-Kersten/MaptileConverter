@@ -3918,6 +3918,89 @@ def build_vehicles(scene: dict, work_dir: Path, material):
     return obj
 
 
+# The parts of a station platform, by kind as platforms.npz numbers them: the
+# material each is drawn in. Tegels is the layered ground's own, by name, so a
+# photographed paving of that name is the platform's too.
+PLATFORM_MATERIALS = {
+    "paving": ("Tegels", (0.305, 0.2961, 0.2705), 0.6),
+    "edge_stones": ("Perronrand", (0.42, 0.42, 0.40), 0.7),
+    "tactile_strip": ("Geleidelijn", (0.72, 0.72, 0.68), 0.7),
+    "sides": ("Perronrand", (0.42, 0.42, 0.40), 0.7),
+}
+
+
+def build_platforms(scene: dict, work_dir: Path) -> list:
+    """Station platforms: one object each, `Perron_01` west to east.
+
+    The bodies arrive closed and turned outwards from src/platforms.py; here
+    the corners they share are welded, so a platform is one piece a person
+    can select with L, and each part gets its material.
+    """
+    import bmesh
+
+    entry = scene.get("platforms") or {}
+    name = str(entry.get("file") or "")
+    path = work_dir / name
+    if not name or not path.is_file():
+        return []
+    with np.load(path) as data:
+        tris = data["tris"].astype(np.float64)
+        kinds = data["tri_kind"].astype(np.int64)
+        owner = data["tri_platform"].astype(np.int64)
+        names = [str(n) for n in data["platform_names"]]
+        kind_names = [str(n) for n in data["kind_names"]]
+    if not len(tris):
+        return []
+    origin = np.array([*scene["origin_rd"], float(scene["ground_z_offset_nap"])])
+    tris = tris - origin
+
+    # One slot per material, whichever kinds share it.
+    slot_names: list = []
+    slot_of_kind = np.zeros(len(kind_names), dtype=np.int64)
+    materials = []
+    for k, kind in enumerate(kind_names):
+        material_name, rgb, rough = PLATFORM_MATERIALS.get(kind, PLATFORM_MATERIALS["sides"])
+        if material_name not in slot_names:
+            slot_names.append(material_name)
+            materials.append(
+                bpy.data.materials.get(material_name)
+                or make_plain_material(material_name, rgb, rough)
+            )
+        slot_of_kind[k] = slot_names.index(material_name)
+    # In the paving's own tiles where the ground has it photographed.
+    paving = ((scene.get("layered") or {}).get("paving") or {}).get("Tegels") or {}
+    tile = float(paving.get("tile_m") or 2.0)
+
+    made = []
+    for p, label in enumerate(names):
+        sel = owner == p
+        if not sel.any():
+            continue
+        part = tris[sel]
+        n = len(part)
+        obj = build_mesh_object(
+            label,
+            part.reshape(-1, 3),
+            np.arange(n * 3),
+            np.arange(0, n * 3, 3),
+            np.full(n, 3),
+            _face_uv(part, tile),
+            slot_of_kind[kinds[sel]],
+            materials,
+            shade_smooth=False,
+        )
+        # Welded, not re-turned: the faces already look out of the body.
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj["maptile_role"] = "platform"
+        made.append(obj.name)
+        log(f"platforms: {obj.name}, {n} triangles")
+    return made
+
+
 def build_rails(scene: dict, work_dir: Path, material):
     """Track: a ballast bed with the two rails on it, one object per kind.
 
@@ -4842,6 +4925,10 @@ def main() -> int:
                 work_dir,
                 make_textured_material("M_rail", extra_textures["rail"], roughness=0.7),
             )
+
+    if (scene.get("platforms") or {}).get("file"):
+        with _Layer("Perrons", "Perrons"):
+            build_platforms(scene, work_dir)
 
     if "structure" in extra_textures:
         with _Layer("Structures", "Structures"):

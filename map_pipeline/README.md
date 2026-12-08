@@ -2656,6 +2656,78 @@ Tracks are clipped to the bbox. A railway does not stop at the edge of the area
 and the BGT returns any track that touches it in full, which stretched an 800 m
 model to 1592 m across before the clip went in.
 
+### Station platforms
+
+The BGT draws a platform as a structure, `kunstwerkdeel` of type `perron`, not
+as paving, so the ground stage never painted it and the terrain was whatever
+the survey made of it. At Oldenzaal two of the three platforms are in the DTM
+as a bump 0.95 to 1.0 m over the ground at the track, its sides sloping into
+the ballast; the third, 280 m east of the station, was built after the AHN was
+flown and is not there at all. So the height is not read off the survey.
+
+- **Beside a platform the track lies on the survey's own profile.** The ground
+  as drawn is no measure of it there: on the layered ground's 2 m squares the
+  survey's platform bump spills into the bed, and where the passenger tunnel's
+  stairs open the ground between the tracks it drops 2 m. Over Oldenzaal the
+  rail heads beside the platforms stood a median 0.37 m over the DTM, against
+  0.32 m of bed and rail, up to 0.87 m, and dipped 2 m at the stairs. The DTM
+  along a track's own centreline has neither fault, and what it sees there is
+  the top of the ballast. So before the rails are drawn, `plan_stations` finds
+  the platforms and reads the DTM every metre along the train tracks near
+  them; within 6 m of a platform the bed's top is laid on the median of what
+  it read within 3 m (15 m where there is nothing nearer: the DTM leaves out
+  the bridge over the tunnel), and over the next 40 m the track eases back
+  onto the ground as drawn. Track on a viaduct or in a tunnel keeps its own
+  height. Without the DTM the track lies as before.
+- **The top stands `rails.platform_above_rail_m` (0.76 m) over the rail.** That
+  is the Dutch standard, and the rail top is known: 0.20 m over the bed's top
+  beside a platform, so the platform stands 0.96 m over the survey's ballast,
+  which is where the survey has the old platforms. Every vertex takes the rail
+  top of the nearest of its own tracks there, so on a gradient the step into
+  the train is the same along the whole platform.
+- **The edge is where a train track runs along the outline**: within 2.5 m of
+  it and no more than 30° off parallel, so the short ends, near the track too,
+  are not edge. Along it lie edge stones 0.30 m wide and, from 0.60 m in, a
+  tactile strip 0.30 m wide, each a material of its own (`Perronrand`,
+  `Geleidelijn`); the rest is `Tegels`, the layered ground's paving by name,
+  so a photographed `Tegels` is the platform's too. The bands' widths and
+  colours are a first guess, to check against photographs.
+- **The body is closed**: top, sides down to 0.3 m under the lower of the track
+  bed and the ground, and a bottom, every face looking out, for whatever is
+  made of it downstream (a collider, a NavMesh).
+- **The ground gives way only where it would show.** Under the platform where
+  the bump rises to within 5 cm of the top, and for 1.5 m out from the edge
+  towards the track, down to 3 cm under the ballast, where the bump's slope ran
+  into the bed; and across the ballast of every track the profile moved.
+  Behind the platform the forecourt is at platform height already and is not
+  touched. It is the roads' `lower_under`, as little as that takes, and the
+  terrain and the layered ground are saved again after it.
+
+A platform with no train track at grade along it is left out and counted: one
+beside a tram or metro track is built to another height, and one on a viaduct
+stands on a deck this stage does not know. `metadata.json` carries the counts
+under `platforms`, and three checks hold the result: `platforms_above_rail`
+(every metre of edge within 2 cm of its height over the rail beside it),
+`station_track_on_survey` (the ballast beside the platforms within 5 cm of a
+fresh reading of the DTM at the median, 15 cm at the 90th percentile) and
+`ground_under_platforms` (the ground as drawn under every point the ground was
+lowered for).
+
+Over Oldenzaal, after this: the ballast beside the platforms is +0.00 m off the
+DTM at the median and 0.02 m at the 90th percentile; the rail heads stand a
+median 0.16 to 0.20 m over the DTM next to them; the two old platforms' tops
+are within 2 cm of the survey's platforms at the median; and over the tunnel
+the rail heads run 45.64 to 45.96 m NAP where they dipped by 2 m, and the
+platform tops 46.61 to 46.88 m where they ran from 44.61 to 47.37.
+
+What is not done yet:
+
+- Over the tunnel stairs the ballast spans the cut between the tracks, and the
+  platform's side runs down into it: the stairs themselves are not built.
+- What stands on a platform (lamps, benches, the canopy's columns) was placed
+  on the survey before the platform was built.
+- The platforms have no numbers, stairs or ramps.
+
 ## Cars and boats
 
 Neither is a dataset. Nobody publishes where cars are parked or boats are
