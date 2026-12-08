@@ -1162,7 +1162,7 @@ const DETAIL_NAME = { draft: "Concept", standard: "Standaard", high: "Hoog" };
    STYLE_LOCKED in src/config.py: "locked" sources cannot be used in the
    style at all, "unticked" ones start off and may be turned on. */
 const STYLE = {
-  layered: { locked: [], unticked: ["vehicles"] },
+  layered: { locked: [], unticked: [] },
   survey:  { locked: [], unticked: [] }
 };
 const STYLE_PLAIN = {
@@ -1177,7 +1177,7 @@ const SOURCE_NAME = {
   terrain: "Hoogte", aerial: "Luchtfoto", buildings: "Gebouwen", usage: "Gebouwfunctie",
   trees: "Bomen", water: "Water en kades", land_cover: "Bodembedekking",
   furniture: "Straatmeubilair", barriers: "Muren, hekken en hagen",
-  vehicles: "Auto's en boten", structures: "Bruggen en tunnels", rails: "Spoor"
+  structures: "Bruggen en tunnels", rails: "Spoor"
 };
 
 const radioValue = name => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
@@ -1271,8 +1271,7 @@ function settingsForEstimate() {
     // Sent per source so the estimate matches what will actually run.
     trees: chosen.has("trees"), water: chosen.has("water"),
     land_cover: chosen.has("land_cover"), furniture: chosen.has("furniture"),
-    barriers: chosen.has("barriers"),
-    vehicles: chosen.has("vehicles"), rails: chosen.has("rails"),
+    barriers: chosen.has("barriers"), rails: chosen.has("rails"),
     structures: chosen.has("structures"),
     usage: chosen.has("usage")
   });
@@ -1826,7 +1825,7 @@ $("recheck").onclick = () => { checkServices(); };
 const LAYER_NAME = {
   "Terrain": "Grond", "Terrain Cutout": "Gras", "Roads": "Wegen", "Buildings": "Gebouwen",
   "Water": "Water", "Trees": "Bomen", "Street furniture": "Straatmeubilair",
-  "Barriers": "Muren, hekken en hagen", "Vehicles": "Auto's en boten", "Rail": "Spoor",
+  "Barriers": "Muren, hekken en hagen", "Rail": "Spoor",
   "Structures": "Bruggen en tunnels"
 };
 /* The layered style names its own collections after the area. */

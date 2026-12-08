@@ -177,13 +177,10 @@ def write_scene_description(
     furniture_cfg: dict | None = None,
     fence_texture: Path | None = None,
     barriers_cfg: dict | None = None,
-    vehicle_texture: Path | None = None,
-    vehicles_cfg: dict | None = None,
     rail_texture: Path | None = None,
     rail_kind_names: dict | None = None,
     structure_texture: Path | None = None,
     structure_kind_names: dict | None = None,
-    car_colours: int = 6,
     ground_variants: int = 0,
     layered: dict | None = None,
 ) -> Path:
@@ -284,16 +281,6 @@ def write_scene_description(
             if fence_texture is not None
             else {}
         ),
-        "vehicles": (
-            {
-                "file": "vehicles.npz",
-                "texture": vehicle_texture.name,
-                "car_height_m": float((vehicles_cfg or {}).get("car_height_m", 1.5)),
-                "car_colours": int(car_colours),
-            }
-            if vehicle_texture is not None
-            else {}
-        ),
         "rails": (
             {
                 "file": "rails.npz",
@@ -320,7 +307,7 @@ def write_scene_description(
             "aerial_name": export_cfg["aerial_name"],
             "blend_name": export_cfg.get("blend_name", "model.blend"),
             # Physics proxies, off by default: they cost FBX size and most
-            # people importing this want a picture. A drone or a vehicle sim
+            # people importing this want a picture. A drone or a driving sim
             # wants them, because the thing it needs -- a fence a drone cannot
             # tunnel through -- is not the thing a renderer wants.
             "collision": bool(export_cfg.get("collision", False)),

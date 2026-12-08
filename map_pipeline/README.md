@@ -19,19 +19,17 @@ output/<area_name>/
 ├── model.blend      the model for editing: one collection per layer, one object
 │                    per building, street, junction and tree
 ├── model.fbx        the same model for Unity: terrain, roads, rails, bridges,
-│                    tunnels, water, buildings, trees, furniture, cars, boats
+│                    tunnels, water, buildings, trees, furniture
 ├── maptile_tools.py Blender add-on: fit the ground under edited roads, re-export
 ├── aerial.png       aerial ortho of the same area
 ├── metadata.json    bbox, origin offset, CRS, source versions
 ├── trees.json       tree positions and heights, for spawning Unity prefabs
-├── vehicles.json    car and boat positions and headings, same idea
 ├── landcover.png    surface class per pixel, registered to the same bbox
 ├── landcover.json   what the class values mean
 ├── facade*.png      generated facade textures, referenced by the FBX
 ├── tree.png         bark and foliage atlas
 ├── water.png        canal water
 ├── furniture.png    metal and wood atlas
-├── vehicle.png      car paint, hull and timber atlas
 ├── rail.png         ballast with sleepers, and rail steel
 ├── structure.png    concrete for decks, piers and tunnel walls
 └── ATTRIBUTION.txt  source credits
@@ -141,9 +139,7 @@ used.
 
 The style is *Layered* (as the modellers build it) or *Survey* (the ground as
 measured). In the layered style water is cut into the ground and covered by a
-flat water object, harbours get quay faces, jetties and mooring posts, and cars
-and boats start unticked, as the modellers' files
-have none; tick them to add them.
+flat water object, and harbours get quay faces, jetties and mooring posts.
 
 The page is written for someone who has never opened a GIS or a 3D package.
 **Detail is one choice, not a panel of sliders**: Draft, Standard or High (see
@@ -456,10 +452,6 @@ Other knobs worth knowing:
 | `export.collision` | `false` | Add invisible `Collision_*` shapes for physics. See [Collision shapes](#collision-shapes). |
 | `export.collision_tree_crowns` | `true` | Whether a tree's collider includes its canopy. `false` leaves the trunk alone, at a quarter of the triangles. |
 | `barriers.collision_thickness_m` | `0.30` | The thinnest a collider may be, which is not the thinnest a fence may look: a 6 cm panel is thin enough to tunnel through at 50 Hz. |
-| `vehicles.cars` | `true` | Lay cars out in the BGT parking bays. |
-| `vehicles.boats` | `true` | Moor boats between the BGT mooring posts. Needs `surfaces.water`. |
-| `vehicles.car_occupancy` | `0.72` | How full the bays are. 1 parks a car in every space. |
-| `vehicles.boat_occupancy` | `0.8` | The same for moorings. |
 | `rails.enabled` | `true` | Railway, tram and metro track from BGT `spoor`. |
 | `rails.step_m` | `4.0` | How far apart points along a track may get before the ground under it stops being followed. |
 | `structures.bridges` | `true` | Bridge decks and piers from BGT `overbruggingsdeel`, heights read off the AHN surface model. |
@@ -498,7 +490,6 @@ src/surfaces.py    BGT water bodies, land cover and road surfaces
 src/nwb.py         NWB-Wegen road centrelines, names and junctions
 src/roads.py       road ladders: stations, cross-sections, kerbs, objects
 src/furniture.py   BGT lampposts, bollards, signs and benches
-src/vehicles.py    cars in the parking bays, boats between the mooring posts
 src/rails.py       railway, tram and metro track from BGT spoor
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/usage.py       BAG building function, joined to 3DBAG on the building id
@@ -579,7 +570,7 @@ outliner and an empty that everything in it hangs from:
 | `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `build_year` and `height_m` as custom properties |
 | `Water` | water surfaces and beds |
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
-| `Street furniture`, `Barriers`, `Vehicles`, `Rail`, `Structures` | as named |
+| `Street furniture`, `Barriers`, `Rail`, `Structures` | as named |
 | `Collision` | the physics proxies, hidden; see [Collision shapes](#collision-shapes) |
 
 **Trees are instances.** Ten thousand trees share twelve meshes: three kinds,
@@ -1130,7 +1121,7 @@ triangulation is told to cut every quad from its first corner to its third
 pipeline writes each quad so that is the diagonal it wants: south-west to
 north-east on a grid square, and elsewhere the diagonal whose middle lies
 nearer the surveyed ground. Every height the pipeline places something at — a
-tree, a lamppost, a car — is read off those same triangles. Bilinear
+tree, a lamppost, a fence — is read off those same triangles. Bilinear
 interpolation, which is what "the height between grid points" usually means, is
 a surface nothing draws; on lumpy ground it put posts a few centimetres in the
 air or under it.
@@ -1148,7 +1139,7 @@ coarser than asked. The mesh's other vertices take their height from that grid.
 | | Reads | Used by |
 |---|---|---|
 | `terrain.sample` | the surveyed grid, before anything was moved | road heights, buildings, bridges, and every check |
-| `terrain.surface` | what the model draws: the terrain mesh's triangles, or the road surface where there is road | trees, furniture, barriers, rails, cars |
+| `terrain.surface` | what the model draws: the terrain mesh's triangles, or the road surface where there is road | trees, furniture, barriers, rails |
 
 The split follows whether a thing is **measured against the ground** or
 **placed on what you see**. A road takes its height from the survey, because
@@ -1606,44 +1597,6 @@ Three details are worth knowing:
 Tracks are clipped to the bbox. A railway does not stop at the edge of the area
 and the BGT returns any track that touches it in full, which stretched an 800 m
 model to 1592 m across before the clip went in.
-
-## Cars and boats
-
-Neither is a dataset. Nobody publishes where cars are parked or boats are
-moored. But the BGT publishes the two structures that exist *because* of them,
-and those turn out to be enough — which is why the result lands on the real
-kerbs and the real canals instead of being scattered plausibly.
-
-**Parking bays.** `wegdeel` carries `functie = parkeervlak`, one polygon per run
-of bays. Over Utrecht centre the median bay is 11 m long and 2.6 m across, which
-is a parallel bay holding two cars. The polygon's own shape decides how the cars
-in it are oriented, because it has to: a strip 2.6 m across can only hold cars
-end to end, one 5 m across can only hold them side by side, and anything wider
-is a car park and gets rows. Cars are placed on the bay's long axis at a 5.6 m
-pitch, tested against the polygon rather than its bounding box — bays bend round
-corners and step around trees, and a car placed on the box ends up in the road.
-Not every bay is full, so `vehicles.car_occupancy` leaves gaps.
-
-**Mooring posts.** `waterinrichtingselement_punt` carries `plus_type =
-meerpaal`. The median gap between neighbouring posts over the same area is
-6.7 m, which is a boat, because that is exactly what the spacing is for. Each
-post links to its nearest neighbour in range and a hull goes between them —
-nearest-only, because linking every pair inside the range lays a third boat
-across a run of three, overlapping the two real ones. Posts stand at the water's
-edge, so the boat is walked outwards from the line between them until both
-gunwales are over water, and a post with water on neither side is left alone.
-Boats float at the level of the water body they are in, which has to be per body
-because levels across one area span metres.
-
-Both leave as geometry in the FBX and as `vehicles.json`, a spawn list with
-position, heading and size, so real vehicle models can replace the boxes. Cars
-that fall outside the bbox are dropped: a bay straddling the edge comes back
-whole, and unlike a building — where cutting one opens a hole in its wall — a
-car has nothing to cut and one parked out over the void is simply wrong.
-
-Four checks cover the part that could silently go wrong: that boats are inside a
-water polygon, that their heights match a real water level, that cars are on
-ground, and that nothing landed outside the area.
 
 ## Building function
 
@@ -2117,7 +2070,7 @@ re-measure it.
 A run over the Bronbeek square kilometre in Arnhem, collision shapes on, passes
 62 of 62 in just over 5 minutes: a terrain of 263,601 faces following 42,367
 outline edges, 188 road objects of 17,652 faces, 1,250 buildings, 10,743
-trees, 1,007 parked cars, a 64 MB FBX and a 29 MB `.blend`. The Blender stage
+trees, a 64 MB FBX and a 29 MB `.blend`. The Blender stage
 is under half a minute of that.
 
 The road and terrain checks are the ones to read after a change to either:

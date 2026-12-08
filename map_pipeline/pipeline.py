@@ -71,7 +71,6 @@ from src.sources import (  # noqa: E402
     health_targets,
 )
 from src.facade import (  # noqa: E402
-    CAR_PAINT,
     LookPlan,
     generate_facade_textures,
     generate_fence_texture,
@@ -79,7 +78,6 @@ from src.facade import (  # noqa: E402
     generate_rail_texture,
     generate_structure_texture,
     generate_tree_texture,
-    generate_vehicle_texture,
     generate_water_texture,
 )
 from src.barriers import BarrierSet, build_barriers  # noqa: E402
@@ -106,12 +104,6 @@ from src.trees import (  # noqa: E402
     write_tree_list,
 )
 from src.usage import UsageSet, fetch_usage  # noqa: E402
-from src.vehicles import (  # noqa: E402
-    VehicleSet,
-    build_vehicles,
-    save_vehicles,
-    write_spawn_list,
-)
 from src.validate import (  # noqa: E402
     CheckReport,
     check_aerial,
@@ -126,7 +118,6 @@ from src.validate import (  # noqa: E402
     check_furniture,
     check_rails,
     check_structures,
-    check_vehicles,
     check_harbour,
     check_surfaces,
     check_terrain,
@@ -603,7 +594,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     want_furniture = bool(config.furniture["enabled"])
     want_barriers = bool(config.barriers["enabled"])
     want_usage = bool(config.usage["enabled"])
-    want_vehicles = bool(config.vehicles["cars"] or config.vehicles["boats"])
     want_rails = bool(config.rails["enabled"])
     want_structures = bool(
         config.structures["bridges"] or config.structures["tunnels"]
@@ -614,8 +604,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     total = 6 + sum(
         (
             want_trees, want_surfaces, want_furniture, want_barriers,
-            want_usage,
-            want_vehicles, want_rails, want_structures,
+            want_usage, want_rails, want_structures,
         )
     ) + (0 if args.skip_blender else 1)
     step = 0
@@ -906,24 +895,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # opaque atlas is a hoarding.
                 fence_texture = generate_fence_texture(work_dir)
 
-    vehicles = VehicleSet()
-    vehicle_texture = None
-    if want_vehicles:
-        with Stage("cars and boats (BGT)", next_step(), total):
-            vehicles = build_vehicles(
-                config.bbox,
-                work_dir,
-                vehicles_cfg=config.vehicles,
-                # On the road where there is one: a parked car stands on the
-                # bay, not on the ground under it.
-                terrain_sampler=terrain.surface,
-                surfaces=surfaces if want_surfaces else None,
-            )
-            if len(vehicles):
-                save_vehicles(vehicles, work_dir / "vehicles.npz")
-                write_spawn_list(vehicles, config.geo, out_dir)
-                vehicle_texture = generate_vehicle_texture(work_dir)
-
     rails = RailSet()
     rail_texture = None
     if want_rails:
@@ -1004,9 +975,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             furniture_cfg=config.furniture,
             fence_texture=fence_texture,
             barriers_cfg=config.barriers,
-            vehicle_texture=vehicle_texture,
-            vehicles_cfg=config.vehicles,
-            car_colours=len(CAR_PAINT),
             rail_texture=rail_texture,
             rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
             structure_texture=structure_texture,
@@ -1042,7 +1010,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 "surfaces": surfaces.stats(),
                 "street_furniture": furniture.stats(),
                 "barriers": barriers.stats(),
-                "vehicles": vehicles.stats(),
                 "railways": rails.stats(),
                 "structures": {
                     **structures.stats(),
@@ -1100,9 +1067,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         check_barriers(
             report, barriers if want_barriers else None, terrain.surface,
             deck_at=deck_at,
-        )
-        check_vehicles(
-            report, vehicles if want_vehicles else None, config.bbox, surfaces
         )
         check_rails(report, rails if want_rails else None, terrain)
         check_structures(

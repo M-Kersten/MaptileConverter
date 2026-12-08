@@ -87,8 +87,6 @@ STAGE_COSTS: dict[str, dict[str, float]] = {
     # sounds -- measured at 7.4 s for the demo square, fetch included -- because
     # a swept prism is a handful of quads and none of it needs triangulating.
     "barriers":           {"c": 0.5, "a": 7.0,  "m": 0.0},
-    # Two BGT collections, and wegdeel is the big one in a city centre.
-    "vehicles":           {"c": 0.5, "a": 14.0, "m": 0.0},
     # One collection, and empty over most of a city.
     "rails":              {"c": 0.3, "a": 4.0,  "m": 0.0},
     # Two collections, plus the surface model when trees are off.
@@ -139,7 +137,6 @@ def estimate_seconds(payload: dict, speed: float = 1.0) -> dict:
         "trees": on("trees"),
         "furniture": on("furniture"),
         "barriers": on("barriers"),
-        "vehicles": on("vehicles"),
         "rails": on("rails"),
         "structures": on("structures"),
         "facade": True,
@@ -347,7 +344,6 @@ _OVERRIDES = {
     "facade_ground_floor": ("facade", "ground_floor", bool),
     "facade_photo_textures": ("facade", "photo_textures", bool),
     "clip_mode": ("buildings", "clip_mode", str),
-    "car_occupancy": ("vehicles", "car_occupancy", float),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
     "collision_thickness_m": ("barriers", "collision_thickness_m", float),
     # The layered ground's layout: "quads" (the grid) or "ribcage".

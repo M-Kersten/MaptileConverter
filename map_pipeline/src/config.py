@@ -357,22 +357,6 @@ DEFAULTS: dict[str, Any] = {
         # barriers.DEFAULT_COLLISION_THICKNESS_M for why 30 cm.
         "collision_thickness_m": 0.30,
     },
-    "vehicles": {
-        # Nobody publishes where cars are parked or boats are moored, but the
-        # BGT publishes the parking bays and the mooring posts, which is the
-        # same information one step back.
-        "cars": True,
-        "boats": True,
-        # Not every bay holds a car and not every pair of posts holds a boat.
-        "car_occupancy": 0.72,
-        "boat_occupancy": 0.8,
-        "car_height_m": 1.5,
-        "seed": 1807,
-        "page_limit": 1000,
-        "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
-    },
     "structures": {
         # Bridges and tunnels: the parts of the ground that are not the ground.
         "bridges": True,
@@ -459,14 +443,13 @@ DETAIL_PRESETS: dict[str, dict] = {
 
 # What each style changes in the other sections, applied before the file's
 # own settings so anything set explicitly still wins. The modellers' ground
-# has no street-by-street road objects, and their file has no parked cars.
+# has no street-by-street road objects.
 # Water is cut into the ground and covered by a flat object of its own; see
 # `layered` and `harbour`.
 STYLE_PRESETS: dict[str, dict] = {
     "layered": {
         "surfaces": {"road_geometry": False},
         "terrain": {"feature_edges": []},
-        "vehicles": {"cars": False, "boats": False},
     },
     "survey": {},
 }
@@ -512,6 +495,7 @@ RETIRED: dict[str, str] = {
     "aerial.deshadow": "aerial.png is the photo as PDOK serves it; the engine lights the model",
     "trees.ground_shade": "aerial.png is the photo as PDOK serves it; the engine shades the ground",
     "surfaces.detail_strength": "aerial.png is the photo as PDOK serves it, with no grain added",
+    "vehicles": "cars and boats are no longer part of the model",
 }
 
 
@@ -519,8 +503,11 @@ def _retired_keys(raw: dict) -> list[str]:
     """Warnings for each retired setting a config file still sets."""
     out = []
     for path, instead in RETIRED.items():
-        section, key = path.split(".", 1)
-        if isinstance(raw.get(section), dict) and key in raw[section]:
+        section, _, key = path.partition(".")
+        if section not in raw:
+            continue
+        # A path without a key retires the whole section.
+        if not key or (isinstance(raw[section], dict) and key in raw[section]):
             out.append(f"{path} no longer does anything: {instead}")
     return out
 
@@ -589,7 +576,6 @@ class PipelineConfig:
     surfaces: dict[str, Any]
     furniture: dict[str, Any]
     barriers: dict[str, Any]
-    vehicles: dict[str, Any]
     rails: dict[str, Any]
     structures: dict[str, Any]
     usage: dict[str, Any]
@@ -620,7 +606,6 @@ class PipelineConfig:
             "surfaces": self.surfaces,
             "furniture": self.furniture,
             "barriers": self.barriers,
-            "vehicles": self.vehicles,
             "rails": self.rails,
             "structures": self.structures,
             "usage": self.usage,
@@ -826,7 +811,6 @@ def load_config(path: str | Path) -> PipelineConfig:
         surfaces=merged["surfaces"],
         furniture=merged["furniture"],
         barriers=merged["barriers"],
-        vehicles=merged["vehicles"],
         rails=merged["rails"],
         structures=merged["structures"],
         usage=merged["usage"],
