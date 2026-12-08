@@ -1,0 +1,11 @@
+{
+  "name": "golden_nieuwbouw",
+  "bbox": {
+    "crs": "EPSG:28992",
+    "xmin": 132400,
+    "ymin": 455800,
+    "xmax": 132800,
+    "ymax": 456200
+  },
+  "detail": "standard"
+}
