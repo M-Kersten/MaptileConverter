@@ -891,12 +891,19 @@ def lower_under(
     points: np.ndarray,
     *,
     clearance_m: float,
+    under: str = "the roads",
+    record: bool = True,
+    keep_above=None,
 ) -> dict:
     """Push the grid down under the road surface, as little as that takes.
 
     `points` are (x, y, z) samples of the road's underside: wherever there is
     road, how low it gets. Each one must end up with the terrain as drawn at
     least `clearance_m` below it.
+
+    `under` names what the ground gave way to, for the log. The figures are
+    returned, and kept as `terrain.conformed` -- the roads' -- unless
+    `record` is off: the platforms lower the ground too, after the roads.
 
     A point lies in one triangle of the grid, and the terrain there is a
     weighted mix of that triangle's three corners. The smallest lowering that
@@ -914,16 +921,26 @@ def lower_under(
     about 1,800 vertices beside roads down by more than half a metre, most of
     them on the embankments of the Europaweg: a vertex at the top of a slope
     was pulled down to the road at its foot two metres away. This drops 24.
+
+    `keep_above(x, y)`, where given, is as low as a vertex may be pushed,
+    NaN where it may go anywhere: over a tunnel, its ceiling (the inside of
+    the tube is under it). A vertex already below it stays where it is, and
+    a point it holds up keeps less clearance than asked.
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     if terrain.mesh is not None:
-        return _lower_mesh_under(terrain, points, clearance_m=clearance_m)
+        return _lower_mesh_under(
+            terrain, points, clearance_m=clearance_m, under=under, record=record,
+            keep_above=keep_above,
+        )
     n = terrain.n
     heights = terrain.heights.astype(np.float64)
     if not len(points):
-        terrain.conformed = {"vertices": 0, "max_m": 0.0, "median_m": 0.0,
-                             "clearance_m": float(clearance_m)}
-        return terrain.conformed
+        stats = {"vertices": 0, "max_m": 0.0, "median_m": 0.0,
+                 "clearance_m": float(clearance_m)}
+        if record:
+            terrain.conformed = stats
+        return stats
     xs, ys = terrain.xs, terrain.ys
     step_x = (xs[-1] - xs[0]) / (n - 1)
     step_y = (ys[-1] - ys[0]) / (n - 1)
@@ -963,27 +980,60 @@ def lower_under(
         # the point by exactly the excess.
         need = excess[bad, None] * share / np.maximum((w * share).sum(axis=1), 1e-12)[:, None]
         np.maximum.at(drop, corners[bad].ravel(), need.ravel())
+    gx, gy = np.meshgrid(np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64))
+    drop, held = _held_up(drop, flat, gx.ravel(), gy.ravel(), keep_above)
     after = flat - drop
     moved = drop > 1e-6
     terrain.heights = after.reshape(heights.shape).astype(np.float32)
-    terrain.conformed = {
+    stats = {
         "vertices": int(moved.sum()),
         "max_m": round(float(drop.max()), 3) if moved.any() else 0.0,
         "median_m": round(float(np.median(drop[moved])), 3) if moved.any() else 0.0,
         "over_half_metre": int((drop > 0.5).sum()),
         "clearance_m": float(clearance_m),
     }
+    if keep_above is not None:
+        stats["held_up"] = held
+    if record:
+        terrain.conformed = stats
     LOG.info(
-        "terrain: %d vertices lowered under the roads, median %.2f m, %d by "
+        "terrain: %d vertices lowered under %s, median %.2f m, %d by "
         "more than half a metre",
-        terrain.conformed["vertices"],
-        terrain.conformed["median_m"],
-        terrain.conformed["over_half_metre"],
+        stats["vertices"],
+        under,
+        stats["median_m"],
+        stats["over_half_metre"],
     )
-    return terrain.conformed
+    return stats
 
 
-def _lower_mesh_under(terrain: TerrainResult, points: np.ndarray, *, clearance_m: float) -> dict:
+def _held_up(drop, z, x, y, keep_above):
+    """`drop` cut so no vertex goes below `keep_above` (`lower_under`), and
+    how many it held up."""
+    if keep_above is None:
+        return drop, 0
+    moving = np.flatnonzero(drop > 1e-6)
+    if not len(moving):
+        return drop, 0
+    least = np.asarray(keep_above(x[moving], y[moving]), dtype=np.float64)
+    limited = np.isfinite(least)
+    idx, least = moving[limited], least[limited]
+    room = np.maximum(z[idx] - least, 0.0)
+    cut = drop[idx] > room + 1e-6
+    drop = drop.copy()
+    drop[idx[cut]] = room[cut]
+    return drop, int(cut.sum())
+
+
+def _lower_mesh_under(
+    terrain: TerrainResult,
+    points: np.ndarray,
+    *,
+    clearance_m: float,
+    under: str = "the roads",
+    record: bool = True,
+    keep_above=None,
+) -> dict:
     """`lower_under` on the terrain mesh: the same correction, its triangles.
 
     Hidden here means under the road all round: a vertex whose every face is
@@ -1012,9 +1062,10 @@ def _lower_mesh_under(terrain: TerrainResult, points: np.ndarray, *, clearance_m
             share = wb * np.where(visible[corners[bad]], 1.0, HIDDEN_VERTEX_WEIGHT)
             need = excess[bad, None] * share / np.maximum((wb * share).sum(axis=1), 1e-12)[:, None]
             np.maximum.at(drop, corners[bad].ravel(), need.ravel())
+    drop, held = _held_up(drop, z, mesh.vertices[:, 0], mesh.vertices[:, 1], keep_above)
     mesh.vertices[:, 2] = z - drop
     moved = drop > 1e-6
-    terrain.conformed = {
+    stats = {
         "vertices": int(moved.sum()),
         "max_m": round(float(drop.max()), 3) if moved.any() else 0.0,
         "median_m": round(float(np.median(drop[moved])), 3) if moved.any() else 0.0,
@@ -1023,15 +1074,20 @@ def _lower_mesh_under(terrain: TerrainResult, points: np.ndarray, *, clearance_m
         "visible_over_half_metre": int(((drop > 0.5) & visible).sum()),
         "clearance_m": float(clearance_m),
     }
+    if keep_above is not None:
+        stats["held_up"] = held
+    if record:
+        terrain.conformed = stats
     LOG.info(
-        "terrain: %d vertices lowered under the roads, median %.2f m; %d by "
+        "terrain: %d vertices lowered under %s, median %.2f m; %d by "
         "more than half a metre, %d of them in sight",
-        terrain.conformed["vertices"],
-        terrain.conformed["median_m"],
-        terrain.conformed["over_half_metre"],
-        terrain.conformed["visible_over_half_metre"],
+        stats["vertices"],
+        under,
+        stats["median_m"],
+        stats["over_half_metre"],
+        stats["visible_over_half_metre"],
     )
-    return terrain.conformed
+    return stats
 
 
 def mesh_survey_error(

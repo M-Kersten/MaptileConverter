@@ -73,6 +73,12 @@ FLOOR_STEP_M = 1.5
 # mouths say.
 MIN_CLEARANCE_M = 2.2
 MIN_ROOF_M = 0.5
+# A railway over a tunnel runs on a deck: ballast on a concrete slab, from the
+# top of the bed down to the tunnel's ceiling.
+RAIL_DECK_M = 1.2
+# Nothing pushes the ground down closer than this over a tunnel's ceiling
+# (`TunnelPlan.ceiling_at`): under it is the inside of the tube.
+OVER_CEILING_M = 0.1
 # Water deepens from the bank by this much per metre out, from this much at
 # the bank, until `tunnel_water_depth_m`.
 BANK_SLOPE = 0.25
@@ -165,6 +171,10 @@ class TunnelPlan:
     """Every tunnel touching the area."""
 
     tunnels: list[Tunnel] = field(default_factory=list)
+    # The ground was cut away behind every mouth as it was built
+    # (`mouth_holes`), not bent afterwards (`open_mouths`): the road in front
+    # is the ground itself, as surveyed, and needs no apron laid over it.
+    ground_cut: bool = False
 
     def __len__(self) -> int:
         return len(self.tunnels)
@@ -181,6 +191,21 @@ class TunnelPlan:
             near = shapely.dwithin(tunnel.polygon, points, 0.5)
             if near.any():
                 out[near] = tunnel.floor_at(x[near], y[near])
+        return out
+
+    def ceiling_at(self, x, y) -> np.ndarray:
+        """The ceiling of whichever tunnel is at each point, its floor and its
+        headroom; NaN outside them. Where two meet, the higher."""
+        import shapely
+
+        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
+        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
+        out = np.full(x.shape, np.nan)
+        points = shapely.points(x, y)
+        for tunnel in self.tunnels:
+            near = shapely.dwithin(tunnel.polygon, points, 0.5)
+            if near.any():
+                out[near] = np.fmax(out[near], tunnel.floor_at(x[near], y[near]) + tunnel.clearance_m)
         return out
 
     def stats(self) -> list[dict]:
@@ -671,9 +696,76 @@ def water_top(points: np.ndarray, water, frame=None, max_depth_m: float = WATER_
     return out
 
 
+@dataclass
+class TrackBed:
+    """A railway at grade: the top of its bed, along its centreline."""
+
+    line: object  # shapely LineString, RD
+    along: np.ndarray  # metres along `line`
+    top: np.ndarray  # the bed's top there, NAP
+    half_width: float  # of the bed
+
+
+def track_beds(lines, survey, *, step_m: float = 1.0) -> list[TrackBed]:
+    """The top of the bed along each railway at grade over the ground.
+
+    `lines` are `(LineString, half_width)` pairs, `survey(x, y)` the raw
+    terrain model. Along a track's centreline the survey sees the top of the
+    ballast. Over an underpass it sees nothing -- the deck is a structure, left
+    out of the bare-earth model -- and the bed there is bridged along the
+    track itself from where it was seen either side. Not the highest ground
+    around, which at a station is the platforms: a metre over the track at
+    Utrecht Centraal.
+    """
+    import shapely
+
+    beds = []
+    if survey is None:
+        return beds
+    for line, half_width in lines:
+        if line.length < step_m:
+            continue
+        along = np.append(np.arange(0.0, line.length, step_m), line.length)
+        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, along))
+        top = np.asarray(survey(xy[:, 0], xy[:, 1]), dtype=np.float64)
+        seen = np.isfinite(top)
+        if not seen.any():
+            continue
+        if not seen.all():
+            top = np.interp(along, along[seen], top[seen])
+        beds.append(TrackBed(line, along, top, float(half_width)))
+    return beds
+
+
+def bed_over(beds, x, y) -> np.ndarray:
+    """The top of the bed of the lowest track at each point, NaN off them."""
+    import shapely
+
+    x = np.atleast_1d(np.asarray(x, dtype=np.float64))
+    y = np.atleast_1d(np.asarray(y, dtype=np.float64))
+    out = np.full(x.shape, np.nan)
+    if not beds or not len(x):
+        return out
+    points = shapely.points(x, y)
+    box = shapely.box(float(x.min()), float(y.min()), float(x.max()), float(y.max()))
+    for bed in beds:
+        if not shapely.dwithin(bed.line, box, bed.half_width):
+            continue
+        near = shapely.dwithin(bed.line, points, bed.half_width)
+        if near.any():
+            at = shapely.line_locate_point(bed.line, points[near])
+            out[near] = np.fmin(out[near], np.interp(at, bed.along, bed.top))
+    return out
+
+
 def plan_floor(tunnel: Tunnel, *, ground, area, water=(), frame=None,
-               water_depth_m: float = WATER_DEPTH_M, max_cells: int = 150_000) -> None:
-    """Give a tunnel its floor (`tunnel.floor`), within `area`."""
+               water_depth_m: float = WATER_DEPTH_M, max_cells: int = 150_000,
+               beds=()) -> None:
+    """Give a tunnel its floor (`tunnel.floor`), within `area`.
+
+    `beds` are the railways at grade (`track_beds`): where one runs over the
+    tunnel, its ceiling stays `RAIL_DECK_M` under the bed's top.
+    """
     import shapely
 
     region = shapely.intersection(tunnel.polygon, area) if area is not None else tunnel.polygon
@@ -698,6 +790,18 @@ def plan_floor(tunnel: Tunnel, *, ground, area, water=(), frame=None,
     top = np.where(np.isfinite(bed), np.fmin(bed, top), top)
     ceiling = np.full(mask.shape, np.nan)
     ceiling[mask] = top - tunnel.cover_m
+    # A railway over it is on a deck, the deck under its bed, and the floor
+    # a headroom under that. The ground on the tunnel is no guide there: at
+    # a station the highest of it is the platforms. The mouths, measured,
+    # still win below: from them the floor falls no faster than the grade.
+    crossed = np.zeros(mask.shape, dtype=bool)
+    if beds:
+        bed = np.full(mask.shape, np.nan)
+        bed[mask] = bed_over(beds, points[:, 0], points[:, 1])
+        crossed = mask & np.isfinite(bed)
+        ceiling[crossed] = np.minimum(
+            ceiling[crossed], bed[crossed] - RAIL_DECK_M - tunnel.clearance_m,
+        )
 
     seeds = np.zeros(mask.shape, dtype=bool)
     for portal in tunnel.portals:
@@ -760,6 +864,7 @@ def plan_floor(tunnel: Tunnel, *, ground, area, water=(), frame=None,
         "clearance_m": round(float(tunnel.clearance_m), 2),
         "cover_m": round(float(tunnel.cover_m), 2),
         "grade": tunnel.grade,
+        "under_track_m2": round(float(crossed.sum()) * cell * cell, 1),
     }
 
 
@@ -804,6 +909,94 @@ def top_reader(ground, survey=None, reach_m: float = 20.0):
     return top
 
 
+def lift_over_tunnels(terrain, plan: TunnelPlan, *, survey=None, wet=None) -> dict:
+    """Lift the terrain grid over each tunnel to what stands on it, in place.
+
+    Over an underpass the survey sees no ground: the railway or the road
+    over it is on a deck, a structure, which the bare-earth model leaves out.
+    The grid fills such a gap from all round (`elevation._fill_holes`), and
+    all round includes the cutting floors at both mouths: over the station
+    underpass at Oldenzaal the ground came out 3.7 m under the tunnel's roof,
+    through its ceiling, and into the tube.
+
+    The floor was planned under what `top_reader` says stands on the tunnel;
+    the grid takes the same, wherever the survey saw nothing, and is nowhere
+    lower than a roof (`MIN_ROOF_M`) over the tunnel's ceiling. Only lifted,
+    never lowered. Not under water, which the ground carves to its own bed,
+    and not within a grid square of a mouth: the road in front reads the grid
+    between its nodes, and would climb towards the roof before the mouth.
+    Before the ground is built, so the ground is built to it.
+
+    `survey(x, y)` is the raw terrain model, NaN where it saw nothing;
+    without it only the roof holds. `wet` is the water, one shapely geometry.
+    `heights` and `measured` both change: the ground is built from them.
+    """
+    import shapely
+
+    stats = {"nodes_lifted": 0, "largest_lift_m": 0.0, "median_lift_m": 0.0}
+    if not len(plan.tunnels):
+        return stats
+    xs = np.asarray(terrain.xs, dtype=np.float64)
+    ys = np.asarray(terrain.ys, dtype=np.float64)
+    step = float(xs[1] - xs[0]) if len(xs) > 1 else 1.0
+    top = top_reader(terrain.sample, survey)
+
+    measured = terrain.measured if terrain.measured is not None else terrain.heights
+    # All read before any is written: `top` reads the grid, and one tunnel's
+    # lift is not what stands on the next.
+    lifts = []
+    for tunnel in plan.tunnels:
+        if not tunnel.floor.size:
+            continue
+        x0, y0, x1, y1 = tunnel.polygon.bounds
+        cols = np.flatnonzero((xs >= x0) & (xs <= x1))
+        rows = np.flatnonzero((ys >= y0) & (ys <= y1))
+        if not len(cols) or not len(rows):
+            continue
+        gx, gy = np.meshgrid(xs[cols], ys[rows])
+        inside = shapely.contains_xy(tunnel.polygon, gx, gy)
+        if wet is not None:
+            inside &= ~shapely.contains_xy(wet, gx, gy)
+        lines = [shapely.LineString(p.points) for p in tunnel.portals if len(p.points) > 1]
+        if lines:
+            inside &= ~shapely.dwithin(
+                shapely.union_all(np.array(lines, dtype=object)), shapely.points(gx, gy), step,
+            )
+        if not inside.any():
+            continue
+        r, c = rows[np.nonzero(inside)[0]], cols[np.nonzero(inside)[1]]
+        x, y = xs[c], ys[r]
+        now = measured[r, c].astype(np.float64)
+        want = now.copy()
+        if survey is not None:
+            unseen = ~np.isfinite(np.asarray(survey(x, y), dtype=np.float64))
+            if unseen.any():
+                want[unseen] = np.fmax(np.asarray(top(x[unseen], y[unseen]), dtype=np.float64), now[unseen])
+        roof = tunnel.floor_at(x, y) + tunnel.clearance_m + MIN_ROOF_M
+        want = np.fmax(want, roof)
+        up = want - now > 1e-3
+        if up.any():
+            lifts.append((r[up], c[up], want[up]))
+    if lifts:
+        r = np.concatenate([lift[0] for lift in lifts])
+        c = np.concatenate([lift[1] for lift in lifts])
+        want = np.concatenate([lift[2] for lift in lifts])
+        # Two tunnels on one node: the higher.
+        flat = r * len(xs) + c
+        order = np.lexsort((-want, flat))
+        first = np.r_[True, flat[order][1:] != flat[order][:-1]]
+        r, c, want = r[order][first], c[order][first], want[order][first]
+        lifted = want - measured[r, c].astype(np.float64)
+        for grid in {id(terrain.heights): terrain.heights, id(measured): measured}.values():
+            grid[r, c] = np.fmax(grid[r, c], want).astype(grid.dtype)
+        stats = {
+            "nodes_lifted": int(len(lifted)),
+            "largest_lift_m": round(float(lifted.max()), 2),
+            "median_lift_m": round(float(np.median(lifted)), 2),
+        }
+    return stats
+
+
 def plan_tunnels(
     polygons,
     *,
@@ -815,6 +1008,7 @@ def plan_tunnels(
     tracks=(),
     surface_roads=(),
     water_depth_m: float = WATER_DEPTH_M,
+    beds=(),
 ) -> TunnelPlan:
     """Group the BGT tunnel parts into tunnels, find their mouths, and draw
     each one's floor.
@@ -827,7 +1021,8 @@ def plan_tunnels(
     are `(geometry, functie)` pairs of the BGT parts below ground, which say
     what a tunnel carries and so how high and how steep it is;
     `surface_roads` the geometries of those at ground level, which is what a
-    mouth opens onto.
+    mouth opens onto. `beds` are the railways at grade over the ground
+    (`track_beds`), which a tunnel stays a deck under.
     """
     import shapely
 
@@ -884,7 +1079,7 @@ def plan_tunnels(
             cover = max(min(cover, min(drops)), tunnel.clearance_m + MIN_ROOF_M)
         tunnel.cover_m = cover
         plan_floor(tunnel, ground=top, area=area, water=water, frame=frame,
-                   water_depth_m=water_depth_m)
+                   water_depth_m=water_depth_m, beds=beds)
         if tunnel.floor.size:
             plan.tunnels.append(tunnel)
     LOG.info(
@@ -913,6 +1108,16 @@ PARAPET_M = 0.3
 # over it reach this far from the mouth, past any face that was cut.
 MOUTH_REACH_M = 6.0
 APRON_LIFT_M = 0.02
+# The layered ground is cut away this deep behind a mouth's line, all of it
+# under the cap (`mouth_holes`).
+HOLE_DEPTH_M = MOUTH_REACH_M - 0.5
+# A ground point this near a mouth's line is on it: the outlines it was built
+# from are simplified by up to a quarter metre (`layered.outline_m`) ...
+ON_LINE_M = 0.35
+# ... and it is set on the tunnel's floor if it is already this near it,
+# which is to say in the cutting (`seat_mouths`). Higher is the street beside
+# the cutting, where the line runs on past it, and that stays as surveyed.
+SEAT_WITHIN_M = 1.0
 
 
 @dataclass
@@ -993,15 +1198,19 @@ def _extended(points: np.ndarray, by: float) -> tuple[np.ndarray, int, int]:
     return out, 1, len(points) + 1
 
 
-def tunnel_geometry(tunnel: Tunnel, *, area=None, top=None) -> TunnelGeometry:
+def tunnel_geometry(tunnel: Tunnel, *, area=None, top=None, apron: bool = True) -> TunnelGeometry:
     """The tube of one tunnel, inside `area`.
 
     A floor that follows the drawn profile, walls and a ceiling that look
     inward -- from inside, the back of the terrain is no ceiling: an engine
     culls it and shows the sky -- and at every mouth a headwall over the
-    opening, a cap over the roof's edge and an apron on the cutting floor,
-    which hide where the ground was cut open to let the road in
-    (`open_mouths`). `top(x, y)` is what stands on the tunnel.
+    opening, a cap over the roof's edge, wing walls and, with `apron`, an
+    apron on the cutting floor, which hide where the ground was opened to let
+    the road in. `top(x, y)` is what stands on the tunnel.
+
+    Without `apron` the ground in front of each mouth was left as surveyed
+    and cut away only behind it (`mouth_holes`): the road there is the
+    ground's own, and a slab over it would fight it.
     """
     import shapely
 
@@ -1063,7 +1272,8 @@ def tunnel_geometry(tunnel: Tunnel, *, area=None, top=None) -> TunnelGeometry:
             continue
         mouth = _mouth(portal, line, tunnel, floor_z, top, clearance)
         tube.extend(mouth["tube"])
-        aprons.extend(mouth["floor"])
+        if apron:
+            aprons.extend(mouth["floor"])
 
     floor.extend(aprons)
     floor = [f for f in floor if len(f)]
@@ -1148,6 +1358,8 @@ def _mouth(portal: Portal, line, tunnel: Tunnel, floor_z, top, clearance: float)
         tube.append(wall_strip(pair, z_top, z_bottom, closed=False))
 
     # The apron: the cutting floor in front of the mouth, following the ramp.
+    # Also where the wing walls start from, apron or not: the cutting floor
+    # is the lowest ground beside them.
     rise = 0.0
     if np.isfinite(portal.ramp_nap) and portal.ramp_at_m > 0:
         rise = (portal.ramp_nap - portal.floor_nap) / portal.ramp_at_m
@@ -1210,6 +1422,156 @@ def mouths(plan: TunnelPlan, area=None) -> list[Mouth]:
     return out
 
 
+def mouth_holes(mouth_list: list[Mouth]) -> list:
+    """Where the ground is cut away for each mouth: a shapely polygon each, RD.
+
+    The strip just behind the mouth's line, as wide as its headwall -- the
+    line and `WING_M` past each end -- and `HOLE_DEPTH_M` deep, all of it
+    under the cap `tunnel_geometry` lays over the roof's edge. The layered
+    ground takes each as a region of its own and leaves it out
+    (`layered.build_layered_ground`, `holes`), so the hole has edges of its
+    own along the mouth line, wherever the triangles would have fallen.
+
+    Nothing in front of the line moves. `open_mouths` held everything there
+    down to the cutting floor, across the whole width of the line: where the
+    line ran past the cutting, the street beside it went down with it, four
+    metres beside the underpass at Oldenzaal station.
+    """
+    holes = [mouth_hole(mouth) for mouth in mouth_list]
+    return [hole for hole in holes if hole is not None]
+
+
+def mouth_hole(mouth: Mouth):
+    """The hole behind one mouth (`mouth_holes`), or None."""
+    import shapely
+
+    if len(mouth.points) < 2:
+        return None
+    outward = np.asarray(mouth.outward, dtype=np.float64)
+    wide, _, _ = _extended(np.asarray(mouth.points, dtype=np.float64), WING_M)
+    inner = wide - HOLE_DEPTH_M * outward
+    # A mouth bent round a corner can fold its strip over itself.
+    strip = shapely.make_valid(shapely.Polygon(np.vstack([wide, inner[::-1]])))
+    parts = [p for p in shapely.get_parts(strip) if p.geom_type == "Polygon" and p.area > 1e-3]
+    if not parts:
+        return None
+    hole = shapely.union_all(np.array(parts, dtype=object))
+    return hole if hole.area > 0.5 else None
+
+
+def _stations(mouth: Mouth) -> np.ndarray:
+    """Distance along a mouth's line at each of its points."""
+    steps = np.diff(np.asarray(mouth.points, dtype=np.float64), axis=0)
+    return np.concatenate([[0.0], np.cumsum(np.hypot(steps[:, 0], steps[:, 1]))])
+
+
+def hole_lid(mouth_list: list[Mouth], ground_at=None):
+    """What stands over each hole behind a mouth: `lid(x, y)`, NaN elsewhere.
+
+    The ground is gone there, but a track crossing over an underpass, a car
+    on the street over a tunnel or a tree on its roof still has to stand on
+    something. It stands where `open_mouths` used to hold the ground: the
+    survey (`ground_at`), and never lower than a roof over the tunnel's
+    ceiling -- which is what the cap over the hole is built on. Only read,
+    never drawn (`TerrainMesh.lid`).
+    """
+    import shapely
+
+    shapes = [(mouth, mouth_hole(mouth)) for mouth in mouth_list]
+    shapes = [(mouth, hole.buffer(0.05)) for mouth, hole in shapes if hole is not None]
+    for _, hole in shapes:
+        shapely.prepare(hole)
+
+    def lid(x, y):
+        x = np.atleast_1d(np.asarray(x, dtype=np.float64)).ravel()
+        y = np.atleast_1d(np.asarray(y, dtype=np.float64)).ravel()
+        out = np.full(x.shape, np.nan)
+        for mouth, hole in shapes:
+            inside = ~np.isfinite(out) & shapely.contains_xy(hole, x, y)
+            if not inside.any():
+                continue
+            where = shapely.points(x[inside], y[inside])
+            floor = np.interp(shapely.line_locate_point(mouth.line, where), _stations(mouth), mouth.floor)
+            roof = floor + mouth.ceiling_m + MIN_ROOF_M
+            if ground_at is not None:
+                survey = np.asarray(ground_at(x[inside], y[inside]), dtype=np.float64).ravel()
+                roof = np.fmax(survey, roof)
+            out[inside] = roof
+        return out
+
+    return lid
+
+
+def seat_mouths(mesh, mouth_list: list[Mouth], *, ground_at=None,
+                within_m: float = SEAT_WITHIN_M) -> dict:
+    """Set the ground along each mouth's line on the tunnel's floor, in place.
+
+    With the ground cut away behind a mouth (`mouth_holes`), its edge along
+    the line is where the road in the cutting meets the tunnel's floor. The
+    survey there is the step from the cutting floor onto the roof, smeared
+    over a cell or two, so a point on the line can read anything between the
+    two; this sets it on the floor, so there is neither a lip nor a crack.
+
+    Only the points in the cutting move: those where the survey just in front
+    (`ground_at(x, y)` at `OUTSIDE_AT_M`, as `find_portals` reads it) is
+    within `within_m` of the floor and the ramp up from it. Where the line
+    runs on past the cutting, the ground in front is the street beside, and
+    the point stays as surveyed. Not the mesh in front: a road is laid in
+    quads metres long, and the mesh a metre out is mostly the point on the
+    line itself. Without `ground_at`, or where it reads nothing, the point's
+    own height decides.
+
+    Only `vertices` moves: `measured_z` stays what the survey says.
+    """
+    import shapely
+
+    if not mouth_list or not len(mesh.vertices):
+        return {"points_seated": 0, "points_left": 0, "largest_move_m": 0.0}
+    xy = mesh.vertices[:, :2]
+    z = mesh.vertices[:, 2]
+    out_at = np.asarray(OUTSIDE_AT_M, dtype=np.float64)
+    seated, left, largest = 0, 0, 0.0
+    for mouth in mouth_list:
+        x0, y0, x1, y1 = mouth.line.buffer(ON_LINE_M).bounds
+        near = np.flatnonzero(
+            (xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1)
+        )
+        if not len(near):
+            continue
+        where = shapely.points(xy[near, 0], xy[near, 1])
+        on = shapely.distance(mouth.line, where) <= ON_LINE_M
+        near, where = near[on], where[on]
+        if not len(near):
+            continue
+        floor = np.interp(shapely.line_locate_point(mouth.line, where), _stations(mouth), mouth.floor)
+        gap = z[near] - floor
+        # The survey just in front, against the cutting floor and its ramp.
+        outward = np.asarray(mouth.outward, dtype=np.float64)
+        if ground_at is not None:
+            ahead = np.column_stack([
+                np.asarray(ground_at(xy[near, 0] + d * outward[0], xy[near, 1] + d * outward[1]),
+                           dtype=np.float64).ravel()
+                for d in out_at
+            ])
+        else:
+            ahead = np.full((len(near), len(out_at)), np.nan)
+        off = np.abs(ahead - (floor[:, None] + mouth.rise * out_at[None, :]))
+        read = np.isfinite(off).any(axis=1)
+        closest = np.full(len(near), np.inf)
+        closest[read] = np.nanmin(off[read], axis=1)
+        move = np.where(read, closest <= within_m, np.abs(gap) <= within_m)
+        z[near[move]] = floor[move]
+        seated += int(move.sum())
+        left += int((~move).sum())
+        if move.any():
+            largest = max(largest, float(np.abs(gap[move]).max()))
+    return {
+        "points_seated": seated,
+        "points_left": left,
+        "largest_move_m": round(largest, 3),
+    }
+
+
 def _offsets(mouth: Mouth, xy: np.ndarray):
     """For each point: how far out of the mouth (+) or into the tunnel (-) it
     is, whether it lies across the opening's width, and the floor at the
@@ -1240,6 +1602,10 @@ def _offsets(mouth: Mouth, xy: np.ndarray):
 def open_mouths(mesh, mouth_list: list[Mouth], *, face_arrays=(), loop_arrays=(),
                 vertex_arrays=(), reach: float = MOUTH_REACH_M - 0.5) -> dict:
     """Open the ground across each mouth, in place.
+
+    The survey style's way, and the road mesh's: the layered ground is cut
+    away behind each mouth as it is built instead (`mouth_holes`), which
+    leaves the street beside a cutting where it is.
 
     The ground is a height field, and a height field cannot have a hole in
     its side: wherever a cutting meets a tunnel, the ground climbs straight
@@ -1371,10 +1737,20 @@ def _drop_faces(mesh, drop: np.ndarray, *, face_arrays=(), loop_arrays=(), verte
 __all__ = [
     "CLEARANCE_M",
     "Mouth",
+    "OVER_CEILING_M",
+    "RAIL_DECK_M",
+    "TrackBed",
     "TunnelGeometry",
+    "bed_over",
+    "hole_lid",
+    "lift_over_tunnels",
+    "mouth_hole",
+    "mouth_holes",
     "mouths",
     "open_mouths",
+    "seat_mouths",
     "top_reader",
+    "track_beds",
     "tunnel_geometry",
     "GRADE",
     "Portal",

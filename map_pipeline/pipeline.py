@@ -118,9 +118,12 @@ from src.structures import (  # noqa: E402
     StructureSet,
     build_structures,
     deck_surface,
+    lift_area_tunnels,
+    plan_area_tunnels,
     save_structures,
     write_bridge_list,
 )
+from src.tunnels import hole_lid, mouth_holes, mouths, seat_mouths  # noqa: E402
 from src.waterworks import fetch_waterworks  # noqa: E402
 from src.doors import door_meshes  # noqa: E402
 from src.landmarks import fetch_landmarks, landmark_meshes, save_landmarks  # noqa: E402
@@ -522,7 +525,11 @@ def run_blender_stage(
 
 
 def _open_tunnel_mouths(structures, config, terrain, ground_layers, surfaces, work_dir) -> dict:
-    """Open the ground at every tunnel mouth, and save the ground again."""
+    """Open the ground at every tunnel mouth, and save the ground again.
+
+    The survey style's way. The layered ground knows the mouths before it is
+    built and is cut away behind each instead (`tunnels.mouth_holes`).
+    """
     import shapely
 
     from src.tunnels import mouths, open_mouths
@@ -1144,6 +1151,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     werf = None
     werf_files = None
     guardrails = GuardrailSet()
+    # The tunnels, when the layered ground has to know their mouths first.
+    early_tunnels = None
+    mouth_list = []
+    mouths_cut = None
     if layered:
         with Stage("terrain and ground layers", next_step(), total):
             # The modellers' ground: a coarse terrain within tolerance of the
@@ -1157,6 +1168,30 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             dtm_tif = work_dir / f"ahn_{str(config.terrain['ahn_model']).lower()}.tif"
             if str(config.terrain["ahn_model"]).upper() != "DTM":
                 dtm_tif = work_dir / "ahn_dtm.tif"
+            # The tunnels' mouths, before the ground: it is cut away behind
+            # each as it is built (`tunnels.mouth_holes`), not bent into
+            # shape afterwards. Read off the survey, so the same mouths the
+            # structures stage would find.
+            if want_structures and config.structures["tunnels"]:
+                import shapely
+
+                early_tunnels = plan_area_tunnels(
+                    config.bbox, config.structures, terrain,
+                    water=surfaces.water if want_surfaces else None,
+                )
+                mouth_list = mouths(early_tunnels, area=shapely.box(*config.bbox.as_list()))
+                # Over an underpass the survey saw a deck, not ground, and
+                # the grid filled the gap from the cutting floors: through
+                # the tunnel's roof. Up to what stands on it, first.
+                lifted = lift_area_tunnels(
+                    terrain, early_tunnels, water=surfaces.water if want_surfaces else None,
+                )
+                if lifted["nodes_lifted"]:
+                    LOG.info(
+                        "ground over the tunnels: %d grid nodes lifted to what stands on them "
+                        "(median %.2f m, at most %.2f m)",
+                        lifted["nodes_lifted"], lifted["median_lift_m"], lifted["largest_lift_m"],
+                    )
             ground_layers = build_layered_ground(
                 terrain,
                 surfaces.areas,
@@ -1186,12 +1221,33 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # drops at them rather than down a bank.
                 walls=surfaces.walls if settings.get("werven", True) else (),
                 # The ground under a canal bridge is the ground beside it.
-                under_decks=(
-                    deck_outlines(config.bbox, structures_cfg=config.structures, water=surfaces.water)
-                    if want_structures and config.structures.get("bridges", True) and surfaces.water
-                    else ()
-                ),
+                under_decks=canal_decks,
+                # No ground just behind a tunnel's mouth: its cap is there.
+                holes=mouth_holes(mouth_list),
             )
+            if mouth_list:
+                # The road in the cutting meets the tunnel's floor exactly.
+                seated = seat_mouths(ground_layers.mesh, mouth_list, ground_at=terrain.sample)
+                # A track or a street crossing over the hole stands on its lid.
+                ground_layers.mesh.lid = hole_lid(mouth_list, ground_at=terrain.sample)
+                ground_layers.mesh.mouths = [m.line for m in mouth_list]
+                early_tunnels.ground_cut = True
+                mouths_cut = {
+                    "mouths_opened": len(mouth_list),
+                    "ground_faces_cut": int(ground_layers.stats.get("holes_faces_left_out", 0)),
+                    "mouth_points_seated": seated["points_seated"],
+                    "mouth_points_left_at_survey": seated["points_left"],
+                    "mouth_seat_largest_m": seated["largest_move_m"],
+                    "grid_nodes_lifted_over_tunnels": lifted["nodes_lifted"],
+                    "grid_lift_over_tunnels_largest_m": lifted["largest_lift_m"],
+                }
+                LOG.info(
+                    "tunnel mouths: %d cut into the ground, %d faces left out; "
+                    "%d points on the mouth lines set on the floor (at most %.2f m), "
+                    "%d beside the cutting left as surveyed",
+                    len(mouth_list), mouths_cut["ground_faces_cut"],
+                    seated["points_seated"], seated["largest_move_m"], seated["points_left"],
+                )
             terrain.mesh = ground_layers.mesh
             terrain.layers = ground_layers
             ground_layers.save(work_dir)
@@ -1650,6 +1706,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 ground_at=ground_layers.surface_at if ground_layers is not None else None,
                 # Railings along the sides of decks over water.
                 water=surfaces.water if want_surfaces else None,
+                # Planned before the layered ground, which was cut round
+                # their mouths; None plans them here.
+                tunnels=early_tunnels,
             )
             if len(structures.tris):
                 save_structures(structures, work_dir / "structures.npz")
@@ -1662,7 +1721,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             if structures.bridges or structures.locks or structures.weirs:
                 write_bridge_list(structures, config.geo, out_dir)
 
-            if len(structures.tunnels):
+            if mouths_cut is not None:
+                # The layered ground was built with a hole behind each mouth.
+                structures.counts.update(mouths_cut)
+            elif len(structures.tunnels):
                 # A height field cannot have a hole in its side: the ground
                 # climbs from the cutting floor onto the roof across every
                 # mouth. Opened here, so the road can drive in.

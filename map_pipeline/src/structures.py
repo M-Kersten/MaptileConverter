@@ -1008,8 +1008,13 @@ def build_structures(
     ground_at=None,
     water=None,
     waterworks=None,
+    tunnels=None,
 ) -> StructureSet:
     """Fetch bridge and tunnel parts and build them into geometry.
+
+    `tunnels`, a TunnelPlan from `plan_area_tunnels`, is used as it is rather
+    than planned again: the layered ground is built round the mouths, so it
+    needs them first.
 
     `waterworks`, the water boards' register (`waterworks.fetch_waterworks`),
     gives a bridge over water its real underside and opening, and says which
@@ -1025,12 +1030,7 @@ def build_structures(
     """
     result = StructureSet()
     result.bbox = tuple(bbox.as_list())
-    fetch_kwargs = dict(
-        page_limit=int(structures_cfg.get("page_limit", 1000)),
-        timeout=float(structures_cfg.get("timeout_s", 180)),
-        max_retries=int(structures_cfg.get("max_retries", 4)),
-        max_pages=int(structures_cfg.get("max_pages", 200)),
-    )
+    fetch_kwargs = _fetch_kwargs(structures_cfg)
 
     want_bridges = bool(structures_cfg.get("bridges", True))
     want_tunnels = bool(structures_cfg.get("tunnels", True))
@@ -1066,41 +1066,19 @@ def build_structures(
 
     tunnel_polygons = []
     if want_tunnels:
-        import shapely
-
-        features, stats = fetch_current(
-            "tunneldeel", bbox, class_field=None, **fetch_kwargs
-        )
+        parts, tunnel_polygons, stats = _tunnel_parts(bbox, fetch_kwargs)
         result.stats_by_collection["tunneldeel"] = stats.summary()
-        for feature in features:
-            properties = feature.get("properties") or {}
-            try:
-                level = int(properties.get("relatieve_hoogteligging") or 0)
-            except (TypeError, ValueError):
-                level = -1
-            for group in polygon_rings(feature.get("geometry")):
-                clipped = [clip_ring_to_bbox(ring, bbox) for ring in group]
-                clipped = [r for r in clipped if len(r) >= 3]
-                if clipped:
-                    result.parts.append(
-                        StructurePart(clipped, KIND_TUNNEL_ROAD, level)
-                    )
-                # Whole, not clipped: where the area cuts a tunnel is not one
-                # of its mouths.
-                outer = np.asarray(group[0], dtype=np.float64)[:, :2]
-                if len(outer) >= 4:
-                    polygon = shapely.make_valid(shapely.Polygon(
-                        outer, [np.asarray(r, dtype=np.float64)[:, :2] for r in group[1:] if len(r) >= 4]
-                    ))
-                    if not polygon.is_empty:
-                        tunnel_polygons.append(polygon)
+        result.parts.extend(parts)
 
     if (not result.parts and not waterworks) or terrain is None:
         if not result.parts:
             LOG.info("no bridges or tunnels in this area")
         return result
 
-    if tunnel_polygons:
+    if tunnels is not None:
+        # Planned already, before the ground was built round their mouths.
+        result.tunnels = tunnels
+    elif tunnel_polygons:
         result.tunnels = _plan_tunnels(
             bbox, tunnel_polygons, terrain, structures_cfg, fetch_kwargs, water=water,
         )
@@ -1113,6 +1091,74 @@ def build_structures(
         railing_cover=railing_cover, water=water, waterworks=waterworks,
     )
     return result
+
+
+def _fetch_kwargs(structures_cfg: dict) -> dict:
+    return dict(
+        page_limit=int(structures_cfg.get("page_limit", 1000)),
+        timeout=float(structures_cfg.get("timeout_s", 180)),
+        max_retries=int(structures_cfg.get("max_retries", 4)),
+        max_pages=int(structures_cfg.get("max_pages", 200)),
+    )
+
+
+def _tunnel_parts(bbox: BBox, fetch_kwargs: dict):
+    """The BGT's tunnel parts: as StructureParts clipped to the area, as one
+    shapely polygon each, whole, and the fetch's stats."""
+    import shapely
+
+    parts, polygons = [], []
+    features, stats = fetch_current("tunneldeel", bbox, class_field=None, **fetch_kwargs)
+    for feature in features:
+        properties = feature.get("properties") or {}
+        try:
+            level = int(properties.get("relatieve_hoogteligging") or 0)
+        except (TypeError, ValueError):
+            level = -1
+        for group in polygon_rings(feature.get("geometry")):
+            clipped = [clip_ring_to_bbox(ring, bbox) for ring in group]
+            clipped = [r for r in clipped if len(r) >= 3]
+            if clipped:
+                parts.append(StructurePart(clipped, KIND_TUNNEL_ROAD, level))
+            # Whole, not clipped: where the area cuts a tunnel is not one of
+            # its mouths.
+            outer = np.asarray(group[0], dtype=np.float64)[:, :2]
+            if len(outer) >= 4:
+                polygon = shapely.make_valid(shapely.Polygon(
+                    outer, [np.asarray(r, dtype=np.float64)[:, :2] for r in group[1:] if len(r) >= 4]
+                ))
+                if not polygon.is_empty:
+                    polygons.append(polygon)
+    return parts, polygons, stats
+
+
+def plan_area_tunnels(bbox: BBox, structures_cfg: dict, terrain, water=None):
+    """Every tunnel in the area, its mouths and its floor, ahead of the rest
+    of the structures (`build_structures`, `tunnels`).
+
+    The layered ground is cut away behind each mouth as it is built, so the
+    mouths have to be known first. All this reads is the survey, the water
+    and the BGT, which are all in by then; the ground as built does not come
+    into it (`TerrainResult.sample` is the survey's grid).
+    """
+    from .tunnels import TunnelPlan
+
+    if terrain is None or not bool(structures_cfg.get("tunnels", True)):
+        return TunnelPlan()
+    fetch_kwargs = _fetch_kwargs(structures_cfg)
+    _, polygons, _ = _tunnel_parts(bbox, fetch_kwargs)
+    if not polygons:
+        return TunnelPlan()
+    return _plan_tunnels(bbox, polygons, terrain, structures_cfg, fetch_kwargs, water=water)
+
+
+def lift_area_tunnels(terrain, plan, water=None) -> dict:
+    """The terrain grid over each tunnel up to what stands on it, before the
+    ground is built (`tunnels.lift_over_tunnels`); in place."""
+    from .tunnels import lift_over_tunnels
+
+    wet, _ = _wet(water)
+    return lift_over_tunnels(terrain, plan, survey=_survey_of(terrain), wet=wet)
 
 
 def _wet(water):
@@ -1163,9 +1209,10 @@ def _plan_tunnels(bbox: BBox, polygons, terrain, structures_cfg: dict, fetch_kwa
     """
     import shapely
 
-    from .tunnels import WATER_DEPTH_M, plan_tunnels
+    from .rails import PROFILES, RAIL_FUNCTIONS
+    from .tunnels import WATER_DEPTH_M, plan_tunnels, track_beds
 
-    below, at_ground, tracks = [], [], []
+    below, at_ground, tracks, on_ballast = [], [], [], []
     for collection in ("wegdeel", "ondersteunendwegdeel"):
         try:
             features, _ = fetch_current(collection, bbox, class_field="functie", **fetch_kwargs)
@@ -1209,17 +1256,26 @@ def _plan_tunnels(bbox: BBox, polygons, terrain, structures_cfg: dict, fetch_kwa
         elif level == 0:
             # A track bed in front of a mouth is as good as a road.
             at_ground.append(line.buffer(1.5))
+            # And one over a tunnel is on a deck, which the tunnel is under.
+            kind = RAIL_FUNCTIONS.get(function.strip().lower())
+            if kind is not None and PROFILES[kind].ballast_half_width > 0.0:
+                on_ballast.append((line, PROFILES[kind].ballast_half_width))
+    if on_ballast:
+        outline = shapely.union_all(np.array(list(polygons), dtype=object))
+        on_ballast = [(line, half) for line, half in on_ballast if shapely.dwithin(outline, line, half)]
+    survey = _survey_of(terrain)
 
     return plan_tunnels(
         polygons,
         ground=terrain.sample,
-        survey=_survey_of(terrain),
+        survey=survey,
         area=shapely.box(*bbox.as_list()),
         water=water or (),
         roads=below,
         tracks=tracks,
         surface_roads=at_ground,
         water_depth_m=float(structures_cfg.get("tunnel_water_depth_m", WATER_DEPTH_M)),
+        beds=track_beds(on_ballast, survey),
     )
 
 
@@ -1611,8 +1667,11 @@ def _build_geometry(
         area = shapely.box(*result.bbox) if result.bbox is not None else None
         top = top_reader(terrain.sample, _survey_of(terrain))
         tube = bool(structures_cfg.get("tunnel_walls", True))
+        # Where the ground was cut away behind the mouths rather than bent,
+        # the road in front is the ground's own: no apron over it.
+        apron = not getattr(result.tunnels, "ground_cut", False)
         for tunnel in result.tunnels.tunnels:
-            built = tunnel_geometry(tunnel, area=area, top=top)
+            built = tunnel_geometry(tunnel, area=area, top=top, apron=apron)
             add(built.floor, KIND_TUNNEL_ROAD)
             if tube:
                 add(built.tube, KIND_TUNNEL_WALL)
@@ -1713,6 +1772,7 @@ __all__ = [
     "StructurePart",
     "StructureSet",
     "build_structures",
+    "plan_area_tunnels",
     "deck_height",
     "deck_surface",
     "extrude_ring",

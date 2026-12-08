@@ -144,6 +144,10 @@ WATER_CODE = TERRAIN * 16 + 15
 # on one side to the wharf on the other (`werf`), under the wall standing on
 # it. Plain terrain once built.
 WALL_CODE = TERRAIN * 16 + 14
+# Where the ground is cut away: behind a tunnel's mouth, under the cap over
+# its roof (`tunnels.mouth_holes`). Slot 13, a region of its own so the hole
+# has edges of its own, and its faces left out once built.
+HOLE_CODE = TERRAIN * 16 + 13
 # The survey's ridge under a bridge spills past the deck's outline: the
 # bare earth is drawn in across the gap and read on a half-metre grid. Water
 # points this near a deck are put on the bed like those under it.
@@ -408,6 +412,8 @@ class LayeredGround:
         corners = locator.tris[tri[found]]
         out[found] = (weights[found] * z[corners]).sum(axis=1)
         out[found] += self.face_top()[owner[tri[found]]]
+        # Over a hole behind a tunnel's mouth: what the cap there stands on.
+        out = self.mesh.under_lid(out, x, y)
         return out.reshape(shape)
 
     def to_npz_fields(self) -> dict:
@@ -462,6 +468,7 @@ def build_layered_ground(
     flush_below_m: float = FLUSH_BELOW_M,
     walls=(),
     under_decks=(),
+    holes=(),
 ) -> LayeredGround:
     """The terrain and its layers, from the survey and the BGT areas.
 
@@ -487,6 +494,12 @@ def build_layered_ground(
     `under_decks` are bridge decks over water, ``(polygon, along)`` in RD
     (`structures.deck_outlines`): the ground under each is read beside the
     bridge along the water rather than off a survey that cannot see there.
+
+    `holes` (shapely, RD) are where there is no ground: just behind a
+    tunnel's mouth (`tunnels.mouth_holes`). Each is a region of its own,
+    ahead of everything, so the terrain has edges along it; its faces are
+    then left out, and the mesh's `opened` and `mouths_m2` say what went, for
+    the check that the ground is otherwise one closed sheet.
 
     `mesher` "quads" lays the terrain out in quads (`layered_mesh`);
     "ribcage" lays it out as the 3D team draws it: ribs across what is
@@ -546,11 +559,17 @@ def build_layered_ground(
             wall_bands.append(band)
             local = shapely.transform(band, lambda c: c - [ox, oy])
             by_code.setdefault(WALL_CODE, []).append(_polygonal(local))
+    for hole in holes or ():
+        local = _polygonal(shapely.transform(hole, lambda c: c - [ox, oy]))
+        if not local.is_empty:
+            by_code.setdefault(HOLE_CODE, []).append(local)
     order = [_code(layer, material) for layer, material in PRIORITY]
     # Water after the paving, so a road over a culvert stays a road.
     order.insert(order.index(_code(GRASS, "Gras")), WATER_CODE)
     # A wall before everything: it is where the street and the wharf meet.
     order.insert(0, WALL_CODE)
+    # And a hole before that: there is no ground there at all.
+    order.insert(0, HOLE_CODE)
     # Anything PRIORITY does not rank still gets drawn, last.
     order += sorted(code for code in by_code if code not in order)
     layers = [
@@ -655,6 +674,15 @@ def build_layered_ground(
         points, loops, sizes, face_layer, face_material,
     )
 
+    # ---- the holes: built as regions, so their edges are the mesh's; gone --
+    hole_face = np.asarray(codes) == HOLE_CODE
+    opened, opened_m2 = None, 0.0
+    if hole_face.any():
+        opened, opened_m2 = _opened(points + [ox, oy], loops, sizes, hole_face)
+        points, z, loops, sizes, (face_layer, face_material, face_part) = _without_faces(
+            points, z, loops, sizes, hole_face, face_layer, face_material, face_part,
+        )
+
     vertices = np.column_stack([points[:, 0] + ox, points[:, 1] + oy, z])
     edges, edge_on, vertex_on = _layer_outlines(loops, sizes, face_layer, len(points))
     mesh = TerrainMesh(
@@ -673,6 +701,11 @@ def build_layered_ground(
         grid_m=float(terrain.grid_m),
         locator_cell=8.0,
     )
+    if opened is not None:
+        # What was left out, so a check of the ground as one closed sheet can
+        # tell a hole made on purpose from a crack.
+        mesh.opened = opened
+        mesh.mouths_m2 = opened_m2
 
     # ---- objects, named and grouped as the modellers do --------------------
     face_object, names, object_layer = _objects(face_layer, prefix=prefix)
@@ -702,6 +735,8 @@ def build_layered_ground(
         "outline_edges_missing": int(missing),
         "walkway_hairpins_removed": int(hairpins),
         "walkway_tips_blunted": int(blunted),
+        "holes_faces_left_out": int(hole_face.sum()),
+        "holes_m2": round(float(opened_m2), 2),
         "retaining_walls": len(wall_bands),
         "wall_edge_points_set": int(walled),
         "points_under_bridges_set": int(shaded),
@@ -742,6 +777,32 @@ def build_layered_ground(
         origin=(ox, oy),
         stats=stats,
     )
+
+
+def _opened(xy, loops, sizes, faces):
+    """The faces marked in `faces` as one shapely geometry, and their area."""
+    import shapely
+
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    polygons = [
+        shapely.make_valid(shapely.Polygon(xy[loops[starts[f]: starts[f] + sizes[f]]]))
+        for f in np.flatnonzero(faces)
+    ]
+    area = float(sum(p.area for p in polygons))
+    return shapely.union_all(np.array(polygons, dtype=object)), area
+
+
+def _without_faces(points, z, loops, sizes, drop, *per_face):
+    """The mesh with the `drop` faces left out, and the points nothing uses
+    any more; `per_face` arrays (or None) cut down to match."""
+    keep = ~np.asarray(drop, dtype=bool)
+    loops = np.asarray(loops)[np.repeat(keep, sizes)]
+    sizes = np.asarray(sizes)[keep]
+    used = np.zeros(len(points), dtype=bool)
+    used[loops] = True
+    remap = np.cumsum(used) - 1
+    kept = tuple(None if a is None else np.asarray(a)[keep] for a in per_face)
+    return points[used], np.asarray(z)[used], remap[loops], sizes, kept
 
 
 def _under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: float = 0.6,

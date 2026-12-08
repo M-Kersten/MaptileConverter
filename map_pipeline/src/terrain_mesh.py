@@ -98,6 +98,11 @@ class TerrainMesh:
     # Bucket size for point location. A coarse mesh has faces of hundreds of
     # square metres, which a grid-sized bucket would list thousands of times.
     locator_cell: float | None = None
+    # Where the mesh has a hole on purpose -- behind a tunnel's mouth, under
+    # the cap over its roof (`tunnels.hole_lid`) -- what a track, a car or a
+    # tree placed there stands on: `lid(x, y)`, NaN outside the holes. Only
+    # for reading heights; nothing is drawn from it.
+    lid: object | None = None
 
     def __len__(self) -> int:
         return int(len(self.face_sizes))
@@ -139,8 +144,22 @@ class TerrainMesh:
         return cached
 
     def heights_at(self, x, y) -> np.ndarray:
-        """The mesh as drawn at RD coordinates, clamped into the area."""
-        return self.locator().interpolate(self.vertices[:, 2], x, y)
+        """The mesh as drawn at RD coordinates, clamped into the area; over a
+        hole made on purpose, its `lid`."""
+        z = self.locator().interpolate(self.vertices[:, 2], x, y)
+        return self.under_lid(z, x, y)
+
+    def under_lid(self, z, x, y) -> np.ndarray:
+        """`z`, with what the `lid` says wherever `z` is NaN."""
+        if self.lid is None:
+            return z
+        z = np.array(z, dtype=np.float64, copy=True)
+        missing = ~np.isfinite(z)
+        if missing.any():
+            x = np.broadcast_to(np.asarray(x, dtype=np.float64), z.shape)
+            y = np.broadcast_to(np.asarray(y, dtype=np.float64), z.shape)
+            z[missing] = np.asarray(self.lid(x[missing], y[missing]), dtype=np.float64)
+        return z
 
     def to_npz_fields(self) -> dict:
         return {
