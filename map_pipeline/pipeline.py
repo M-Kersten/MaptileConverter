@@ -113,28 +113,28 @@ from src.vehicles import (  # noqa: E402
     save_vehicles,
     write_spawn_list,
 )
-from src.validate import (  # noqa: E402
-    CheckReport,
-    check_aerial,
-    check_bbox,
+from src.checks.barriers import check_barriers  # noqa: E402
+from src.checks.buildings import (  # noqa: E402
     check_buildings,
     check_buildings_on_terrain,
+)
+from src.checks.common import CheckReport, write_report  # noqa: E402
+from src.checks.export import check_export, check_fbx_reimport  # noqa: E402
+from src.checks.furniture import check_furniture  # noqa: E402
+from src.checks.harbour import check_harbour  # noqa: E402
+from src.checks.layered import check_layered  # noqa: E402
+from src.checks.rails import check_rails  # noqa: E402
+from src.checks.structures import check_structures  # noqa: E402
+from src.checks.surfaces import check_surfaces  # noqa: E402
+from src.checks.terrain import (  # noqa: E402
+    check_aerial,
+    check_bbox,
     check_built_terrain,
-    check_export,
-    check_fbx_reimport,
-    check_barriers,
-    check_layered,
-    check_furniture,
-    check_rails,
-    check_structures,
-    check_vehicles,
-    check_harbour,
-    check_surfaces,
     check_terrain,
     check_terrain_mesh,
-    check_trees,
-    write_report,
 )
+from src.checks.trees import check_trees  # noqa: E402
+from src.checks.vehicles import check_vehicles  # noqa: E402
 
 LOG = logging.getLogger("pipeline")
 
