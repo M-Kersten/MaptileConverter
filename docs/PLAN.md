@@ -952,6 +952,7 @@ Report at each gate with numbers and pictures. Keep going between gates.
 |---|---|---|---|
 | 2026-12-08 | Plan written; `tools/review_render.py` added | 204794c | Baseline facts in section 3 |
 | 2026-12-08 | Owner's decisions 8 to 13 written in | see git log | Cars, boats and skies out; Unity 6000.7 with URP; survey style retired; owner supplies trees |
+| 2026-12-08 | P0.1 baseline | f1de3c1 (code of 45467c9) | Python 3.13.18, bpy 5.2.5, NumPy 2.5.5. Tests: 593 run, OK, 4 skipped, 22.8 s. Lines: Python outside tests 30,983, tests 12,247, README 2,272. Golden builds (mesh objects / triangles / materials used / buildings / seconds): centrum 1,082 / 183,652 / 30 / 635 / 89; woonwijk 1,978 / 146,626 / 24 / 673 / 107; bedrijven 741 / 68,879 / 15 / 27 / 46; nieuwbouw 1,220 / 108,901 / 24 / 586 / 76. Slowest stages: 3DBAG 4 to 40 s, BGT surfaces 9 to 20 s, aerial relighting 5 to 11 s, facade textures 1 to 9 s, Blender 2 to 6 s. Review: 8 views per area, 202 to 344 s per area at 1600 by 900 and 32 samples, in `work/_review/baseline/`; the baseline outputs are kept in `work/_baseline/`. Found on the way: the 3DBAG tile fallback cannot read the tiles `data.3dbag.nl` serves today (fixed in P0.2) |
 
 ---
 
@@ -1076,12 +1077,13 @@ built for the review. Contents were counted from those builds on 2026-12-08.
 | `golden/centrum.json` | 136500 455700 136900 456100 | Utrecht centre. 619 buildings: 294 shops, 155 houses, 86 monumental, 41 offices, 22 apartment blocks, 21 industrial. 316 built before 1900, 258 from 1900 to 1944. A canal (0.56 ha of water), 1.5 ha of clinker road, 2.0 ha of walkway tiles. Holds the Dom tower (pand `0344100000039864`, 104 m, built 1382) and the Dom church (`0344100000005581`, 78 m): the test case for the landmark slot. |
 | `golden/woonwijk.json` | 193300 445300 193700 445700 | Arnhem Bronbeek. 397 buildings, 390 of them houses. 356 built from 1900 to 1944, 39 from 1945 to 1974. |
 | `golden/bedrijven.json` | 109950 389000 110350 389400 | Hazeldonk. 25 buildings: 16 offices, 8 sheds, 1 house, built from 1975 to 2009. 4.1 ha of asphalt, 5.2 ha of grass, 1.4 ha of water. |
+| `golden/nieuwbouw.json` | 132400 455800 132800 456200 | Parkwijk, Leidsche Rijn. 586 buildings: 551 houses, 34 blocks of flats of five to eight storeys, 1 office. 525 built from 2000 to 2009, 61 from 2010 to 2022. Chosen on 2026-12-08 from the 3DBAG attributes as the 400 m square in Leidsche Rijn with the most blocks of flats among squares built almost wholly after 2000. |
 
-What the three lack: buildings from after 1995 (19 in all) and blocks of
-flats. P0.1 adds a fourth square, `golden/nieuwbouw.json`, in a district
-built after 2000 with apartment blocks. Leidsche Rijn in Utrecht is a
-candidate. Check the mix of build years in the 3DBAG attributes before
-fixing the square, and write its numbers into this table.
+What the first three lack: buildings from after 1995 (19 in all) and blocks
+of flats. The fourth square fills that gap.
+
+Counted by the golden builds of P0.1 (every building that reaches into the
+square): centrum 635, woonwijk 673, bedrijven 27, nieuwbouw 586.
 
 The wind turbine (pand `0879100000024198`, RD 109472 389193, 136 m, classed
 today as an apartment block of 45 storeys) lies outside the third square.
@@ -1093,7 +1095,7 @@ Config shape, as `map_pipeline/config.json` has it:
 ```json
 {
   "name": "golden_centrum",
-  "bbox": {"crs": "EPSG:28992", "xmin": 136300, "ymin": 455700, "xmax": 136700, "ymax": 456100},
+  "bbox": {"crs": "EPSG:28992", "xmin": 136500, "ymin": 455700, "xmax": 136900, "ymax": 456100},
   "detail": "standard"
 }
 ```
