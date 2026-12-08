@@ -37,6 +37,20 @@
     --radius-md: 8px;
     --radius-lg: 12px;
     --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.35);
+    --radius-xl: 16px;
+    /* Frost: panels over the map blur the photo behind them, so their type
+       stays legible on any roof and the map still shows where you are. The
+       map outside the square is dimmed already, which keeps contrast up. */
+    --frost: rgba(5, 26, 34, 0.78);
+    --frost-blur: blur(22px) saturate(150%);
+    --frost-edge: rgba(255, 255, 255, 0.09);
+    --line-frost: rgba(255, 255, 255, 0.08);
+    /* On frost a control is a filled shape, not an outline in a box. */
+    --fill: rgba(255, 255, 255, 0.07);
+    --fill-hover: rgba(255, 255, 255, 0.11);
+    --fill-on: rgba(255, 255, 255, 0.17);
+    --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 20px 44px -14px rgba(0, 0, 0, 0.65),
+                    0 4px 12px -4px rgba(0, 0, 0, 0.4);
     --font-heading: "Rijksoverheid Sans Heading", "Fira Sans", "Segoe UI", system-ui, sans-serif;
     --font-text: "Rijksoverheid Sans Text", "Fira Sans", "Segoe UI", system-ui, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -46,6 +60,15 @@
   body {
     background: var(--bg-100); color: var(--text-primary);
     font: 16px/24px var(--font-text); font-variant-numeric: lining-nums;
+  }
+  /* A quiet dot grid behind everything, fading out toward the edges. On a pseudo-element
+     so the mask fades only the dots, never the content. */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-image: radial-gradient(rgba(255, 255, 255, .06) 1px, transparent 1.2px);
+    background-size: 22px 22px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+            mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
   }
   [hidden] { display: none !important; }
   h1, h2, h3 { margin: 0; }
@@ -117,7 +140,11 @@
   .seg span { display: block; padding: 6px 14px; border-radius: var(--radius-sm); font-size: 15px;
               line-height: 22px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
   .seg input:checked + span { background: var(--bg-200); color: var(--text-primary); }
+  .seg .wide { display: inline; padding: 0; color: inherit; }   /* the part of a label a phone leaves off */
   .seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+  /* Aangepast is a state, not a choice: shown when nothing else fits. */
+  .seg input:disabled { cursor: default; }
+  .seg input:disabled:checked + span { font-style: italic; }
 
   /* Switch: a checkbox drawn as a toggle. On is a light track: a list of
      switches stays calm, and orange is left for what moves you forward. */
@@ -130,6 +157,9 @@
   .switch:checked { background: var(--text-secondary); border-color: var(--text-secondary); }
   .switch:checked::after { transform: translateX(18px); background: var(--bg-000); }
   .switch:disabled { opacity: .45; cursor: not-allowed; }
+  /* Some of a group on: the knob waits in the middle, and a click turns all on. */
+  .switch:indeterminate { background: var(--bg-200); border-color: var(--text-muted); }
+  .switch:indeterminate::after { transform: translateX(9px); background: var(--text-secondary); }
 
   .stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-control);
              border-radius: var(--radius-sm); background: var(--bg-000); }
@@ -152,6 +182,9 @@
             background: var(--bg-000); color: var(--text-secondary); border: 1px solid var(--line);
             border-radius: var(--radius-md); box-shadow: var(--shadow-panel); font-size: 14px; line-height: 20px; }
   #tipbox b { color: var(--text-primary); }
+  #tipbox .tipmore { margin-left: 4px; padding: 0; border: 0; background: none; cursor: pointer;
+                     color: var(--signal-bright); font: inherit; font-weight: 700; }
+  #tipbox .tipmore:hover { color: var(--text-primary); }
 
   /* ---------- models view ---------- */
   #viewModels { min-height: 100%; }
@@ -177,8 +210,9 @@
   }
   #modelsCredit { margin-top: -8px; }
 
-  .run { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 24px;
-         background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+  .run { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 16px 24px 16px 16px;
+         background: var(--bg-200); border: 1px solid rgba(255, 255, 255, .06); border-radius: var(--radius-xl);
+         box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 10px 24px -14px rgba(0, 0, 0, .55); }
   .run img, .run .noimg { width: 192px; height: 108px; object-fit: cover; border-radius: var(--radius-md); flex: none; background: var(--bg-000); }
   .run .body { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
   .run .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
@@ -190,6 +224,7 @@
            transition: transform 360ms cubic-bezier(.4,0,.2,1); }
   .pfill.done { background: var(--success); }
   .pfill.fail { background: var(--danger); }
+  .pfill.hold { background: var(--signal-bright); }
   .pfill.indeterminate { width: 30%; transform: none; animation: slide 1.4s linear infinite; }
   @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
   .prow { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; line-height: 20px; color: var(--text-muted); }
@@ -198,8 +233,35 @@
   .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
   .grid { margin: 0; padding: 0; list-style: none; display: grid; gap: 24px;
           grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
-  .card { display: flex; flex-direction: column; background: var(--bg-300); border-radius: var(--radius-lg); overflow: hidden; }
-  .card .shot { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--bg-000); }
+  /* A model card: one raised surface, one way in. The title's link stretches
+     over the whole card; the 3D button sits above it as the only other stop. */
+  .card { position: relative; display: flex; flex-direction: column; background: var(--bg-200);
+          border: 1px solid rgba(255, 255, 255, .06); border-radius: var(--radius-xl);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 1px 2px rgba(0, 0, 0, .3),
+                      0 10px 24px -14px rgba(0, 0, 0, .55);
+          transition: transform .2s cubic-bezier(.2, 0, 0, 1), box-shadow .2s, border-color .2s; }
+  .card:hover { transform: translateY(-2px); border-color: rgba(255, 255, 255, .1);
+                box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 2px 4px rgba(0, 0, 0, .3),
+                            0 22px 40px -18px rgba(0, 0, 0, .75); }
+  .card .media { order: -1; position: relative; margin: 8px 8px 0; border-radius: var(--radius-md); overflow: hidden;
+                 background: var(--bg-000); }
+  .card .shot { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--bg-000);
+                transition: transform .4s cubic-bezier(.2, 0, 0, 1); }
+  .card:hover .shot { transform: scale(1.03); }
+  .cardlink { color: inherit; text-decoration: none; }
+  .cardlink::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; }
+  .card:hover .cardlink { color: var(--text-primary); }
+  .cardlink:focus-visible { outline: none; }
+  .cardlink:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-xl); }
+  .go3d { position: absolute; right: 10px; bottom: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 6px;
+          height: 34px; padding: 0 14px 0 11px; border-radius: 999px; color: var(--text-primary); text-decoration: none;
+          font-size: 14px; line-height: 1; font-weight: 700; background: rgba(5, 26, 34, .72);
+          -webkit-backdrop-filter: blur(10px) saturate(140%); backdrop-filter: blur(10px) saturate(140%);
+          border: 1px solid rgba(255, 255, 255, .16); box-shadow: 0 4px 12px -4px rgba(0, 0, 0, .5);
+          transition: background-color .15s, border-color .15s; }
+  .go3d svg { width: 16px; height: 16px; }
+  .go3d:hover { color: var(--text-primary); background: var(--signal-deep); border-color: var(--signal-deep); }
+  .go3d:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   /* The picture opens the model in 3D; the chip says so before the click. */
   .shotbtn { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit;
              font: inherit; cursor: pointer; text-align: left; }
@@ -214,10 +276,18 @@
   .shotbtn:hover .shot { transform: scale(1.025); }
   .shotbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .card .noimg { display: grid; place-items: center; color: var(--text-muted); font-size: 14px; }
-  .card .body { display: flex; flex-direction: column; gap: 6px; padding: 16px; flex: 1 1 auto; }
-  .card h3 { font-size: 20px; line-height: 26px; overflow-wrap: anywhere; }
-  .card .checks { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; }
-  .card .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
+  .card .body { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 16px; flex: 1 1 auto; }
+  .card h3 { font-size: 19px; line-height: 25px; overflow-wrap: anywhere; }
+  .card .meta { font-size: 14px; line-height: 20px; color: var(--text-muted); }
+  /* The state left, the date right; on a narrow card the date drops below. */
+  .card .checks { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: auto; padding-top: 10px;
+                  font-size: 13px; line-height: 18px; white-space: nowrap; }
+  .card .checks .state { display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+  .card .checks time { margin-left: auto; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  /* Checks at a glance: a dot, green, red, or grey when there were none. */
+  .dot { width: 8px; height: 8px; flex: none; border-radius: 999px; background: var(--text-subtle); }
+  .dot.ok { background: var(--success); box-shadow: 0 0 0 3px rgba(28, 163, 117, .18); }
+  .dot.fail { background: var(--danger); box-shadow: 0 0 0 3px rgba(242, 109, 109, .18); }
   .queue { display: flex; flex-direction: column; gap: 8px; padding: 16px 24px; background: var(--bg-300);
            border: 1px solid var(--line); border-radius: var(--radius-lg); }
   .queue ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
@@ -228,6 +298,82 @@
   .btn.danger:hover:not(:disabled) { background: rgba(242, 109, 109, .14); }
   .empty { padding: 48px 24px; text-align: center; border: 1px dashed var(--line-control); border-radius: var(--radius-lg);
            display: flex; flex-direction: column; align-items: center; gap: 16px; color: var(--text-muted); }
+
+  /* ---------- area page: one place, its model, how to open it, its builds ---------- */
+  #viewModels.area .listonly { display: none !important; }
+  #viewModels:not(.area) #areaPage { display: none; }
+  #areaPage { display: flex; flex-direction: column; gap: 48px; }
+  .crumb { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-bottom: -24px;
+           font-size: 15px; line-height: 20px; }
+  .crumb svg { width: 16px; height: 16px; }
+  .areahero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px; align-items: center; }
+  @media (max-width: 900px) { .areahero { grid-template-columns: 1fr; gap: 24px; } }
+  .areahero .shotbtn { border-radius: var(--radius-lg); overflow: hidden; }
+  .areahero .shot { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--bg-000);
+                    border-radius: var(--radius-lg); }
+  .areahero .noimg { display: grid; place-items: center; color: var(--text-muted); font-size: 14px; }
+  .areainfo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .areainfo h1 { font-family: var(--font-heading); font-size: 36px; line-height: 44px; letter-spacing: -0.01em;
+                 overflow-wrap: anywhere; }
+  .areainfo .folder { font: 13px/18px var(--mono); color: var(--text-muted); overflow-wrap: anywhere; }
+  .areainfo .checks { display: flex; align-items: center; gap: 6px; font-size: 15px; line-height: 22px; }
+  .areainfo .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .areasec { display: flex; flex-direction: column; gap: 16px; }
+  .areasec > h2 { font-family: var(--font-heading); font-size: 24px; line-height: 32px; }
+  .areasec > .lede { margin-top: -8px; color: var(--text-muted); font-size: 15px; line-height: 22px; max-width: 70ch; }
+  .areasec code, .setup code, .review code { font-family: var(--mono); font-size: 13px; color: var(--text-primary); }
+
+  /* The two files people open, each with the one thing to know about it. */
+  .opencards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .opencard { display: flex; gap: 16px; padding: 20px; background: var(--bg-300); border-radius: var(--radius-lg); }
+  .opencard .app { flex: none; width: 48px; height: 48px; border-radius: var(--radius-md); display: grid; place-items: center;
+                   background: var(--bg-000); color: var(--signal-bright); }
+  .opencard .app svg { width: 26px; height: 26px; }
+  .opencard .txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+  .opencard h3 { font-size: 18px; line-height: 24px; }
+  .opencard .file { font: 13px/18px var(--mono); color: var(--text-muted); }
+  .opencard p { font-size: 15px; line-height: 22px; color: var(--text-secondary); }
+  .opencard .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  /* Once per computer, then out of the way. */
+  .setup { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px;
+           border: 1px dashed var(--line-control); border-radius: var(--radius-lg); }
+  .setup .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .setup .step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: start; }
+  .setup .step input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--success); }
+  .setup .step label { font-weight: 600; cursor: pointer; }
+  .setup .step input:checked + label { color: var(--text-muted); text-decoration: line-through; }
+  .setup .step p { grid-column: 2; font-size: 14px; line-height: 20px; color: var(--text-muted); }
+
+  .review { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 20px;
+            border-radius: var(--radius-lg); background: rgba(232, 135, 30, .10); box-shadow: inset 0 0 0 1px var(--signal); }
+  .review .txt { flex: 1 1 380px; display: flex; flex-direction: column; gap: 4px; font-size: 15px; line-height: 22px; }
+  .review .txt b { font-size: 16px; }
+  .review ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-secondary); font-size: 14px; line-height: 20px; }
+  .review .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .versions li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px;
+                 padding: 14px 0; border-top: 1px solid var(--line); }
+  .versions li:last-child { border-bottom: 1px solid var(--line); }
+  .versions .about { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 360px; }
+  .versions .when { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .versions .what { font-size: 14px; line-height: 20px; color: var(--text-muted); }
+  .versions .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge.now { background: var(--bg-300); color: var(--text-secondary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line-control); }
+
+  .allfiles { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .allfiles > summary { cursor: pointer; padding: 16px 0; font: 600 18px/24px var(--font-heading); list-style: none;
+                        display: flex; align-items: center; gap: 10px; }
+  .allfiles > summary::-webkit-details-marker { display: none; }
+  .allfiles > summary svg { width: 18px; height: 18px; transition: transform .15s; }
+  .allfiles[open] > summary svg { transform: rotate(90deg); }
+  .allfiles > summary .muted { font: 400 14px/20px var(--font-text); }
+  .allfiles .inner { padding: 0 0 20px; display: flex; flex-direction: column; gap: 24px; }
+  .allfiles h3 { font-size: 14px; line-height: 20px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .areafoot { display: flex; justify-content: flex-end; margin-top: -24px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+             clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
   /* ---------- build view ---------- */
   #viewBuild { position: fixed; inset: 0; overflow: hidden; background: var(--bg-000); }
@@ -246,28 +392,60 @@
   /* Zoom, position and the photo's credit: one column above the build bar. */
   .mapdock { position: absolute; left: 16px; bottom: calc(var(--bar-h) + 32px); display: flex; flex-direction: column;
              align-items: flex-start; gap: 6px; }
-  #zoomUI { display: flex; flex-direction: column; gap: 4px; padding: 4px;
-            background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius-md); }
+  #zoomUI { display: flex; flex-direction: column; gap: 2px; padding: 4px;
+            background: var(--frost); -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur);
+            border: 1px solid var(--frost-edge); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
   #zoomUI button { display: grid; place-items: center; width: 36px; height: 36px; border: 0; background: transparent;
                    color: var(--text-primary); cursor: pointer; border-radius: var(--radius-sm); transition: background .15s; }
   #zoomUI button svg { width: 18px; height: 18px; }
-  #zoomUI button:hover { background: var(--bg-200); }
-  #zoomUI button:active { background: var(--bg-300); }
-  #mapUI { font: 12px/16px var(--mono); color: var(--text-muted);
-           background: rgba(3, 19, 25, .7); padding: 2px 6px; border-radius: var(--radius-xs); }
-  .attrib { font-size: 12px; line-height: 16px; color: var(--text-muted);
-            background: rgba(3, 19, 25, .7); padding: 2px 6px; border-radius: var(--radius-xs); }
+  #zoomUI button:hover { background: var(--fill-hover); }
+  #zoomUI button:active { background: var(--fill-on); }
+  #mapUI, .attrib { font-size: 12px; line-height: 16px; color: var(--text-secondary); padding: 3px 10px;
+                    border-radius: 999px; background: rgba(3, 19, 25, .6);
+                    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  #mapUI { font-family: var(--mono); color: var(--text-muted); }
 
-  .float { position: absolute; background: var(--glass); border: 1px solid var(--line);
-           border-radius: var(--radius-lg); box-shadow: var(--shadow-panel); }
+  .float { position: absolute; background: var(--frost); -webkit-backdrop-filter: var(--frost-blur);
+           backdrop-filter: var(--frost-blur); border: 1px solid var(--frost-edge);
+           border-radius: var(--radius-xl); box-shadow: var(--shadow-float); }
+  /* Where blur is missing or unwanted, the same panel, solid. */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .float { background: var(--glass-deep); }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .float { background: var(--glass-deep); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+
+  /* Controls on frost: filled, quiet until touched. */
+  .float .field, .float .stepper, .float .seg { background: var(--fill); border-color: transparent;
+                                                transition: background-color .15s, box-shadow .15s; }
+  .float .field:hover, .float .stepper:hover { background: var(--fill-hover); }
+  .float .field:focus { background: rgba(3, 19, 25, .55); box-shadow: inset 0 0 0 1px var(--line-control); }
+  .float .stepper:focus-within { background: rgba(3, 19, 25, .55); box-shadow: inset 0 0 0 1px var(--line-control); }
+  .float .stepper button:hover { background: var(--fill-hover); }
+  .float .seg span { transition: background-color .15s, color .15s, box-shadow .15s; }
+  .float .seg label:hover input:not(:checked):not(:disabled) + span { color: var(--text-secondary); }
+  .float .seg input:checked + span { background: var(--fill-on); color: var(--text-primary);
+                                     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 1px 3px rgba(0, 0, 0, .35); }
+  .float .switch:not(:checked):not(:indeterminate) { background: rgba(3, 19, 25, .45); border-color: rgba(255, 255, 255, .18); }
+  .float .btn.outline { background: var(--fill); border-color: transparent; }
+  .float .btn.outline:hover:not(:disabled), .float .btn.ghost:hover:not(:disabled) { background: var(--fill-hover); }
+  .float .src, .float .sgroup { border-top-color: var(--line-frost); }
+  .float .flabel { color: var(--text-muted); }
+  .float .field::placeholder { color: var(--text-muted); }
   #searchCard { top: var(--clear-top); left: 16px; width: 400px; max-width: calc(100% - 32px); padding: 20px;
                 display: flex; flex-direction: column; gap: 12px; }
   #searchCard .title h1 { font-size: 24px; line-height: 30px; }
   #searchWrap { position: relative; }
-  #results { position: absolute; left: 0; right: 0; top: 44px; z-index: 10; display: none; max-height: 320px; overflow: auto;
-             background: var(--bg-000); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-panel); }
-  #results [role="option"] { padding: 8px 12px; cursor: pointer; font-size: 15px; line-height: 20px; }
-  #results [role="option"]:hover, #results [aria-selected="true"] { background: var(--bg-200); }
+  /* The one field on the card that starts everything: a size up, with its glass. */
+  #searchWrap > svg { position: absolute; left: 12px; top: 12px; width: 20px; height: 20px;
+                      color: var(--text-muted); pointer-events: none; }
+  #searchWrap .field { height: 44px; padding-left: 40px; font-size: 16px; }
+  #results { position: absolute; left: 0; right: 0; top: 50px; z-index: 10; display: none; max-height: 320px; overflow: auto;
+             padding: 4px; background: var(--bg-100); border: 1px solid var(--frost-edge); border-radius: var(--radius-lg);
+             box-shadow: var(--shadow-float); }
+  #results [role="option"] { padding: 8px 10px; border-radius: var(--radius-md); cursor: pointer; font-size: 15px; line-height: 20px; }
+  #results [role="option"]:hover, #results [aria-selected="true"] { background: var(--fill-hover); }
   #results .t { display: block; color: var(--text-muted); font-size: 12px; line-height: 16px; }
   #topNav { top: 16px; left: 16px; right: 16px; padding: 8px 8px 8px 12px; gap: 8px 24px; }
   #topNav .brand { gap: 12px; }
@@ -276,7 +454,8 @@
 
   #layers { top: var(--clear-top); right: 16px; width: 340px; max-width: calc(100% - 32px);
             max-height: calc(100% - var(--nav-h) - var(--bar-h) - 64px);
-            overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+            overflow: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px;
+            scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .18) transparent; }
   .lhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .lhead .overline { display: flex; align-items: center; gap: 6px; }
   .linkish { background: none; border: 0; padding: 0; color: var(--signal-bright); cursor: pointer; font-size: 13px; }
@@ -287,6 +466,23 @@
   .src .who { display: block; font-size: 12px; line-height: 16px; color: var(--text-muted); }
   .src.off .name { color: var(--text-muted); }
   .src.blocked .name { color: var(--danger); }
+  /* Layer groups: one switch for the group, its layers folded under its name. */
+  .sgroup { border-top: 1px solid var(--line); }
+  .sgroup .ghead { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+  .sgroup .gname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0;
+                   border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .sgroup .gname .name { flex: 1 1 auto; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 700; }
+  .sgroup .gname .who { display: block; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--text-muted); }
+  .sgroup .gname svg { width: 16px; height: 16px; flex: none; color: var(--text-muted);
+                       transition: transform .2s cubic-bezier(.2, 0, 0, 1); }
+  .sgroup .gname[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .sgroup .gname:hover svg, .sgroup .gname:hover .name { color: var(--text-primary); }
+  .sgroup .gname:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+  .sgroup.off .gname .name { color: var(--text-muted); }
+  .sgroup .gname .who.trouble { color: var(--signal-bright); }
+  .sgroup .gbody { padding: 0 0 6px 20px; }
+  .sgroup .gbody .src { padding: 6px 0; }
+  .sgroup .gbody .src .name { font-size: 14px; }
   .dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--text-subtle); }
   .dot.up { background: var(--success); }
   .dot.degraded { background: var(--signal-bright); }
@@ -327,14 +523,28 @@
   .kv { font: 12px/18px var(--mono); color: var(--text-secondary); white-space: pre; overflow-x: auto; margin: 6px 0; }
   .kv b { color: var(--text-muted); font-weight: 400; }
 
-  #buildBar { left: 50%; bottom: 16px; transform: translateX(-50%); width: 1300px; max-width: calc(100% - 32px);
-              padding: 14px 20px; display: flex; flex-direction: column; gap: 10px; background: var(--glass-deep); }
+  /* The bar hugs what it holds, centred over the map, rather than spanning it. */
+  #buildBar { left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px);
+              padding: 16px 20px 14px; display: flex; flex-direction: column; gap: 12px; }
   .barrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; }
-  .barrow .grow { flex: 1 1 300px; display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
-  .est { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
-  #name { width: 190px; }
-  #choiceNote, #areaPlain, #qualityNote { font-size: 13px; line-height: 18px; color: var(--text-muted); }
-  .notes { display: flex; flex-wrap: wrap; gap: 2px 20px; }
+  .barrow .grow { flex: 1 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  #name { width: 168px; }
+  /* Fine-tuning: what the goal already chose, opened above the row it serves.
+     Last in the markup, so the keyboard meets it after its own button. */
+  #banner { order: -2; }
+  #fineRow { display: none; order: -1; padding-bottom: 14px; border-bottom: 1px solid var(--line-frost); }
+  #buildBar.fine-open #fineRow { display: flex; }
+  .finehint { flex: 1 1 180px; max-width: 280px; align-self: center; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+  #fineToggle[aria-expanded="true"] { background: var(--fill-on); }
+  /* The cost sits on the button that spends it. */
+  #run { min-height: 52px; padding: 0 22px 0 18px; }
+  #run .runtext { display: flex; flex-direction: column; align-items: flex-start; }
+  #runLabel { font-size: 17px; line-height: 22px; }
+  #estimate { font-size: 12px; line-height: 16px; font-weight: 600; opacity: .82; }
+  #estimate:empty { display: none; }
+  #choiceNote, #areaPlain, #qualityNote, #buildSummary { font-size: 13px; line-height: 18px; color: var(--text-muted); }
+  /* Zero wide, then as wide as the bar: a long note wraps instead of widening it. */
+  .notes { display: flex; flex-wrap: wrap; gap: 2px 20px; width: 0; min-width: 100%; }
   .notes span:empty { display: none; }
   .warn { color: var(--signal-bright) !important; }
   .err { padding: 10px 14px; border-radius: var(--radius-md); background: rgba(242, 109, 109, .12);
@@ -359,13 +569,28 @@
     #toggleLayers .label { display: none; }
     #searchCard { padding: 12px; gap: 8px; }
     #searchCard .title, #searchCard > p { display: none; }
-    #buildBar { bottom: 12px; max-width: calc(100% - 24px); padding: 12px;
+    #buildBar { bottom: 12px; width: calc(100% - 24px); max-width: none; padding: 12px;
                 max-height: calc(100% - var(--nav-h) - 40px); overflow: auto; }
-    #buildBar:not(.open) .barrow > :not(.grow), #buildBar:not(.open) .notes { display: none; }
-    .barrow .grow { flex-basis: 100%; display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; }
-    .barrow .est { align-items: flex-start; text-align: left; }
-    #barMore { display: inline-flex; }
-    #run { grid-column: 1 / -1; width: 100%; }
+    /* One column: the fields, then the fine-tuning, then what to press. */
+    #mainRow { display: contents; }
+    #mainRow > .grow { order: 3; }
+    #fineRow { order: 1; padding: 12px 0 0; border-bottom: 0; border-top: 1px solid var(--line-frost); }
+    .notes { order: 2; }
+    #buildBar:not(.open) .barrow > :not(.grow), #buildBar:not(.open) .notes,
+    #buildBar:not(.open) #fineRow { display: none !important; }
+    #buildBar.open #fineRow { display: flex; }
+    #fineToggle { display: none; }
+    #name { width: 100%; }
+    /* Two buttons share the width: Instellingen as wide as its word, the rest
+       to building. The cube goes, so both fit down to 320 wide. */
+    .barrow .grow { display: grid; grid-template-columns: auto minmax(0, 1fr); width: 100%; }
+    #barMore { display: inline-flex; padding: 0 12px; }
+    #run { justify-content: center; padding: 0 14px; min-width: 0; }
+    #run > svg { display: none; }
+    #runLabel { font-size: 16px; }
+    /* The goals in a word each, so the four fit across a phone. */
+    #goal .wide { display: none; }
+    #goal span { padding: 6px 12px; }
     .mapdock { left: 12px; bottom: calc(var(--bar-h) + 24px); }
   }
   /* Smallest phones: the Modellen tab is the way home, so the logo gives way. */
@@ -489,6 +714,23 @@
   .badge.run { background: var(--bg-200); color: var(--text-primary); }
   .badge.done { background: var(--success); color: var(--on-signal-bright); }
   .badge.fail { background: var(--danger); color: var(--on-signal-bright); }
+  .badge.hold { background: var(--signal-bright); color: var(--on-signal-bright); }
+
+  /* The run, wherever you are: how far, and of what. Opens Modellen, where
+     the run card has the rest. */
+  .runpill { display: inline-flex; align-items: center; gap: 8px; height: 36px; max-width: 280px; padding: 0 14px 0 10px;
+             border: 0; border-radius: 999px; cursor: pointer; background: var(--bg-000); color: var(--text-primary);
+             box-shadow: inset 0 0 0 1px var(--line); font: 600 14px/20px var(--font-text); white-space: nowrap; }
+  .runpill:hover { background: var(--bg-200); }
+  .runpill .txt { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .runpill .ring { width: 20px; height: 20px; flex: none; transform: rotate(-90deg); }
+  .runpill .ring circle { fill: none; stroke-width: 3; }
+  .runpill .ring .track { stroke: var(--bg-300); }
+  .runpill .ring .val { stroke: var(--signal-bright); stroke-linecap: round; stroke-dasharray: 0 100;
+                        transition: stroke-dasharray .6s cubic-bezier(.4, 0, .2, 1); }
+  .runpill.waiting .ring .track { stroke-dasharray: 3 4; stroke: var(--line-control); }
+  #viewerHead .runpill { margin-left: 8px; }
+  @media (max-width: 700px) { .runpill { max-width: 160px; } }
   /* The ask before a delete: small, the safe answer first, the red one last. */
   dialog.confirm { width: min(460px, calc(100% - 32px)); }
   .confirm .dbody { gap: 12px; }
@@ -504,8 +746,8 @@
     .pfill { transition: none; }
     .pfill.indeterminate { animation: none; width: 100%; opacity: .5; }
     .dot.checking { animation: none; opacity: .5; }
-    .switch, .switch::after, #barMore svg, #viewerHint { transition: none; }
-    .btn:active:not(:disabled), .shotbtn:hover .shot { transform: none; }
+    .switch, .switch::after, #barMore svg, #viewerHint, .sgroup .gname svg { transition: none; }
+    .btn:active:not(:disabled), .shotbtn:hover .shot, .card:hover, .card:hover .shot { transform: none; }
   }
 </style>
 </head>
@@ -525,9 +767,10 @@
         <button class="tab" aria-current="page" id="navModels">Modellen <span class="count" id="navCount"></span></button>
         <button class="tab" id="navNew">Nieuw gebied</button>
       </nav>
+      <button class="runpill" hidden><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8" pathLength="100"/></svg><span class="txt"></span></button>
       <button class="btn ghost icon" id="openAboutTop" aria-label="Wat je krijgt en hoe je het opent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg></button>
     </header>
-    <div class="head">
+    <div class="head listonly">
       <div class="title">
         <h1>Modellen</h1>
         <p class="muted" id="modelsCount">Modellen laden&hellip;</p>
@@ -567,9 +810,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           Stoppen
         </button>
+        <button class="btn ghost" id="notifyRun" aria-pressed="false" hidden>Meld als het klaar is</button>
         <button class="btn" id="rerunJob" hidden>Opnieuw starten</button>
+        <button class="btn" id="acceptRun" hidden>Toch gebruiken</button>
         <button class="btn" id="open3dResult" hidden>In 3D</button>
-        <button class="btn ghost" id="openResult" hidden>Bekijken</button>
+        <button class="btn ghost" id="openResult" hidden>Openen</button>
         <button class="btn ghost icon" id="dismissRun" aria-label="Melding sluiten" hidden>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
@@ -581,7 +826,7 @@
       <ol id="queueList"></ol>
     </section>
 
-    <div class="bar">
+    <div class="bar listonly">
       <div class="seg" role="radiogroup" aria-label="Filter op stijl" id="modelStyleFilter">
         <label><input type="radio" name="modelStyle" value="all" checked><span>Alle</span></label>
         <label><input type="radio" name="modelStyle" value="layered"><span>Gelaagd</span></label>
@@ -590,12 +835,91 @@
       <span class="muted small">Nieuwste eerst</span>
     </div>
 
-    <ul class="grid" id="modelGrid" aria-label="Gebouwde modellen"></ul>
-    <p class="muted caption" id="modelsCredit" hidden>Luchtfoto's &copy; PDOK / Beeldmateriaal (CC BY 4.0)</p>
-    <div class="empty" id="modelsEmpty" hidden>
+    <ul class="grid listonly" id="modelGrid" aria-label="Gebouwde modellen"></ul>
+    <p class="muted caption listonly" id="modelsCredit" hidden>Luchtfoto's &copy; PDOK / Beeldmateriaal (CC BY 4.0)</p>
+    <div class="empty listonly" id="modelsEmpty" hidden>
       <p>Nog geen modellen. Kies een plek op de kaart en bouw je eerste model.</p>
       <button class="btn" id="emptyNew">Gebied kiezen</button>
     </div>
+
+    <!-- One place: its model, how to open it, and the builds kept before it. -->
+    <article id="areaPage" aria-labelledby="areaTitle">
+      <button class="linkish crumb" id="areaBack">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        Alle modellen
+      </button>
+
+      <section class="areahero">
+        <div id="areaShot"></div>
+        <div class="areainfo">
+          <span class="overline">Gebied</span>
+          <h1 id="areaTitle">&hellip;</h1>
+          <span class="folder" id="areaFolderName"></span>
+          <p class="muted" id="areaMeta"></p>
+          <p class="checks" id="areaChecks"></p>
+          <div class="buttons">
+            <button class="btn primary" id="open3dModel">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
+              In 3D bekijken
+            </button>
+            <button class="btn" id="areaFolder" title="Toont de map in Verkenner of Finder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+              Map openen
+            </button>
+            <button class="btn ghost" id="areaCopy">Pad kopi&euml;ren</button>
+            <button class="btn ghost" id="rebuildModel">Opnieuw bouwen</button>
+          </div>
+          <div class="err" id="areaError" hidden></div>
+        </div>
+      </section>
+
+      <section class="review" id="areaReview" aria-live="polite" hidden></section>
+
+      <section class="areasec" aria-labelledby="openTitle">
+        <h2 id="openTitle">Openen</h2>
+        <p class="lede">Alles staat in &eacute;&eacute;n map. Neem de hele map mee als je het model doorgeeft: de beelden en <code>ATTRIBUTION.txt</code> horen erbij.</p>
+        <div class="opencards" id="openCards"></div>
+        <div class="setup" id="setupList">
+          <div class="row">
+            <span class="overline">Eenmalig klaarzetten op deze computer</span>
+            <button class="linkish" id="setupHide">Verbergen</button>
+          </div>
+          <div class="step">
+            <input type="checkbox" id="setupBlender">
+            <label for="setupBlender">Blender-hulp als add-on</label>
+            <p>In Blender: <i>Edit &rarr; Preferences &rarr; Add-ons &rarr; Install from Disk</i>, en kies <code>maptile_tools.py</code> uit de map van een model. Het tabblad <i>Maptile</i> staat dan in de zijbalk (N). Gebruik Blender 5 voor de stoepranden.</p>
+          </div>
+          <div class="step">
+            <input type="checkbox" id="setupUnity">
+            <label for="setupUnity">TerreinLab-package in Unity</label>
+            <p><a href="/api/unity-package.zip" download>Download het package</a>, pak het uit en kies in Unity <i>Window &rarr; Package Manager &rarr; + &rarr; Add package from disk</i> en daarin <code>package.json</code>. Daarna importeert elk model zichzelf goed, met de BAG-gegevens op elk gebouw.</p>
+          </div>
+        </div>
+        <p class="muted small" id="setupDone" hidden>Blender-hulp en Unity-package staan klaar. <button class="linkish" id="setupShow">Uitleg tonen</button></p>
+      </section>
+
+      <section class="areasec" aria-labelledby="buildsTitle">
+        <h2 id="buildsTitle">Bouwversies</h2>
+        <p class="lede" id="versionNote"></p>
+        <ol class="versions" id="versionList"></ol>
+        <div class="err" id="versionError" hidden></div>
+      </section>
+
+      <div id="areaExtras" class="areasec"></div>
+
+      <details class="allfiles" id="areaFiles">
+        <summary>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          Alle bestanden <span class="muted" id="areaFilesSum"></span>
+        </summary>
+        <div class="inner" id="out"></div>
+      </details>
+
+      <div class="areafoot">
+        <button class="btn ghost danger" id="deleteModel">Gebied verwijderen</button>
+      </div>
+    </article>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
   </div>
 </main>
 
@@ -626,10 +950,11 @@
     </div>
     <label class="flabel" for="q">Zoek een plaats
       <span class="help" tabindex="0" role="button" aria-label="Over zoeken"
-        data-tip="Typ een plaats, straat, postcode of bekend gebouw: <b>Domtoren Utrecht</b>, <b>Delft</b>, <b>3011 AA</b>. Kies een resultaat en het vierkant springt erheen en krijgt die naam.">?</span>
+        data-tip="Typ een plaats, straat, postcode of adres: <b>Domplein Utrecht</b>, <b>Delft</b>, <b>3011 AA</b>. Gebouwnamen als de Domtoren kent de zoekdienst niet; zoek dan de straat ervoor. Kies een resultaat en het vierkant springt erheen en krijgt die naam.">?</span>
     </label>
     <div id="searchWrap">
-      <input id="q" class="field" placeholder="Domtoren Utrecht, Delft, 3011 AA&hellip;" autocomplete="off"
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" class="field" placeholder="Domplein Utrecht, Delft, 3011 AA&hellip;" autocomplete="off"
         role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="results">
       <div id="results" role="listbox" aria-label="Gevonden plaatsen"></div>
     </div>
@@ -645,6 +970,7 @@
       <button class="tab" id="backToModels">Modellen <span class="count" id="navCount2"></span></button>
       <button class="tab" aria-current="page">Nieuw gebied</button>
     </nav>
+    <button class="runpill" hidden><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8" pathLength="100"/></svg><span class="txt"></span></button>
     <button class="btn ghost" id="toggleLayers" aria-controls="layers" aria-expanded="false" aria-label="Lagen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>
       <span class="label">Lagen</span>
@@ -652,7 +978,7 @@
     <button class="btn ghost icon" id="openAbout" aria-label="Wat je krijgt en hoe je het opent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg></button>
   </header>
 
-  <aside class="float" id="layers" aria-label="Lagen">
+  <aside class="float" id="layers" aria-label="Lagen en uitvoer">
     <div class="lhead">
       <span class="overline">Lagen
         <span class="help" tabindex="0" role="button" aria-label="Over de lagen"
@@ -660,20 +986,9 @@
       </span>
       <button id="recheck" class="linkish">Opnieuw controleren</button>
     </div>
-    <p class="muted caption">Grond, gebouwen en luchtfoto zitten er altijd in. Deze voegen de rest toe.</p>
+    <p class="muted caption">Grond, gebouwen en luchtfoto zitten er altijd in. Open een groep met een klik op de naam.</p>
     <div id="sources">beschikbaarheid controleren&hellip;</div>
     <div class="caption" id="sourcesNote"></div>
-
-    <span class="overline" style="margin-top:8px">Eigen foto's
-      <span class="help" tabindex="0" role="button" aria-label="Over eigen foto's"
-        data-tip="Foto's van plekken waar Mapillary niet kwam: een binnenplaats, een kade, een zijgevel. Een telefoon schrijft er meestal zelf de plek en de kijkrichting in; een 360-camera de plek. Ontbreekt iets, zet de foto dan zelf op de kaart met <b>Plaatsen</b>, of pin hem aan een muur met <b>Vastpinnen</b>: klik de vier hoeken van een muur in de foto en daarna die muur op de kaart. Ze horen bij de naam van het gebied.">?</span>
-    </span>
-    <div id="ownPhotos"></div>
-    <div style="display:flex;gap:8px;align-items:center">
-      <label class="btn outline" for="photoInput" style="cursor:pointer">Foto's toevoegen</label>
-      <input type="file" id="photoInput" accept="image/jpeg,image/png" multiple hidden>
-      <span class="muted caption" id="ownPhotosNote"></span>
-    </div>
 
     <span class="overline" style="margin-top:8px">Uitvoer</span>
     <div class="optrow">
@@ -689,6 +1004,17 @@
         data-tip="Om er iets doorheen te laten rijden of vliegen in plaats van ernaar te kijken. Voegt onzichtbare <b>Collision_</b>-objecten toe: eenvoudige blokken om de bomen, en hekken dikker gemaakt zodat een snel object niet door een paneel van 6 cm schiet. In Unity: Mesh Collider erop, Mesh Renderer uit. Laat uit als je alleen een beeld wilt; het maakt het bestand groter.">?</span>
     </div>
 
+    <span class="overline" style="margin-top:8px">Eigen foto's
+      <span class="help" tabindex="0" role="button" aria-label="Over eigen foto's"
+        data-tip="Foto's van plekken waar Mapillary niet kwam: een binnenplaats, een kade, een zijgevel. Een telefoon schrijft er meestal zelf de plek en de kijkrichting in; een 360-camera de plek. Ontbreekt iets, zet de foto dan zelf op de kaart met <b>Plaatsen</b>, of pin hem aan een muur met <b>Vastpinnen</b>: klik de vier hoeken van een muur in de foto en daarna die muur op de kaart. Ze horen bij de naam van het gebied.">?</span>
+    </span>
+    <div id="ownPhotos"></div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <label class="btn outline" for="photoInput" style="cursor:pointer">Foto's toevoegen</label>
+      <input type="file" id="photoInput" accept="image/jpeg,image/png" multiple hidden>
+      <span class="muted caption" id="ownPhotosNote"></span>
+    </div>
+
     <details class="adv">
       <summary>Exacte coördinaten</summary>
       <div class="kv" id="bboxInfo"></div>
@@ -698,7 +1024,7 @@
 
   <section class="float" id="buildBar" aria-label="Bouwen">
     <div id="banner"></div>
-    <div class="barrow">
+    <div class="barrow" id="mainRow">
       <div>
         <label class="flabel" for="name">Naam
           <span class="help" tabindex="0" role="button" aria-label="Over de naam"
@@ -718,6 +1044,34 @@
           <button id="sizeUp" aria-label="Breder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
       </div>
+      <div id="goalField">
+        <div class="flabel" data-explains="goal">Doel
+          <span class="help" tabindex="0" role="button" aria-label="Over het doel"
+            data-tip="Zet in één keer alles goed voor waar het model heen gaat. <b>Unity-level</b>: gelaagd, standaard detail, collision shapes aan, alle lagen behalve straatfoto's. <b>Blender-render</b>: gelaagd, hoog detail, voorbeeldbeelden en alle lagen met straatfoto's. <b>Snel verkennen</b>: conceptdetail met alleen grond, gebouwen, bomen, water en bodembedekking. Verander je daarna iets, dan staat hier <b>Aangepast</b>.">?</span>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Doel" id="goal">
+          <label title="Gelaagd, standaard detail, collision shapes aan, alle lagen behalve straatfoto's"><input type="radio" name="goal" value="unity"><span>Unity<span class="wide">-level</span></span></label>
+          <label title="Gelaagd, hoog detail, voorbeeldbeelden, alle lagen met straatfoto's"><input type="radio" name="goal" value="blender"><span>Blender<span class="wide">-render</span></span></label>
+          <label title="Conceptdetail, alleen grond, gebouwen, bomen, water en bodembedekking"><input type="radio" name="goal" value="quick"><span>Snel<span class="wide"> verkennen</span></span></label>
+          <label id="goalCustom" hidden title="Je hebt iets veranderd. Kies een doel om alles weer op één lijn te zetten."><input type="radio" name="goal" value="custom" disabled><span>Aangepast</span></label>
+        </div>
+      </div>
+      <div class="grow">
+        <button class="btn ghost" id="fineToggle" aria-expanded="false" aria-controls="fineRow">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></svg>
+          Fijnafstemming
+        </button>
+        <button class="btn outline" id="barMore" aria-expanded="false" aria-controls="buildBar">
+          Instellingen
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <button class="btn primary" id="run">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
+          <span class="runtext"><span id="runLabel">Model bouwen</span><span id="estimate"></span></span>
+        </button>
+      </div>
+    </div>
+    <div class="barrow" id="fineRow" role="group" aria-label="Fijnafstemming">
       <div>
         <div class="flabel" data-explains="style">Stijl
           <span class="help" tabindex="0" role="button" aria-label="Over de stijl"
@@ -749,24 +1103,12 @@
           <label><input type="radio" name="detail" value="high"><span>Hoog</span></label>
         </div>
       </div>
-      <div class="grow">
-        <div class="est">
-          <span id="estimate"></span>
-          <span class="muted caption" id="buildSummary"></span>
-        </div>
-        <button class="btn outline" id="barMore" aria-expanded="false" aria-controls="buildBar">
-          Instellingen
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
-        </button>
-        <button class="btn primary" id="run">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
-          <span id="runLabel">Model bouwen</span>
-        </button>
-      </div>
+      <p class="finehint">Het doel zet deze al. Verander je er een, dan staat het doel op Aangepast.</p>
     </div>
     <div class="notes">
       <span id="areaPlain"></span>
       <span id="choiceNote"></span>
+      <span id="buildSummary"></span>
       <span id="qualityNote"></span>
     </div>
   </section>
@@ -782,12 +1124,13 @@
   <div class="float" id="viewerHead">
     <button class="btn ghost" id="viewerBack">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
-      Modellen
+      Terug
     </button>
     <div>
       <h1 id="viewerTitle">&hellip;</h1>
       <span class="muted small" id="viewerMeta"></span>
     </div>
+    <button class="runpill" hidden><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="track" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8" pathLength="100"/></svg><span class="txt"></span></button>
   </div>
 
   <nav class="float" id="viewerTools" aria-label="Weergave">
@@ -890,24 +1233,6 @@
 <!-- ===================================================================== -->
 <!-- Dialogs                                                                -->
 <!-- ===================================================================== -->
-<dialog id="modelDialog" aria-labelledby="modelTitle">
-  <div class="dhead">
-    <h2 id="modelTitle">Model</h2>
-    <div style="display:flex;gap:8px">
-      <button class="btn" id="open3dModel">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg>
-        In 3D bekijken
-      </button>
-      <button class="btn ghost" id="rebuildModel">Opnieuw bouwen</button>
-      <button class="btn ghost danger" id="deleteModel">Verwijderen</button>
-      <button class="btn ghost icon" id="closeModel" aria-label="Sluiten">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-  </div>
-  <div class="dbody" id="out"></div>
-</dialog>
-
 <dialog id="pinDialog" aria-labelledby="pinTitle">
   <div class="dhead">
     <h2 id="pinTitle">Vastpinnen aan een muur</h2>
@@ -1007,19 +1332,42 @@ const tilesEl = $("tiles");
 const selEl = $("sel");
 const selLabelEl = $("selLabel");
 
-/* ---------- views ---------- */
-function showModels() {
+/* ---------- views ----------
+   Each view has an address, so Back and Forward walk the way the user came:
+   Modellen (no hash), #gebied/<name>, #nieuw, and #3d/<name> for the viewer. */
+function navigate(hash, { replace = false } = {}) {
+  if ((location.hash || "") === hash) return;
+  const url = hash || location.pathname + location.search;
+  if (replace) history.replaceState(null, "", url);
+  else history.pushState(null, "", url);
+}
+
+/* The tab's title: a finished run for a moment, else a run's progress, else
+   the page. Readable from another tab while a build takes its minutes. */
+let baseTitle = "TerreinLab", runPrefix = "", titleHold = null, titleTimer = null;
+function paintTitle() { document.title = titleHold || runPrefix || baseTitle; }
+function setPageTitle(text) {
+  baseTitle = text ? `${text} · TerreinLab` : "TerreinLab";
+  paintTitle();
+}
+
+function showModels({ push = true } = {}) {
+  if (push) navigate("");
   $("viewBuild").hidden = true;
   $("view3d").hidden = true;
   $("viewModels").hidden = false;
+  $("viewModels").classList.remove("area");
+  setPageTitle("");
   hideTip();
   loadAreas();
 }
 
-function showBuild() {
+function showBuild({ push = true } = {}) {
+  if (push) navigate("#nieuw");
   $("viewModels").hidden = true;
   $("view3d").hidden = true;
   $("viewBuild").hidden = false;
+  setPageTitle("Nieuw gebied");
   hideTip();
   // The map has no size while hidden; fit once it has one.
   requestAnimationFrame(() => fitToSelection());
@@ -1037,6 +1385,10 @@ $("toggleLayers").onclick = () => {
 $("barMore").onclick = () => {
   const open = $("buildBar").classList.toggle("open");
   $("barMore").setAttribute("aria-expanded", String(open));
+};
+$("fineToggle").onclick = () => {
+  const open = $("buildBar").classList.toggle("fine-open");
+  $("fineToggle").setAttribute("aria-expanded", String(open));
 };
 
 function viewport() { return { w: mapEl.clientWidth, h: mapEl.clientHeight }; }
@@ -1663,9 +2015,19 @@ function setActive(i) {
   else $("q").removeAttribute("aria-activedescendant");
 }
 
+/* The place as searched for, kept as the model's title for as long as the
+   square stays on it. */
+let placeTitle = null;
+function titleForRun() {
+  if (!placeTitle) return null;
+  const off = Math.hypot(sel.x - placeTitle.x, sel.y - placeTitle.y);
+  return off <= sel.size / 2 ? placeTitle.label : null;
+}
+
 function pickPlace(item) {
   sel.x = item.x;
   sel.y = item.y;
+  placeTitle = { label: item.label, x: item.x, y: item.y };
   showResults(false);
   $("q").value = item.label;
   $("name").value = slug(item.label);
@@ -1735,17 +2097,30 @@ function escapeHtml(text) {
 
    One bubble for the whole page, moved to whichever "?" is active and placed
    in viewport coordinates, so a tip near an edge of a scrolling panel is not
-   sliced. Hovering explains; clicking pins it open. Tab reaches them, Escape
-   and a click elsewhere dismiss them.
+   sliced. Hovering gives the first sentence and a "meer" for the rest;
+   clicking pins the whole tip open. Tab reaches them, Enter opens the rest,
+   Escape and a click elsewhere dismiss them.
 --------------------------------------------------------------------------- */
 const tipbox = $("tipbox");
-let tipOwner = null, tipPinned = false;
+let tipOwner = null, tipPinned = false, tipFull = false, tipHideTimer = 0;
 
-function showTip(el) {
+/* Up to the first full stop that ends a sentence: one followed by a space
+   and a capital or a tag, so "4.0" and "o.a." do not cut it short. */
+function firstSentence(html) {
+  const m = /[.!?](?:<\/(?:b|i|code)>)?\s+(?=<(?:b|i|code)>|[A-Z0-9"(])/.exec(html);
+  return m ? html.slice(0, m.index + 1) : html;
+}
+
+function showTip(el, full = false) {
   const text = el.dataset.tip;
   if (!text) return;
+  clearTimeout(tipHideTimer);
   if (tipOwner && tipOwner !== el) tipOwner.classList.remove("open");
-  tipbox.innerHTML = text;          // authored in this file, never user input
+  const short = firstSentence(text);
+  tipFull = full || short.length >= text.length - 1;
+  // Authored in this file, never user input.
+  tipbox.innerHTML = tipFull ? text
+    : `${short} <button type="button" class="tipmore" tabindex="-1">meer</button>`;
   tipbox.style.display = "block";
   tipbox.style.left = tipbox.style.top = "0px";
 
@@ -1769,6 +2144,7 @@ function showTip(el) {
 }
 
 function hideTip() {
+  clearTimeout(tipHideTimer);
   tipbox.style.display = "none";
   if (tipOwner) tipOwner.classList.remove("open");
   tipOwner = null;
@@ -1779,24 +2155,34 @@ const helpAt = target => (target && target.closest ? target.closest(".help") : n
 
 document.addEventListener("pointerover", e => {
   const help = helpAt(e.target);
+  if (help === tipOwner) clearTimeout(tipHideTimer);
   if (!help || help === tipOwner) return;
   tipPinned = false;
   showTip(help);
 });
 
+/* Leaving the "?" gives the pointer a moment to reach the bubble and its
+   "meer"; inside the bubble it stays open. */
+const hideTipSoon = () => { clearTimeout(tipHideTimer); tipHideTimer = setTimeout(hideTip, 200); };
 document.addEventListener("pointerout", e => {
   const help = helpAt(e.target);
-  if (help && help === tipOwner && !tipPinned) hideTip();
+  if (help && help === tipOwner && !tipPinned) hideTipSoon();
 });
+tipbox.addEventListener("pointerenter", () => clearTimeout(tipHideTimer));
+tipbox.addEventListener("pointerleave", () => { if (!tipPinned) hideTipSoon(); });
 
 document.addEventListener("click", e => {
+  if (tipbox.contains(e.target)) {
+    if (e.target.closest(".tipmore") && tipOwner) { showTip(tipOwner, true); tipPinned = true; }
+    return;
+  }
   const help = helpAt(e.target);
   if (help) {
     // These sit inside <label>s. Without this the click falls through to the
     // label and toggles the very control the user was asking about.
     e.preventDefault();
     if (tipPinned && tipOwner === help) hideTip();
-    else { showTip(help); tipPinned = true; }
+    else { showTip(help, true); tipPinned = true; }
     return;
   }
   if (tipPinned) hideTip();
@@ -1823,7 +2209,11 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && tipOwner) { hideTip(); return; }
   if (focused && (e.key === "Enter" || e.key === " ")) {
     e.preventDefault();
-    if (tipPinned && tipOwner === focused) hideTip(); else showTip(focused);
+    // Focus shows the first sentence; Enter the rest, and then closes it.
+    if (tipOwner === focused && !tipFull) showTip(focused, true);
+    else if (tipOwner === focused) hideTip();
+    else showTip(focused, true);
+    tipPinned = tipOwner === focused;
   }
 });
 
@@ -1866,6 +2256,36 @@ const STYLE_PLAIN = {
 };
 const STYLE_NAME = { layered: "Gelaagd", survey: "Inmeting" };
 
+/* Goals: where the model is going, as one choice that sets the rest. A goal
+   is never stored as a mode: the page asks which goal the settings on screen
+   match, and when none does that is "Aangepast". So it cannot drift from what
+   will be built. A key left out (Snel verkennen has no style) is free. */
+const GOALS = {
+  unity:   { name: "Unity-level", style: "layered", detail: "standard", collision: true, preview: false,
+             sources: { except: ["mapillary"] } },
+  blender: { name: "Blender-render", style: "layered", detail: "high", collision: false, preview: true,
+             sources: { except: [] } },
+  quick:   { name: "Snel verkennen", detail: "draft", collision: false, preview: false,
+             sources: { only: ["trees", "water", "land_cover"] } }
+};
+const GOAL_KEY = "terreinlab.goal";
+
+/* The layers in a handful of groups, so the panel reads as five choices
+   rather than twenty. A layer in no group, like the street photos with their
+   own key and licence, is listed on its own under them. */
+const SOURCE_GROUPS = [
+  { id: "buildings", name: "Gebouwen", tip: "Functie, kerken en monumenten",
+    ids: ["usage", "landmarks"] },
+  { id: "ground", name: "Grond en water", tip: "Gras, verharding, bomen en kades",
+    ids: ["land_cover", "trees", "water"] },
+  { id: "street", name: "Straat", tip: "Lantaarns, banken, hekken en putten",
+    ids: ["furniture", "osm", "barriers", "covers", "chargers"] },
+  { id: "traffic", name: "Verkeer", tip: "Strepen, borden, lichten en auto's",
+    ids: ["markings", "signs", "signals", "vehicles"] },
+  { id: "works", name: "Bruggen en spoor", tip: "Bruggen, tunnels, sluizen en spoor",
+    ids: ["structures", "waterworks", "rails"] }
+];
+
 /* The layer names the page shows. The server's own labels are English and
    stay in the hover text; a source the page does not know keeps its label. */
 const SOURCE_NAME = {
@@ -1876,8 +2296,9 @@ const SOURCE_NAME = {
   chargers: "Laadpalen", waterworks: "Bruggen, sluizen en stuwen",
   landmarks: "Kerken en monumenten",
   vehicles: "Auto's en boten", structures: "Bruggen en tunnels", rails: "Spoor",
-  mapillary: "Straatfoto's"
+  osm: "Straatdetails", mapillary: "Straatfoto's"
 };
+const sourceName = s => SOURCE_NAME[s.id] || s.label;
 
 const radioValue = name => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
 const setRadio = (name, value) => {
@@ -1914,10 +2335,16 @@ function updateQuality() {
     `${STYLE_NAME[styleValue()]}: ${STYLE_PLAIN[styleValue()] || ""}\n` +
     `${DETAIL_NAME[q.detail]}: ${DETAIL_PLAIN[q.detail] || ""}`;
   const notes = [];
-  if (q.sizePx > UNITY_MAX_TEXTURE)
-    notes.push(`Voor Unity? De foto is groter dan Unity importeert (${UNITY_MAX_TEXTURE} px) en wordt verkleind. Een kleiner gebied houdt dit detail.`);
-  else if (q.sizePx > 2048)
-    notes.push("Voor Unity? Zet Max Size op de luchtfoto hoger dan 2048 px, anders verkleint Unity hem.");
+  // Only when the model goes to Unity, or nobody has said where it goes. The
+  // TerreinLab package raises Max Size itself, so with it that half is moot.
+  const goal = currentGoal();
+  if (goal === "unity" || goal === "custom") {
+    const ask = goal === "unity" ? "" : "Voor Unity? ";
+    if (q.sizePx > UNITY_MAX_TEXTURE)
+      notes.push(`${ask}De foto is groter dan Unity importeert (${UNITY_MAX_TEXTURE} px) en wordt verkleind. Een kleiner gebied houdt dit detail.`);
+    else if (q.sizePx > 2048 && !setupState().unity)
+      notes.push(`${ask}Zonder het TerreinLab-package: zet in Unity Max Size op de luchtfoto hoger dan 2048 px, anders verkleint Unity hem.`);
+  }
   if (!layered && q.vertices > 1.5e6)
     notes.push(`Dat is ${(q.vertices / 1e6).toFixed(1).replace(".", ",")} miljoen grondpunten. Het opent, maar reken op een trage import.`);
   $("qualityNote").textContent = notes.join(" ");
@@ -1946,6 +2373,73 @@ function applyStyle() {
 }
 for (const box of document.querySelectorAll('input[name="style"]')) {
   box.addEventListener("change", applyStyle);
+}
+
+/* ---------- goal ---------- */
+function goalSources(g) {
+  const optional = sourceList.filter(s => !s.required).map(s => s.id);
+  return g.sources.only ? optional.filter(id => g.sources.only.includes(id))
+                        : optional.filter(id => !g.sources.except.includes(id));
+}
+
+function goalMatches(g) {
+  if (g.style && styleValue() !== g.style) return false;
+  if (g.detail && detailValue() !== g.detail) return false;
+  if ("collision" in g && $("collision").checked !== g.collision) return false;
+  if ("preview" in g && $("preview").checked !== g.preview) return false;
+  // Until the server has listed the layers, judge on the rest.
+  const want = new Set(goalSources(g));
+  return sourceList.filter(s => !s.required && !lockedByStyle(s.id))
+                   .every(s => sourceOn(s) === want.has(s.id));
+}
+
+function currentGoal() {
+  return Object.keys(GOALS).find(k => goalMatches(GOALS[k])) || "custom";
+}
+
+function showGoal() {
+  const goal = currentGoal();
+  $("goalCustom").hidden = goal !== "custom";
+  setRadio("goal", goal);
+  updateQuality();
+}
+
+/* A goal picked before the server has listed the layers sets them on arrival. */
+let pendingGoal = null;
+
+function setGoalSources(g) {
+  styleUnticked.clear();
+  sourceOff.clear();
+  const want = new Set(goalSources(g));
+  for (const s of sourceList) {
+    sourcesSeen.add(s.id);
+    if (!s.required && !want.has(s.id)) sourceOff.add(s.id);
+  }
+}
+
+function applyGoal(key, { remember = true } = {}) {
+  const g = GOALS[key];
+  if (!g) return;
+  if (g.style) setRadio("style", g.style);
+  if (g.detail) setRadio("detail", g.detail);
+  if ("collision" in g) $("collision").checked = g.collision;
+  if ("preview" in g) $("preview").checked = g.preview;
+  // The layers as the goal wants them, not as the style would start them.
+  setGoalSources(g);
+  pendingGoal = sourceList.length ? null : key;
+  $("mesherField").hidden = styleValue() !== "layered";
+  if (remember) { try { localStorage.setItem(GOAL_KEY, key); } catch { /* private window */ } }
+  renderSources();
+  refreshEstimate();
+}
+
+function storedGoal() {
+  try { const key = localStorage.getItem(GOAL_KEY); return GOALS[key] ? key : "unity"; }
+  catch { return "unity"; }
+}
+
+for (const box of document.querySelectorAll('input[name="goal"]')) {
+  box.addEventListener("change", () => { if (box.checked) applyGoal(box.value); });
 }
 
 /* ---------- estimate ---------- */
@@ -1985,6 +2479,7 @@ function updateBuildSummary() {
   $("buildSummary").textContent =
     `${on} van ${optional.length} lagen · voorbeeldbeelden ${$("preview").checked ? "aan" : "uit"}` +
     ($("collision").checked ? " · collision shapes" : "");
+  showGoal();
 }
 
 function refreshEstimate() {
@@ -2017,7 +2512,26 @@ let areas = [];
 
 function areaStyle(a) { return (a.settings && a.settings.style) || null; }
 
-function areaMeta(a) {
+/* When a model was built, short: "3 dec, 13:26", or on a card just "3 dec"
+   (with the year when it was another one). */
+function builtWhen(a, { time = true } = {}) {
+  const when = new Date(a.built || a.modified);
+  if (!(a.built || a.modified) || isNaN(when)) return "";
+  return when.toLocaleString("nl-NL", time
+    ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }
+    : { day: "numeric", month: "short",
+        ...(when.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/* A model card says what was built for it at a glance, and only that. */
+function cardChecks(v) {
+  const total = v ? (v.passed || 0) + (v.failed || 0) : 0;
+  if (!total) return { ok: null, text: "Niet gecontroleerd" };
+  if (v.failed) return { ok: false, text: `${v.failed} van ${total} mislukt` };
+  return { ok: true, text: "Alles goed" + (v.warned ? ` · ${v.warned} ${v.warned > 1 ? "waarschuwingen" : "waarschuwing"}` : "") };
+}
+
+function areaMeta(a, { when = true } = {}) {
   const parts = [];
   const style = areaStyle(a), detail = a.settings && a.settings.detail;
   if (style) parts.push(STYLE_NAME[style] || style);
@@ -2025,11 +2539,7 @@ function areaMeta(a) {
   if (detail) parts.push(DETAIL_NAME[detail] || detail);
   const size = a.metadata && a.metadata.size_m;
   if (size) parts.push(`${Math.round(size)} m`);
-  if (a.modified) {
-    const when = new Date(a.modified);
-    if (!isNaN(when)) parts.push(when.toLocaleString("nl-NL", {
-      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
-  }
+  if (when && builtWhen(a)) parts.push(builtWhen(a));
   // Each part kept whole on its line: a wrap falls between "1000 m" and the
   // date, never inside either.
   return parts.map(p => p.replace(/ /g, " ")).join(" · ");
@@ -2066,8 +2576,8 @@ function noPicture(img) {
 }
 
 function checksLine(v) {
-  if (!v) return { ok: null, text: "Geen controles" };
-  const total = (v.passed || 0) + (v.failed || 0);
+  const total = v ? (v.passed || 0) + (v.failed || 0) : 0;
+  if (!total) return { ok: null, text: "Geen controles" };
   if (v.failed) return { ok: false, text: `${v.failed} van ${total} controles mislukt` };
   return { ok: true, text: `${v.passed} van ${total} controles geslaagd` +
     (v.warned ? `, ${v.warned} ${v.warned > 1 ? "waarschuwingen" : "waarschuwing"}` : "") };
@@ -2090,13 +2600,18 @@ async function loadAreas() {
     return;
   }
   renderAreas();
+  // An open area page follows: a new build, a version put back, a removal.
+  if (openArea && areaShown()) {
+    if (areas.some(a => a.name === openArea.name)) showArea(openArea.name, { push: false });
+    else { openArea = null; showModels({ push: false }); navigate("", { replace: true }); }
+  }
 }
 
 function renderAreas() {
   const term = $("modelFilter").value.trim().toLowerCase();
   const style = radioValue("modelStyle") || "all";
   const shown = areas.filter(a =>
-    (!term || a.name.toLowerCase().includes(term)) &&
+    (!term || a.name.toLowerCase().includes(term) || (a.title || "").toLowerCase().includes(term)) &&
     (style === "all" || areaStyle(a) === style));
 
   const building = job ? 1 : 0;
@@ -2113,29 +2628,31 @@ function renderAreas() {
     const li = document.createElement("li");
     li.className = "card";
     const shot = areaShot(a);
-    const checks = checksLine(a.validation);
+    const checks = cardChecks(a.validation);
     const viewable = can3d(a);
-    const what = isAerial(a) ? "Luchtfoto" : "Voorbeeldbeeld";
+    const title = escapeHtml(areaTitle(a));
+    // The picture says nothing the title beside it does not: no alt text.
     const picture = shot
-      ? `<img class="shot" src="${escapeHtml(shot)}" alt="${viewable ? "" : `${what} van ${escapeHtml(a.name)}`}" loading="lazy">`
+      ? `<img class="shot" src="${escapeHtml(shot)}" alt="" loading="lazy">`
       : `<div class="shot noimg">Geen voorbeeldbeeld</div>`;
+    // The name first for the keyboard and a screen reader, then 3D; the
+    // picture is still drawn on top (order: -1).
     li.innerHTML =
-      // The picture opens the 3D view too; the button below is the way in
-      // for the keyboard, so the picture is not a second stop on the way.
-      (viewable
-        ? `<button class="shotbtn" data-3d tabindex="-1" aria-hidden="true">${picture}<span class="chip">${ICON_CUBE}3D</span></button>`
-        : picture) +
       `<div class="body">
-         <h3>${escapeHtml(a.name)}</h3>
-         <span class="muted small">${escapeHtml(areaMeta(a))}</span>
-         <span class="checks">${checks.ok === false ? ICON_FAIL : checks.ok ? ICON_OK : ""}${escapeHtml(checks.text)}</span>
-         <div class="buttons">
-           ${viewable ? `<button class="btn" data-3d aria-label="${escapeHtml(a.name)} in 3D bekijken">${ICON_CUBE}In 3D</button>` : ""}
-           <button class="btn${viewable ? " ghost" : ""}" data-open aria-label="${escapeHtml(a.name)} bekijken" title="Bestanden, controles en opnieuw bouwen">Bekijken</button>
-         </div>
-       </div>`;
-    for (const button of li.querySelectorAll("[data-3d]")) button.onclick = () => open3d(a);
-    li.querySelector("[data-open]").onclick = () => openModel(a);
+         <h3><a class="cardlink" href="#gebied/${encodeURIComponent(a.name)}">${title}</a></h3>
+         <span class="meta">${escapeHtml(areaMeta(a, { when: false }))}</span>
+         <span class="checks" title="${escapeHtml(checksLine(a.validation).text)}">
+           <span class="state"><span class="dot${checks.ok ? " ok" : checks.ok === false ? " fail" : ""}"></span>${escapeHtml(checks.text)}</span>
+           <time title="${escapeHtml(builtWhen(a))}">${escapeHtml(builtWhen(a, { time: false }))}</time></span>
+       </div>
+       <div class="media">${picture}${viewable
+         ? `<a class="go3d" href="${hashFor(a.name)}" aria-label="${title} in 3D bekijken">${ICON_CUBE}3D</a>` : ""}</div>`;
+    // Real links, so a middle or Ctrl click opens a tab; a plain click stays
+    // in the page and skips the reload.
+    const plain = e => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+    li.querySelector(".cardlink").onclick = e => { if (plain(e)) { e.preventDefault(); showArea(a); } };
+    const go3d = li.querySelector(".go3d");
+    if (go3d) go3d.onclick = e => { if (plain(e)) { e.preventDefault(); open3d(a); } };
     const img = li.querySelector("img.shot");
     if (img) img.onerror = () => noPicture(img);
     grid.appendChild(li);
@@ -2153,9 +2670,269 @@ for (const box of document.querySelectorAll('input[name="modelStyle"]')) {
   box.addEventListener("change", renderAreas);
 }
 
-/* Opnieuw bouwen: the area's square, name and settings back on the map. */
-let openArea = null;
+/* ---------------------------------------------------------------------------
+   Een gebied, at #gebied/<name>: the model of one place, how to open it, and
+   the builds kept before it. Opened from a card, from a finished run, and
+   where the 3D view goes back to.
+--------------------------------------------------------------------------- */
+let openArea = null, versionsAsked = 0;
 
+/* A model built before titles is called by its folder name, made readable:
+   "utrecht_centrum" reads as "Utrecht centrum". The folder itself is shown
+   where it matters, as output/<naam>/ on the area page. */
+function prettyName(name) {
+  const s = String(name || "").replace(/[_-]+/g, " ").trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+const areaTitle = a => (a && (a.title || prettyName(a.name))) || "";
+const announce = text => { $("announce").textContent = ""; requestAnimationFrame(() => { $("announce").textContent = text; }); };
+const sizeText = mb => mb >= 1000 ? `${(mb / 1000).toFixed(1).replace(".", ",")} GB` : `${Math.max(1, Math.round(mb))} MB`;
+
+function whenText(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const thisYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString("nl-NL", { day: "numeric", month: "short", ...(thisYear ? {} : { year: "numeric" }),
+                                     hour: "2-digit", minute: "2-digit" });
+}
+
+/* What a build was asked for, in a line: style, detail, layers, extras. */
+function settingsLine(s) {
+  if (!s) return "";
+  const parts = [];
+  if (GOALS[s.goal]) parts.push(GOALS[s.goal].name);
+  if (s.style) parts.push(STYLE_NAME[s.style] || s.style);
+  if (s.style === "layered" && s.mesher === "ribcage") parts.push(MESHER_NAME.ribcage);
+  if (s.detail) parts.push(DETAIL_NAME[s.detail] || s.detail);
+  const optional = sourceList.filter(x => !x.required);
+  if (Array.isArray(s.sources) && optional.length)
+    parts.push(`${optional.filter(x => s.sources.includes(x.id)).length} van ${optional.length} lagen`);
+  if (s.collision) parts.push("collision");
+  if (s.preview === false) parts.push("geen voorbeeldbeelden");
+  return parts.join(" · ");
+}
+
+function showArea(which, { push = true } = {}) {
+  const name = typeof which === "string" ? which : which && which.name;
+  const a = areas.find(x => x.name === name);
+  if (!a) { showModels({ push }); return; }
+  if (push) navigate(`#gebied/${encodeURIComponent(name)}`);
+  const fresh = !openArea || openArea.name !== name || $("viewModels").hidden ||
+                !$("viewModels").classList.contains("area");
+  openArea = a;
+  hideTip();
+  $("viewBuild").hidden = true;
+  $("view3d").hidden = true;
+  $("viewModels").hidden = false;
+  $("viewModels").classList.add("area");
+  setPageTitle(areaTitle(a));
+  renderArea(a);
+  loadVersions(a.name);
+  if (fresh) { $("areaFiles").open = false; window.scrollTo(0, 0); }
+}
+
+function areaShown() { return !$("viewModels").hidden && $("viewModels").classList.contains("area"); }
+
+function renderArea(a) {
+  const title = areaTitle(a);
+  $("areaTitle").textContent = title;
+  $("areaFolderName").textContent = `output/${a.name}/`;
+  $("areaMeta").textContent = [settingsLine(a.settings), a.metadata && a.metadata.size_m && `${Math.round(a.metadata.size_m)} m`,
+    a.built && `gebouwd ${whenText(a.built)}`].filter(Boolean).join(" · ");
+  const checks = checksLine(a.validation);
+  $("areaChecks").innerHTML = `${checks.ok === false ? ICON_FAIL : checks.ok ? ICON_OK : ""}${escapeHtml(checks.text)}`;
+  $("areaError").hidden = true;
+
+  // The picture: the rendered view, else the aerial of the square.
+  const shot = areaShot(a), viewable = can3d(a);
+  const what = isAerial(a) ? "Luchtfoto" : "Voorbeeldbeeld";
+  const picture = shot
+    ? `<img class="shot" src="${escapeHtml(shot)}" alt="${viewable ? "" : `${what} van ${escapeHtml(title)}`}">`
+    : `<div class="shot noimg">Geen voorbeeldbeeld</div>`;
+  $("areaShot").innerHTML = viewable
+    ? `<button class="shotbtn" tabindex="-1" aria-hidden="true">${picture}<span class="chip">${ICON_CUBE}3D</span></button>`
+    : picture;
+  const btn = $("areaShot").querySelector(".shotbtn");
+  if (btn) btn.onclick = () => open3d(a);
+  const img = $("areaShot").querySelector("img.shot");
+  if (img) img.onerror = () => noPicture(img);
+  $("open3dModel").hidden = !viewable;
+
+  renderReview(a);
+  renderOpenCards(a);
+  renderSetup();
+  renderExtras(a);
+}
+
+/* A build that finished but was not put in place: the user's call. */
+function renderReview(a) {
+  const r = a.review, box = $("areaReview");
+  box.hidden = !r;
+  if (!r) { box.innerHTML = ""; return; }
+  const busy = r.reason === "busy";
+  const failed = (r.failed || []).slice(0, 4);
+  box.innerHTML =
+    `<div class="txt">
+       <b>${busy ? "Een nieuwe bouw staat klaar" : "Een nieuwe bouw wacht op jou"}</b>
+       <span>${busy
+         ? `Gebouwd ${escapeHtml(whenText(r.built))}, maar de map <code>output/${escapeHtml(a.name)}/</code> was in gebruik. Sluit wat er een bestand uit openhoudt en zet hem dan neer.`
+         : `Gebouwd ${escapeHtml(whenText(r.built))}, maar niet elke controle slaagde. Hieronder staat nog de vorige versie.`}</span>
+       ${failed.length ? `<ul>${failed.map(c => `<li>${escapeHtml(checkNl(c.name))}${c.detail ? `: <span class="muted">${escapeHtml(c.detail)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+     </div>
+     <div class="buttons">
+       <button class="btn" data-accept>${busy ? "Nu neerzetten" : "Toch gebruiken"}</button>
+       <button class="btn ghost" data-discard>Weggooien</button>
+     </div>`;
+  box.querySelector("[data-accept]").onclick = async e => {
+    e.currentTarget.disabled = true;
+    try {
+      await postOrThrow("/api/review/accept", { name: a.name });
+      announce("De nieuwe bouw staat nu in gebruik.");
+      await loadAreas();
+    } catch (err) { showAreaError(err.message); e.currentTarget.disabled = false; }
+  };
+  box.querySelector("[data-discard]").onclick = async () => {
+    const done = await askConfirm({
+      title: "Nieuwe bouw weggooien?",
+      text: `De bouw van ${whenText(r.built)} gaat weg. Het model dat nu in gebruik is, blijft.`,
+      ok: "Weggooien",
+      run: () => postOrThrow("/api/review/discard", { name: a.name }),
+    });
+    if (done) loadAreas();
+  };
+}
+
+const ICON_BLENDER = ICON_CUBE;
+const ICON_UNITY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m3 7 9 5 9-5M12 12v10"/></svg>';
+
+function renderOpenCards(a) {
+  const file = n => (a.files || []).find(f => f.name === n);
+  const blend = file("model.blend") || (a.files || []).find(f => f.name.endsWith(".blend"));
+  const fbx = file("model.fbx") || (a.files || []).find(f => f.name.endsWith(".fbx"));
+  const card = (icon, app, f, text, extra) => !f ? "" :
+    `<article class="opencard">
+       <span class="app">${icon}</span>
+       <div class="txt">
+         <h3>${app}</h3>
+         <span class="file">${escapeHtml(f.name)} · ${sizeText(f.size_mb)}</span>
+         <p>${text}</p>
+         <div class="buttons">
+           <a class="btn" href="${escapeHtml(f.url)}" download>Downloaden</a>${extra || ""}
+         </div>
+       </div>
+     </article>`;
+  const zip = `<a class="btn ghost" href="/api/zip?name=${encodeURIComponent(a.name)}" download>Hele map als zip</a>`;
+  $("openCards").innerHTML =
+    card(ICON_BLENDER, "Blender", blend,
+      "Openen in Blender 5. Elke laag is een eigen collectie, elk gebouw en elke boom een eigen object.") +
+    card(ICON_UNITY, "Unity", fbx,
+      "Sleep de hele map naar <i>Assets</i>, zonder <code>model.blend</code>: anders komt het model dubbel binnen.", zip) ||
+    `<p class="muted">Dit model heeft geen <code>.blend</code> of <code>.fbx</code>.</p>`;
+}
+
+/* The two one-off installs, ticked off once per computer. */
+const SETUP_KEY = "terreinlab.setup";
+function setupState() {
+  try { return JSON.parse(localStorage.getItem(SETUP_KEY)) || {}; } catch { return {}; }
+}
+function saveSetup(patch) {
+  try { localStorage.setItem(SETUP_KEY, JSON.stringify({ ...setupState(), ...patch })); } catch { /* private window */ }
+  renderSetup();
+}
+function renderSetup() {
+  const s = setupState();
+  $("setupBlender").checked = !!s.blender;
+  $("setupUnity").checked = !!s.unity;
+  const folded = !s.shown && (s.hidden || (s.blender && s.unity));
+  $("setupList").hidden = folded;
+  $("setupDone").hidden = !folded;
+  $("setupDone").firstChild.textContent = s.blender && s.unity
+    ? "Blender-hulp en Unity-package staan klaar. " : "Uitleg voor de eenmalige installatie verborgen. ";
+}
+$("setupBlender").onchange = e => saveSetup({ blender: e.target.checked, shown: false });
+$("setupUnity").onchange = e => saveSetup({ unity: e.target.checked, shown: false });
+$("setupHide").onclick = () => saveSetup({ hidden: true, shown: false });
+$("setupShow").onclick = () => saveSetup({ hidden: false, shown: true });
+
+/* The builds of this place: the one in use, then the ones kept before it. */
+async function loadVersions(name) {
+  const asked = ++versionsAsked;
+  $("versionError").hidden = true;
+  let d;
+  try {
+    const r = await fetch(`/api/versions?name=${encodeURIComponent(name)}`);
+    d = await r.json();
+    if (!r.ok) throw new Error(d.error || `fout ${r.status}`);
+  } catch {
+    if (asked !== versionsAsked) return;
+    $("versionList").innerHTML = "";
+    $("versionNote").textContent = "De versies konden niet worden gelezen. Draait de bijgewerkte server?";
+    return;
+  }
+  if (asked !== versionsAsked || !openArea || openArea.name !== name) return;
+
+  const row = (v, now) => {
+    const checks = v.checks ? checksLine(v.checks).text : "";
+    const what = [settingsLine(v.settings), sizeText(v.size_mb), checks].filter(Boolean).join(" · ");
+    return `<li>
+      <div class="about">
+        <span class="when">${escapeHtml(whenText(v.built))}${now ? ' <span class="badge now">In gebruik</span>' : ""}</span>
+        <span class="what">${escapeHtml(what)}</span>
+      </div>
+      <div class="buttons">
+        ${now ? "" : `<button class="btn" data-restore="${escapeHtml(v.id)}">Terugzetten</button>`}
+        <button class="btn ghost" data-folder="${now ? "" : escapeHtml(v.id)}">Map openen</button>
+        ${now ? "" : `<button class="btn ghost danger icon" data-drop="${escapeHtml(v.id)}" aria-label="Versie van ${escapeHtml(whenText(v.built))} verwijderen" title="Verwijderen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg></button>`}
+      </div>
+    </li>`;
+  };
+  // A model from before build records: what the area itself knows of it.
+  const current = d.current && {
+    ...d.current,
+    settings: Object.keys(d.current.settings || {}).length ? d.current.settings : openArea.settings,
+    checks: d.current.checks || openArea.validation,
+  };
+  $("versionList").innerHTML = (current ? row(current, true) : "") + d.versions.map(v => row(v, false)).join("");
+  $("versionNote").innerHTML = d.versions.length
+    ? `Bouw je opnieuw, dan schuift de versie in gebruik hierheen. De laatste ${d.keep} blijven bewaard in <code>versies/${escapeHtml(name)}/</code>.`
+    : `Bouw je dit gebied opnieuw, dan blijft deze versie hier bewaard, en zo de laatste ${d.keep}.`;
+
+  const byId = Object.fromEntries(d.versions.map(v => [v.id, v]));
+  for (const b of $("versionList").querySelectorAll("[data-restore]")) {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await postOrThrow("/api/versions/restore", { name, id: b.dataset.restore });
+        announce(`De versie van ${whenText(byId[b.dataset.restore].built)} staat weer in gebruik.`);
+        await loadAreas();
+      } catch (err) { showVersionError(err.message); b.disabled = false; }
+    };
+  }
+  for (const b of $("versionList").querySelectorAll("[data-folder]")) {
+    b.onclick = () => openFolder(name, b.dataset.folder || null).catch(err => showVersionError(err.message));
+  }
+  for (const b of $("versionList").querySelectorAll("[data-drop]")) {
+    b.onclick = async () => {
+      const v = byId[b.dataset.drop];
+      const done = await askConfirm({
+        title: `Versie van ${whenText(v.built)} verwijderen?`,
+        text: `De map versies/${name}/${v.id}/ gaat weg (${sizeText(v.size_mb)}). Dit kan niet ongedaan worden.`,
+        ok: "Versie verwijderen",
+        run: () => postOrThrow("/api/versions/delete", { name, id: v.id }),
+      });
+      if (done) loadVersions(name);
+    };
+  }
+}
+function showVersionError(text) { $("versionError").textContent = text; $("versionError").hidden = false; }
+function showAreaError(text) { $("areaError").textContent = text; $("areaError").hidden = false; }
+
+async function openFolder(name, id = null) {
+  await postOrThrow("/api/open-folder", { name, ...(id ? { id } : {}) });
+  announce("De map is geopend.");
+}
+
+/* Opnieuw bouwen: the area's square, name and every setting back on the map. */
 function rebuild(a) {
   const m = a.metadata || {};
   if (Array.isArray(m.bbox_rd) && m.bbox_rd.length === 4) {
@@ -2166,67 +2943,78 @@ function rebuild(a) {
     $("size").value = Math.round(sel.size);
   }
   $("name").value = a.name;
+  placeTitle = a.title ? { label: a.title, x: sel.x, y: sel.y } : null;
+  $("q").value = a.title || "";
   loadOwnPhotos();
   const s = a.settings || {};
   setRadio("mesher", s.mesher || "quads");
-  if (s.style) { setRadio("style", s.style); applyStyle(); }
-  if (s.detail) { setRadio("detail", s.detail); updateQuality(); }
+  if (s.style) setRadio("style", s.style);
+  if (s.detail) setRadio("detail", s.detail);
+  applyStyle();
   if (typeof s.collision === "boolean") $("collision").checked = s.collision;
+  if (typeof s.preview === "boolean") $("preview").checked = s.preview;
+  if (s.photo_textures) mlyTextures = s.photo_textures === "all";
+  pendingGoal = null;
+  if (Array.isArray(s.sources)) {
+    // The layers as they were, not as the style would start them.
+    sourceOff.clear();
+    styleUnticked.clear();
+    for (const src of sourceList) {
+      sourcesSeen.add(src.id);
+      if (!src.required && !s.sources.includes(src.id)) sourceOff.add(src.id);
+    }
+    renderSources();
+  }
+  updateQuality();
+  updateAreaPlain();
   refreshEstimate();
-  $("modelDialog").close();
   showBuild();
 }
+
 $("rebuildModel").onclick = () => { if (openArea) rebuild(openArea); };
+$("open3dModel").onclick = () => { if (openArea) open3d(openArea); };
+$("areaBack").onclick = () => showModels();
+$("areaFolder").onclick = () => { if (openArea) openFolder(openArea.name).catch(err => showAreaError(err.message)); };
+$("areaCopy").onclick = async () => {
+  if (!openArea || !openArea.path) return;
+  try {
+    await navigator.clipboard.writeText(openArea.path);
+    $("areaCopy").textContent = "Gekopieerd";
+    announce(`Pad gekopieerd: ${openArea.path}`);
+    setTimeout(() => { $("areaCopy").textContent = "Pad kopiëren"; }, 1600);
+  } catch {
+    showAreaError(`Kopiëren lukte niet. Het pad is ${openArea.path}`);
+  }
+};
 $("runThumb").onerror = () => { $("runThumb").hidden = true; $("runNoThumb").hidden = false; };
 
 $("deleteModel").onclick = async () => {
   if (!openArea) return;
   const name = openArea.name;
   const done = await askConfirm({
-    title: `${name} verwijderen?`,
-    text: `De map output/${name}/ met het model en work/${name}/ met de tussenbestanden gaan weg. ` +
+    title: `${areaTitle(openArea)} verwijderen?`,
+    text: `Het model in output/${name}/, de bewaarde versies in versies/${name}/ en de tussenbestanden in work/${name}/ gaan weg. ` +
           "Dit kan niet ongedaan worden.",
-    ok: "Model verwijderen",
+    ok: "Gebied verwijderen",
     run: () => postOrThrow("/api/delete", { name }).catch(err => {
       throw new Error(`${name} is niet verwijderd: ${err.message}`);
     }),
   });
   if (!done) return;
-  $("modelDialog").close();
   openArea = null;
-  loadAreas();
+  showModels();
 };
 
-function openModel(a) {
-  openArea = a;
-  $("modelTitle").textContent = a.name;
-  $("open3dModel").hidden = !can3d(a);
-  showResult(a);
-  $("modelDialog").showModal();
-}
-$("closeModel").onclick = () => $("modelDialog").close();
-
-function showResult(area) {
+/* Previews and street photos, under the hand-off; every file, folded away. */
+function renderExtras(area) {
   const parts = [];
-  const v = area.validation;
-  if (v) {
-    const checks = checksLine(v);
-    parts.push(`<section><h3>Controles</h3>
-      <p style="display:flex;gap:8px;align-items:center;margin-top:8px">${
-        checks.ok === false ? ICON_FAIL : ICON_OK}${escapeHtml(checks.text)}</p>`);
-    for (const c of (v.checks || []).filter(c => !c.passed)) {
-      parts.push(`<p class="small" style="color:${c.severity === "error" ? "var(--danger)" : "var(--signal-bright)"}">${
-        escapeHtml(c.name)}: ${escapeHtml(c.detail)}</p>`);
-    }
-    parts.push(`</section>`);
-  }
   if (area.previews && area.previews.length) {
-    parts.push(`<section><h3>Voorbeeldbeelden</h3><div class="shots" style="margin-top:8px">`);
+    parts.push(`<h2>Voorbeeldbeelden</h2><div class="shots">`);
     for (const p of area.previews) {
       parts.push(`<a href="${p.url}" target="_blank" title="${escapeHtml(p.name)}">
-        <img src="${p.url}?t=${Date.now()}" alt="${escapeHtml(p.name)}"></a>`);
+        <img src="${p.url}?t=${encodeURIComponent(area.built || "")}" alt="${escapeHtml(p.name)}" loading="lazy"></a>`);
     }
-    parts.push(`</div></section>`);
+    parts.push(`</div>`);
   }
   const sp = area.metadata && area.metadata.street_photos;
   if (sp || (area.photo_checks && area.photo_checks.length)) {
@@ -2241,42 +3029,55 @@ function showResult(area) {
       if (dw) lines.push(`${dw.walls} gevels getekend: ${dw.measured || 0} zoals de foto's ze maten, ${dw["data+colour"] || 0} uit BAG en 3DBAG in de gemeten kleuren, ${dw.data || 0} uit BAG en 3DBAG`);
       if (sp.coverage) lines.push(`${Math.round(100 * sp.coverage.share_texture_ready)}% van de zichtbare gevels kan een foto dragen, ${Math.round(100 * sp.coverage.share_measurable)}% kan gemeten worden`);
     }
-    parts.push(`<section><h3>Straatfoto's</h3><p class="small" style="margin:6px 0">${lines.map(escapeHtml).join("<br>")}</p>`);
+    parts.push(`<h2>Straatfoto's</h2><p class="lede">${lines.map(escapeHtml).join("<br>")}</p>`);
     const coverage = (area.files || []).find(f => f.name === "photo_coverage.png");
     const shots = [...(coverage ? [{ name: "dekking", url: coverage.url }] : []), ...(area.photo_checks || [])];
     if (shots.length) {
-      parts.push(`<p class="muted small" style="margin:6px 0">De dekking: groen kan een foto dragen, oranje kan gemeten worden. De controles: magenta waar Mapillary de camera zette, groen waar de controle hem neerzette; <i>wall_</i> zijn rechtgetrokken gevels met de gemeten traveeën en verdiepingen.</p><div class="shots">`);
+      parts.push(`<p class="muted small">De dekking: groen kan een foto dragen, oranje kan gemeten worden. De controles: magenta waar Mapillary de camera zette, groen waar de controle hem neerzette; <i>wall_</i> zijn rechtgetrokken gevels met de gemeten traveeën en verdiepingen.</p><div class="shots">`);
       for (const p of shots) {
-        parts.push(`<a href="${p.url}" target="_blank" title="${escapeHtml(p.name)}"><img src="${p.url}?t=${Date.now()}" alt="${escapeHtml(p.name)}" loading="lazy"></a>`);
+        parts.push(`<a href="${p.url}" target="_blank" title="${escapeHtml(p.name)}"><img src="${p.url}?t=${encodeURIComponent(area.built || "")}" alt="${escapeHtml(p.name)}" loading="lazy"></a>`);
       }
       parts.push(`</div>`);
     }
-    parts.push(`</section>`);
   }
-  if (area.files && area.files.length) {
-    const total = area.files.reduce((sum, f) => sum + (f.size_mb || 0), 0);
-    parts.push(`<section><h3>Bestanden</h3>
-      <p class="muted small" style="margin:6px 0">In <code>output/${escapeHtml(area.name)}/</code>.</p>
-      <p style="margin:8px 0 12px"><a class="btn" href="/api/zip?name=${encodeURIComponent(area.name)}" download>Alles downloaden als zip</a>
-        <span class="muted small">ca. ${total.toFixed(0)} MB, de hele map; uitpakken in Unity's Assets</span></p>
-      <div class="files">`);
-    for (const f of area.files) {
-      parts.push(`<div><a href="${f.url}" download>${escapeHtml(f.name)}</a>
+  $("areaExtras").innerHTML = parts.join("");
+  $("areaExtras").hidden = !parts.length;
+
+  // Alle bestanden: the checks in full, every file, where it sits in the world.
+  const files = area.files || [];
+  const total = files.reduce((sum, f) => sum + (f.size_mb || 0), 0);
+  $("areaFilesSum").textContent = files.length ? `${files.length} bestanden · ${sizeText(total)}` : "";
+  const inner = [];
+  const v = area.validation;
+  if (v) {
+    const checks = checksLine(v);
+    inner.push(`<section><h3>Controles</h3>
+      <p style="display:flex;gap:8px;align-items:center;margin-top:8px">${
+        checks.ok === false ? ICON_FAIL : ICON_OK}${escapeHtml(checks.text)}</p>`);
+    for (const c of (v.checks || []).filter(c => !c.passed)) {
+      inner.push(`<p class="small" style="color:${c.severity === "error" ? "var(--danger)" : "var(--signal-bright)"}">${
+        escapeHtml(checkNl(c.name))}: <span class="muted">${escapeHtml(c.detail)}</span></p>`);
+    }
+    inner.push(`</section>`);
+  }
+  if (files.length) {
+    inner.push(`<section><h3>Bestanden</h3><div class="files" style="margin-top:8px">`);
+    for (const f of files) {
+      inner.push(`<div><a href="${f.url}" download>${escapeHtml(f.name)}</a>
         <span>${f.size_mb < 0.01 ? "&lt; 0,01" : String(f.size_mb).replace(".", ",")} MB</span></div>`);
     }
-    parts.push(`</div>`);
-    if (area.metadata) {
-      const m = area.metadata;
-      parts.push(
-        `<div class="kv" style="margin-top:12px">` +
-        `<b>oorsprong RD</b>  ${(m.origin_rd || []).join(", ")}\n` +
-        `<b>z-offset</b>      ${m.ground_z_offset_nap} m NAP\n` +
-        `<b>gebouwen</b>      ${m.buildings?.count ?? "?"}\n` +
-        `<b>assen</b>         ${escapeHtml(m.unity_axis || "")}</div>`);
-    }
-    parts.push(`</section>`);
+    inner.push(`</div></section>`);
   }
-  $("out").innerHTML = parts.join("") || `<p class="muted">Nog niets op schijf voor dit model.</p>`;
+  if (area.metadata) {
+    const m = area.metadata;
+    inner.push(`<section><h3>Plaats in de wereld</h3>` +
+      `<div class="kv" style="margin-top:8px">` +
+      `<b>oorsprong RD</b>  ${(m.origin_rd || []).join(", ")}\n` +
+      `<b>z-offset</b>      ${m.ground_z_offset_nap} m NAP\n` +
+      `<b>gebouwen</b>      ${m.buildings?.count ?? "?"}\n` +
+      `<b>assen</b>         ${escapeHtml(m.unity_axis || "")}</div></section>`);
+  }
+  $("out").innerHTML = inner.join("") || `<p class="muted">Nog niets op schijf voor dit model.</p>`;
 }
 
 /* ---------------------------------------------------------------------------
@@ -2298,12 +3099,13 @@ function showProgress(data) {
   bar.classList.toggle("indeterminate", indeterminate);
   bar.classList.toggle("done", data.status === "done");
   bar.classList.toggle("fail", ["failed", "cancelled", "interrupted"].includes(data.status));
+  bar.classList.remove("hold");
   if (!indeterminate) bar.style.setProperty("--p", Math.min(1, Math.max(0, data.fraction || 0)));
 
   const step = data.total_steps
     ? `Stap ${Math.min(data.step, data.total_steps)} van ${data.total_steps} · ` : "";
   const label = queued ? "In de wachtrij: begint als het model ervoor klaar is"
-    : running ? `${step}${data.stage || "bezig"}`
+    : running ? `${step}${data.stage ? stageNl(data.stage) : "bezig"}`
     : ({ done: "Klaar", failed: "Mislukt", cancelled: "Gestopt",
          interrupted: "Onderbroken: de server stopte tijdens het bouwen" }[data.status] || data.status);
   $("pstage").textContent = label;
@@ -2346,7 +3148,9 @@ function showRunCard(name, meta) {
   $("openResult").hidden = true;
   $("open3dResult").hidden = true;
   $("rerunJob").hidden = true;
+  $("acceptRun").hidden = true;
   $("dismissRun").hidden = true;
+  renderNotifyButton();
 }
 
 function follow(id, name, from = 0) {
@@ -2360,6 +3164,7 @@ function follow(id, name, from = 0) {
   poller = setInterval(poll, 700);
   poll();
   updateSourceStates();
+  watchJobs();
 }
 
 $("run").onclick = async () => {
@@ -2376,7 +3181,11 @@ $("run").onclick = async () => {
     preview: $("preview").checked,
     collision: $("collision").checked,
     // Whose photos may become wall textures: Mapillary's only when asked.
-    photo_textures: mlyTextures ? "all" : "off"
+    photo_textures: mlyTextures ? "all" : "off",
+    // Which goal these settings were, for the area page to say so.
+    goal: currentGoal(),
+    // What the model is called on its page, rather than its folder name.
+    ...(titleForRun() ? { title: titleForRun() } : {})
   };
 
   $("banner").innerHTML = "";
@@ -2401,7 +3210,7 @@ $("run").onclick = async () => {
     return;
   }
   setStatus("run", "bezig");
-  showRunCard(name, `${STYLE_NAME[payload.style]} · ${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
+  showRunCard(payload.title || prettyName(name), `${STYLE_NAME[payload.style]} · ${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
   showProgress({ status: "starting", elapsed: 0, fraction: 0, total_steps: 0 });
   showModels();
   follow(data.id, name);
@@ -2409,10 +3218,12 @@ $("run").onclick = async () => {
 
 $("cancel").onclick = async () => {
   if (!job) return;
-  await fetch("/api/cancel", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: job })
+  const id = job;
+  await askConfirm({
+    title: `${$("runName").textContent} stoppen?`,
+    text: "Wat er al gebouwd is, gaat verloren. Het model dat nu in gebruik is, blijft staan.",
+    ok: "Bouwen stoppen",
+    run: () => postOrThrow("/api/cancel", { id }),
   });
 };
 
@@ -2420,13 +3231,15 @@ $("showLog").onclick = () => $("logDialog").showModal();
 $("closeLog").onclick = () => $("logDialog").close();
 $("openAbout").onclick = () => $("aboutDialog").showModal();
 $("closeAbout").onclick = () => $("aboutDialog").close();
-$("openResult").onclick = () => { if (lastArea) openModel(lastArea); };
+$("openResult").onclick = () => { if (lastArea) showArea(lastArea.name); };
 $("dismissRun").onclick = () => {
   $("runCard").hidden = true;
   // Not shown again after a reload.
   try {
     localStorage.setItem("terreinlab.dismissed", JSON.stringify([...dismissedRuns(), followed].slice(-50)));
   } catch { /* private window */ }
+  // The next build in the queue may be going by now: follow that one.
+  resumeRunning();
 };
 
 async function poll() {
@@ -2452,6 +3265,7 @@ async function poll() {
   poller = null;
   job = null;
   $("cancel").hidden = true;
+  $("notifyRun").hidden = true;
   $("dismissRun").hidden = false;
   // Re-enable through the sources panel, so a required source that went down
   // mid-run keeps the button disabled.
@@ -2461,16 +3275,33 @@ async function poll() {
 
   lastArea = data.area || null;
   shownFinished = data.id;
+  // Built whole, but not every check passed: kept aside for a look.
+  const held = data.review && data.review.reason ? data.review : null;
   if (data.status === "done") setStatus("done", `klaar in ${humanTime(data.elapsed)}`);
+  else if (held) setStatus("hold", "nakijken");
   else setStatus("fail", { failed: "mislukt", cancelled: "gestopt", interrupted: "onderbroken" }[data.status] || data.status);
   // A failed or interrupted run can go again as it was asked for.
   rerunId = data.id;
-  $("rerunJob").hidden = !["failed", "interrupted"].includes(data.status);
+  $("rerunJob").hidden = !!held || !["failed", "interrupted"].includes(data.status);
+  // A first build has no page yet to look at it on: take it from here.
+  $("acceptRun").hidden = !(held && !lastArea);
+  $("openResult").textContent = held && lastArea ? "Nakijken" : "Openen";
+  if (held) {
+    const n = (held.failed || []).length;
+    const names = (held.failed || []).slice(0, 2).map(c => checkNl(c.name)).map(s => s.charAt(0).toLowerCase() + s.slice(1)).join(", ");
+    $("runMeta").textContent = held.reason === "busy"
+      ? "Klaar, maar de map was in gebruik. De nieuwe bouw wacht."
+      : `Klaar, maar ${n} ${n === 1 ? "controle faalde" : "controles faalden"}` +
+        (lastArea ? ". De vorige versie blijft in gebruik tot je kiest." : `: ${names}. Kijk het logboek na en kies.`);
+    $("pstage").textContent = "Gebouwd, wacht op jouw keuze";
+    $("pfill").classList.remove("fail");
+    $("pfill").classList.add("hold");
+  }
   if (lastArea) {
     const checks = checksLine(lastArea.validation);
-    $("runMeta").textContent = checks.text;
+    if (!held) $("runMeta").textContent = checks.text;
     $("openResult").hidden = false;
-    $("open3dResult").hidden = !can3d(lastArea);
+    $("open3dResult").hidden = !!held || !can3d(lastArea);
     const shot = areaShot(lastArea);
     if (shot) {
       $("runThumb").src = shot;
@@ -2478,25 +3309,30 @@ async function poll() {
       $("runNoThumb").hidden = true;
     }
   }
+  // The result stays until it is closed; the next build in the queue shows
+  // in the pill and the queue meanwhile.
   loadAreas();
-  // The next model in the queue has started by now; follow it in a moment,
-  // once this one's result has been seen.
-  setTimeout(resumeRunning, 4000);
+  watchJobs();
 }
 
-/* A run already going when the page opens is picked up where it is. */
-async function resumeRunning() {
+$("acceptRun").onclick = async () => {
+  const name = jobName;
+  $("acceptRun").disabled = true;
   try {
-    const r = await fetch("/api/jobs");
-    const running = ((await r.json()).jobs || [])
-      .find(j => j.status === "running" || j.status === "starting");
-    if (!running) return;
-    setStatus("run", "bezig");
-    showRunCard(running.name, "");
-    showProgress(running);
-    follow(running.id, running.name, 0);
-  } catch { /* an older server without /api/jobs */ }
-}
+    await postOrThrow("/api/review/accept", { name });
+    $("acceptRun").hidden = true;
+    setStatus("done", "in gebruik");
+    $("runMeta").textContent = "In gebruik genomen.";
+    $("pstage").textContent = "In gebruik";
+    $("pfill").classList.replace("hold", "done");
+    await loadAreas();
+    showArea(name);
+  } catch (err) {
+    $("runMeta").textContent = err.message;
+  } finally {
+    $("acceptRun").disabled = false;
+  }
+};
 
 /* A run already going when the page opens is picked up where it is; so is
    the next in the queue, and a run the server stopped under is shown with
@@ -2513,15 +3349,18 @@ async function resumeRunning() {
   if (current) {
     if (job === current.id) return;
     setStatus("run", current.status === "queued" ? "in de wachtrij" : "bezig");
-    showRunCard(current.name, current.style ? `${STYLE_NAME[current.style] || current.style} · ${DETAIL_NAME[current.detail] || current.detail}` : "");
+    showRunCard(areaTitle(current), current.style ? `${STYLE_NAME[current.style] || current.style} · ${DETAIL_NAME[current.detail] || current.detail}` : "");
     showProgress(current);
     follow(current.id, current.name, 0);
     return;
   }
+  // The last result stays until it is closed, reloads included: a run that
+  // was interrupted, failed, or waits to be looked at, from the last day.
   const newest = jobs[0];
-  if (!job && newest && newest.status === "interrupted" && newest.id !== shownFinished
+  const recent = newest && newest.queued_at && Date.now() / 1000 - newest.queued_at < 24 * 3600;
+  if (!job && newest && recent && newest.status !== "cancelled" && newest.id !== shownFinished
       && !dismissedRuns().includes(newest.id)) {
-    showRunCard(newest.name, "");
+    showRunCard(areaTitle(newest), "");
     showProgress(newest);
     follow(newest.id, newest.name, 0);
   }
@@ -2534,12 +3373,25 @@ async function refreshQueue(jobs) {
   }
   const waiting = jobs.filter(j => j.status === "queued" && j.id !== job)
     .sort((a, b) => a.queued_at - b.queued_at);
-  $("queueCard").hidden = !waiting.length;
+  // Going, while the run card still shows the result of the one before.
+  const unseen = jobs.find(j => (j.status === "running" || j.status === "starting") && j.id !== job);
+  $("queueCard").hidden = !waiting.length && !unseen;
   const list = $("queueList");
   list.innerHTML = "";
+  if (unseen) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span>${escapeHtml(areaTitle(unseen))} <span class="muted">bezig · ${
+      Math.round(100 * (unseen.fraction || 0))}%</span></span>`;
+    const look = document.createElement("button");
+    look.className = "btn ghost";
+    look.textContent = "Volgen";
+    look.onclick = () => $("dismissRun").click();
+    li.append(look);
+    list.appendChild(li);
+  }
   for (const w of waiting) {
     const li = document.createElement("li");
-    li.innerHTML = `<span>${escapeHtml(w.name)} <span class="muted">${escapeHtml(
+    li.innerHTML = `<span>${escapeHtml(areaTitle(w))} <span class="muted">${escapeHtml(
       [STYLE_NAME[w.style], DETAIL_NAME[w.detail]].filter(Boolean).join(" · "))}</span></span>`;
     const out = document.createElement("button");
     out.className = "btn ghost";
@@ -2552,8 +3404,139 @@ async function refreshQueue(jobs) {
     li.append(out);
     list.appendChild(li);
   }
+  // The build button's note depends on the queue; the map's markers come
+  // along with it, so only when the queue changed.
+  const before = queued;
   queued = waiting.length;
-  updateSourceStates();
+  if (before !== queued) updateSourceStates();
+}
+
+/* ---------------------------------------------------------------------------
+   A run, wherever you are. Every view's top bar carries a pill with how far
+   the build is; the tab's title says it too, and a notification, if asked
+   for, says when it is done. Read from /api/jobs, apart from the run card,
+   so it follows whichever build is going.
+--------------------------------------------------------------------------- */
+const DONE_STATES = ["done", "failed", "cancelled", "interrupted"];
+const DONE_WORD = { done: "Klaar", failed: "Mislukt", cancelled: "Gestopt", interrupted: "Onderbroken" };
+let watchTimer = null, seenStates = null;
+
+async function watchJobs() {
+  clearTimeout(watchTimer);
+  let jobs;
+  try {
+    jobs = (await (await fetch("/api/jobs")).json()).jobs || [];
+  } catch {
+    watchTimer = setTimeout(watchJobs, 15000);
+    return;
+  }
+  const active = jobs.find(j => j.status === "running" || j.status === "starting");
+  const waiting = jobs.filter(j => j.status === "queued").sort((a, b) => a.queued_at - b.queued_at);
+  // A build seen going that has stopped since: say how it ended.
+  if (seenStates) {
+    for (const j of jobs) {
+      const before = seenStates.get(j.id);
+      if (before && !DONE_STATES.includes(before) && DONE_STATES.includes(j.status)) runEnded(j);
+    }
+  }
+  seenStates = new Map(jobs.map(j => [j.id, j.status]));
+  showPills(active, waiting);
+  runPrefix = active ? `${Math.round(100 * (active.fraction || 0))}% · ${areaTitle(active)}` : "";
+  paintTitle();
+  if (active || waiting.length || !$("queueCard").hidden) refreshQueue(jobs);
+  watchTimer = setTimeout(watchJobs, active || waiting.length ? 2000 : 15000);
+}
+
+function showPills(active, waiting) {
+  const shown = active || waiting[0];
+  for (const pill of document.querySelectorAll(".runpill")) {
+    // On Modellen the run card already says it, for the build it follows.
+    const echo = pill.closest("#viewModels") && !$("runCard").hidden && shown && shown.id === followed;
+    pill.hidden = !shown || echo;
+    if (!shown) continue;
+    const pct = active ? Math.round(100 * (active.fraction || 0)) : 0;
+    const label = areaTitle(shown);
+    pill.classList.toggle("waiting", !active);
+    pill.querySelector(".txt").textContent = active ? `${pct}% · ${label}` : `Wachtrij · ${label}`;
+    pill.querySelector(".val").style.strokeDasharray = `${active ? Math.max(3, pct) : 0} 100`;
+    pill.title = active
+      ? `${label}: ${active.stage ? stageNl(active.stage) : "bezig"}${waiting.length ? ` · daarna nog ${waiting.length}` : ""}`
+      : `${label} wacht op zijn beurt`;
+    pill.setAttribute("aria-label", active ? `${label} bouwen, ${pct} procent. Naar de voortgang.` : `${label} in de wachtrij. Naar de voortgang.`);
+  }
+}
+for (const pill of document.querySelectorAll(".runpill")) {
+  pill.onclick = () => {
+    if (!$("viewModels").hidden && !$("viewModels").classList.contains("area")) {
+      $("runCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } else showModels();
+  };
+}
+
+async function runEnded(j) {
+  const label = areaTitle(j);
+  // A whole model held back, by a failed check or a folder in use, waits for
+  // a choice: that is not a failure, and the tab should not say so.
+  let held = false;
+  if (j.status === "failed" || j.status === "done") {
+    try {
+      const r = await fetch(`/api/job?id=${encodeURIComponent(j.id)}`);
+      held = !!(r.ok && (await r.json()).review);
+    } catch { /* the plain word will do */ }
+  }
+  const word = held ? "Nakijken" : (DONE_WORD[j.status] || j.status);
+  titleHold = `${word} · ${label}`;
+  paintTitle();
+  clearTimeout(titleTimer);
+  // Held until it has been seen: a few seconds once the tab is looked at.
+  if (document.visibilityState === "visible") titleTimer = setTimeout(releaseTitle, 8000);
+  if (j.status !== "cancelled") notifyEnded(j, word, held);
+  loadAreas();
+}
+function releaseTitle() { titleHold = null; paintTitle(); }
+document.addEventListener("visibilitychange", () => {
+  if (titleHold && document.visibilityState === "visible") {
+    clearTimeout(titleTimer);
+    titleTimer = setTimeout(releaseTitle, 4000);
+  }
+});
+
+/* A notification when a build ends, only when asked for, and only when the
+   page is not what you are looking at. */
+const NOTIFY_KEY = "terreinlab.notify";
+const canNotify = () => "Notification" in window && Notification.permission !== "denied";
+function notifyWanted() {
+  try { return canNotify() && Notification.permission === "granted" && localStorage.getItem(NOTIFY_KEY) === "1"; }
+  catch { return false; }
+}
+function renderNotifyButton() {
+  const b = $("notifyRun"), on = notifyWanted();
+  b.hidden = !canNotify() || $("cancel").hidden;
+  b.setAttribute("aria-pressed", String(on));
+  b.textContent = on ? "Melding staat aan" : "Meld als het klaar is";
+  b.title = on ? "Je krijgt een melding van je systeem als dit model klaar is. Klik om uit te zetten."
+               : "Een melding van je systeem als het model klaar is, ook als je in een ander venster werkt.";
+}
+$("notifyRun").onclick = async () => {
+  let on = !notifyWanted();
+  if (on && Notification.permission !== "granted") on = (await Notification.requestPermission()) === "granted";
+  try { localStorage.setItem(NOTIFY_KEY, on ? "1" : "0"); } catch { /* private window */ }
+  renderNotifyButton();
+};
+function notifyEnded(j, word, held) {
+  if (!notifyWanted() || (document.visibilityState === "visible" && document.hasFocus())) return;
+  const label = areaTitle(j);
+  const note = new Notification(`${word}: ${label}`, {
+    body: held ? "Het model is gebouwd en wacht op jouw keuze."
+      : j.status === "done" ? "Het model staat klaar om te openen." : "Kijk in TerreinLab wat er gebeurde.",
+    icon: "/icon.svg", tag: j.id,
+  });
+  note.onclick = () => {
+    window.focus();
+    note.close();
+    if (j.status === "done") showPlaceOrList(j.name, { push: true });
+    else showModels();
+  };
 }
 
 function dismissedRuns() {
@@ -2577,6 +3560,161 @@ $("rerunJob").onclick = async () => {
   showProgress({ status: "starting", elapsed: 0, fraction: 0, total_steps: 0 });
   follow(data.id, data.name);
 };
+
+/* ---------------------------------------------------------------------------
+   The pipeline speaks English in its log; the page says the same in Dutch.
+   Stages are keyed by the exact label pipeline.py prints, checks by their
+   name in src/validate.py. Tests hold both tables to those files, and
+   anything new still shows, in English, until it is added here.
+--------------------------------------------------------------------------- */
+const STAGE_NL = {
+  "starting": "starten",
+  "terrain (AHN DTM)": "hoogte van de grond (AHN)",
+  "aerial imagery (PDOK)": "luchtfoto (PDOK)",
+  "ground surfaces (BGT roads, paving and green)": "wegen, verharding en groen (BGT)",
+  "ground surfaces (BGT water and land cover)": "water en bodembedekking (BGT)",
+  "building function (BAG)": "gebouwfunctie (BAG)",
+  "buildings (3DBAG LoD2.2)": "gebouwen (3DBAG)",
+  "roof textures (PDOK aerial)": "dakbeelden uit de luchtfoto",
+  "terrain and ground layers": "grond en grondlagen",
+  "terrain mesh (outline edges)": "grondmesh langs de randen",
+  "trees (BGT points, AHN heights)": "bomen (BGT, AHN)",
+  "aerial relighting": "schaduwen uit de luchtfoto halen",
+  "street photos (Mapillary and your own)": "straatfoto's (Mapillary en eigen)",
+  "traffic signs (NDW)": "verkeersborden (NDW)",
+  "traffic lights and road markings (OSM, BGT)": "verkeerslichten en markering",
+  "street furniture (BGT, NDW, OpenStreetMap, Mapillary)": "straatmeubilair",
+  "walls, fences and hedges (BGT)": "muren, hekken en hagen (BGT)",
+  "cars and boats (BGT)": "auto's en boten (BGT)",
+  "bridges and tunnels (BGT)": "bruggen en tunnels (BGT)",
+  "railways (BGT)": "spoor (BGT)",
+  "station platforms (BGT)": "perrons (BGT)",
+  "facade textures": "gevelbeelden",
+  "scene description": "scène beschrijven",
+  "Blender scene build and FBX export": "Blender-scène en FBX bouwen",
+  "metadata and validation": "metadata en controles",
+  "rendering previews": "voorbeeldbeelden renderen"
+};
+const stageNl = stage => STAGE_NL[stage] || stage;
+
+const CHECK_NL = {
+  aerial_georef_matches_bbox: "Luchtfoto ligt op het gebied",
+  aerial_has_content: "Luchtfoto heeft beeld",
+  aerial_size: "Luchtfoto heeft de juiste maat",
+  aerial_world_file: "Luchtfoto heeft een worldfile",
+  barriers_are_a_believable_height: "Muren en hekken zijn geloofwaardig hoog",
+  barriers_are_manifold: "Muren en hekken zijn gesloten vormen",
+  barriers_have_no_degenerate_faces: "Muren en hekken hebben geen lege vlakken",
+  barriers_present: "Muren en hekken zijn er",
+  barriers_sit_on_the_ground: "Muren en hekken staan op de grond",
+  bbox_in_rd_domain: "Gebied ligt binnen RD New",
+  bbox_width: "Breedte van het gebied (oost-west)",
+  bbox_height: "Lengte van het gebied (noord-zuid)",
+  blend_written: "model.blend is geschreven",
+  boats_are_on_water: "Boten liggen op het water",
+  boats_at_water_level: "Boten liggen op waterhoogte",
+  bridge_roads_ride_their_decks: "Wegen op bruggen volgen het brugdek",
+  building_heights_positive: "Gebouwen hebben een hoogte",
+  building_heights_under_ceiling: "Geen gebouw is onwaarschijnlijk hoog",
+  building_triangulation: "Gebouwvlakken zijn netjes in driehoeken verdeeld",
+  buildings_have_walls_and_roofs: "Gebouwen hebben muren en daken",
+  buildings_meet_terrain: "Gebouwen staan op de grond",
+  buildings_present: "Gebouwen zijn er",
+  cars_upright_on_ground: "Auto's staan rechtop op de grond",
+  containers_stacked_no_higher_than_six: "Containers staan hooguit zes hoog",
+  cranes_as_high_as_cranes: "Kranen zijn zo hoog als kranen",
+  deck_heights_measured: "Hoogtes van brugdekken zijn gemeten",
+  decks_above_the_ground_they_cross: "Brugdekken liggen boven de grond die ze kruisen",
+  decks_above_water: "Brugdekken liggen boven het water",
+  fbx_reimport: "model.fbx leest weer in",
+  fbx_reimport_centred: "model.fbx staat op het midden",
+  fbx_reimport_height: "model.fbx heeft de juiste hoogte",
+  fbx_reimport_scale: "model.fbx heeft de juiste schaal",
+  fbx_written: "model.fbx is geschreven",
+  found_trees_are_tree_sized: "Gevonden bomen zijn zo groot als bomen",
+  furniture_inside_bbox: "Straatmeubilair ligt in het gebied",
+  furniture_present: "Straatmeubilair is er",
+  ground_layers_built: "Grondlagen zijn gebouwd",
+  ground_under_platforms: "Grond blijft onder perrons en ballast",
+  guardrails_on_the_verge: "Vangrails staan in de berm",
+  guardrails_present: "Vangrails zijn er",
+  guardrails_stand_on_the_ground: "Vangrails staan op de grond",
+  harbour_built: "Haven is gebouwd",
+  land_cover_coverage: "Bodembedekking dekt het gebied",
+  layers_lie_on_the_terrain: "Lagen liggen op het terrein",
+  model_centred_on_origin: "Model staat op de oorsprong",
+  model_span: "Model heeft de juiste omvang",
+  no_two_trees_share_a_spot: "Geen twee bomen op één plek",
+  one_level_per_water: "Elk water heeft één peil",
+  passages_under_buildings_open: "Doorgangen onder gebouwen zijn open",
+  photo_texture_pages_exported: "Fototexturen zijn weggeschreven",
+  photo_texture_uvs: "Fototexturen zitten goed op de gevels",
+  platforms_above_rail: "Perrons staan op hoogte boven de rails",
+  platforms_built: "Perrons zijn gebouwd",
+  quay_faces_reach_under_water: "Kademuren reiken tot onder water",
+  rails_above_ballast: "Rails liggen boven het ballastbed",
+  rails_at_grade_on_the_ground: "Spoor op maaiveld ligt op de grond",
+  rails_elevated_noted: "Verhoogd spoor is herkend",
+  rails_follow_terrain: "Spoor volgt het terrein",
+  rails_present: "Spoor is er",
+  road_surface_follows_terrain: "Wegdek volgt het terrein",
+  road_surface_present: "Wegdek is er",
+  roads_are_mostly_quads: "Wegen zijn vooral vierhoeken",
+  roof_atlas_within_size_cap: "Dakatlas blijft binnen de maximale maat",
+  roof_atlas_written: "Dakatlas is geschreven",
+  roof_resolution_as_asked: "Dakbeelden zijn zo scherp als gevraagd",
+  roof_uvs_inside_their_rectangles: "Dakbeelden blijven binnen hun vak",
+  roofs_use_the_atlas: "Daken gebruiken de dakatlas",
+  signs_artwork: "Verkeersborden hebben hun beeld",
+  signs_facing_their_road: "Verkeersborden kijken naar hun weg",
+  signs_inside_bbox: "Verkeersborden liggen in het gebied",
+  signs_pole_heights: "Bordpalen zijn goed hoog",
+  signs_present: "Verkeersborden zijn er",
+  station_track_on_survey: "Spoor naast perrons ligt op de inmeting",
+  street_photos_found: "Straatfoto's zijn gevonden",
+  street_photos_on_ground: "Straatfoto's zijn vanaf de grond genomen",
+  street_photos_see_walls: "Straatfoto's zien gevels",
+  street_photos_source: "Bron van de straatfoto's",
+  street_photos_upright: "Straatfoto's staan rechtop",
+  structures_present: "Bruggen en tunnels zijn er",
+  terrain_built_as_planned: "Terrein is gebouwd zoals gepland",
+  terrain_covers_bbox: "Terrein dekt het gebied",
+  terrain_exported_as_triangles: "Terrein is als driehoeken weggeschreven",
+  terrain_follows_the_layer_outlines: "Terrein volgt de randen van de lagen",
+  terrain_follows_the_outlines: "Terrein volgt de randen",
+  terrain_follows_the_survey: "Terrein volgt de inmeting",
+  terrain_gap_fill: "Gaten in de hoogte zijn gevuld",
+  terrain_grid_shape: "Grondraster heeft de juiste vorm",
+  terrain_is_one_closed_sheet: "Terrein is één gesloten vlak",
+  terrain_nap_plausible: "Hoogte boven NAP is aannemelijk",
+  terrain_no_nan: "Hoogte heeft geen lege cellen",
+  terrain_stays_under_roads: "Terrein blijft onder de wegen",
+  traffic_inside_bbox: "Verkeerslichten en markering liggen in het gebied",
+  traffic_mesh_sound: "Verkeerslichten en markering zijn heel",
+  traffic_present: "Verkeerslichten en markering zijn er",
+  tree_heights_plausible: "Boomhoogtes zijn aannemelijk",
+  trees_found_as_well_as_surveyed: "Bomen gevonden naast de ingemeten bomen",
+  trees_inside_bbox: "Bomen liggen in het gebied",
+  trees_not_duplicated: "Geen boom staat er dubbel",
+  trees_present: "Bomen zijn er",
+  tunnel_floor_meets_its_mouths: "Tunnelvloer sluit aan op de ingangen",
+  tunnel_mouths_read: "Tunnelingangen zijn gelezen",
+  tunnel_runs_below_the_ground: "Tunnel loopt onder de grond",
+  tunnel_walls_reach_the_road: "Tunnelwanden reiken tot de weg",
+  vehicles_inside_bbox: "Auto's en boten liggen in het gebied",
+  vehicles_present: "Auto's en boten zijn er",
+  walkways_have_kerbs: "Stoepen hebben stoepranden",
+  water_bed_below_surface: "Waterbodem ligt onder het wateroppervlak",
+  water_levels_plausible: "Waterpeilen zijn aannemelijk",
+  water_present: "Water is er",
+  water_surface_built: "Wateroppervlak is gebouwd",
+  web_view_written: "3D-weergave is geschreven"
+};
+/* output_<file> is one check per file the run must leave behind. */
+function checkNl(name) {
+  const file = /^output_(.+)$/.exec(name || "");
+  return CHECK_NL[name] || (file ? `${file[1]} is er` : String(name || "").replace(/_/g, " "));
+}
 
 /* ---------------------------------------------------------------------------
    Sources.
@@ -2605,52 +3743,110 @@ function selectedSources() {
   return sourceList.filter(sourceOn).map(s => s.id);
 }
 
+function sourceRow(s) {
+  const row = document.createElement("label");
+  row.className = "src";
+  row.dataset.id = s.id;
+
+  const dot = document.createElement("span");
+  dot.className = "dot";
+
+  const locked = lockedByStyle(s.id);
+  const name = document.createElement("span");
+  name.className = "name";
+  name.innerHTML =
+    `${escapeHtml(sourceName(s))}` +
+    `<span class="who">${escapeHtml(datasetOf(s))}${
+      locked ? " · niet in deze stijl" :
+      s.missing === "token" ? " · geen sleutel" :
+      s.ok === false ? " · onbereikbaar" :
+      s.degraded ? " · via reserve" : ""}${escapeHtml(s.coverage || "")}</span>`;
+
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.className = "switch";
+  box.checked = sourceOn(s);
+  box.disabled = locked;
+  box.setAttribute("aria-label", sourceName(s));
+  box.onchange = () => {
+    if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
+    styleUnticked.delete(s.id);
+    // Only the state is refreshed, not the markup: rebuilding the list here
+    // would drop focus on the switch that was just toggled.
+    updateSourceStates();
+    refreshEstimate();
+  };
+
+  row.append(dot, name, box);
+  row.title = `${s.label}: ${s.contributes}\n${s.host || "?"}: ${s.detail || "niet gecontroleerd"}`;
+  return row;
+}
+
+const openGroups = new Set();              // group ids folded open
+
+function groupBlock(g, members) {
+  const wrap = document.createElement("div");
+  wrap.className = "sgroup";
+  wrap.dataset.group = g.id;
+  const open = openGroups.has(g.id);
+  wrap.innerHTML = `
+    <div class="ghead">
+      <span class="dot"></span>
+      <button type="button" class="gname" aria-expanded="${open}" aria-controls="grp-${g.id}">
+        <span class="name">${escapeHtml(g.name)}<span class="who"></span></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <input type="checkbox" class="switch" aria-label="${escapeHtml(g.name)}: alle lagen">
+    </div>
+    <div class="gbody" id="grp-${g.id}"${open ? "" : " hidden"}></div>`;
+  const body = wrap.querySelector(".gbody");
+  for (const s of members) body.appendChild(sourceRow(s));
+
+  const toggle = wrap.querySelector(".gname");
+  toggle.onclick = () => {
+    const now = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", String(now));
+    body.hidden = !now;
+    if (now) openGroups.add(g.id); else openGroups.delete(g.id);
+  };
+
+  // All on, or all off. Half on shows as the middle position, and a click
+  // there turns the rest on: the browser makes an indeterminate box checked.
+  const box = wrap.querySelector(".switch");
+  box.onchange = () => {
+    for (const s of members) {
+      if (lockedByStyle(s.id)) continue;
+      if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
+      styleUnticked.delete(s.id);
+    }
+    updateSourceStates();
+    refreshEstimate();
+  };
+  return wrap;
+}
+
 function renderSources() {
   const host = $("sources");
   host.innerHTML = "";
-
   // Required sources are always in; the panel lists what can be chosen.
-  for (const s of sourceList.filter(s => !s.required)) {
-    const row = document.createElement("label");
-    row.className = "src";
-    row.dataset.id = s.id;
-
-    const dot = document.createElement("span");
-    dot.className = "dot";
-
-    const locked = lockedByStyle(s.id);
-    const name = document.createElement("span");
-    name.className = "name";
-    name.innerHTML =
-      `${escapeHtml(SOURCE_NAME[s.id] || s.label)}` +
-      `<span class="who">${escapeHtml(datasetOf(s))}${
-        locked ? " · niet in deze stijl" :
-        s.missing === "token" ? " · geen sleutel" :
-        s.ok === false ? " · onbereikbaar" :
-        s.degraded ? " · via reserve" : ""}${escapeHtml(s.coverage || "")}</span>`;
-
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.className = "switch";
-    box.checked = sourceOn(s);
-    box.disabled = locked;
-    box.setAttribute("aria-label", SOURCE_NAME[s.id] || s.label);
-    box.onchange = () => {
-      if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
-      styleUnticked.delete(s.id);
-      // Only the state is refreshed, not the markup: rebuilding the list here
-      // would drop focus on the switch that was just toggled.
-      updateSourceStates();
-      refreshEstimate();
-    };
-
-    row.append(dot, name, box);
-    row.title = `${s.label}: ${s.contributes}\n${s.host || "?"}: ${s.detail || "niet gecontroleerd"}`;
-    host.appendChild(row);
+  const optional = sourceList.filter(s => !s.required);
+  const byId = Object.fromEntries(optional.map(s => [s.id, s]));
+  const grouped = new Set();
+  for (const g of SOURCE_GROUPS) {
+    const members = g.ids.map(id => byId[id]).filter(Boolean);
+    if (!members.length) continue;
+    members.forEach(s => grouped.add(s.id));
+    host.appendChild(groupBlock(g, members));
+  }
+  for (const s of optional.filter(s => !grouped.has(s.id))) {
+    host.appendChild(sourceRow(s));
     if (s.id === "mapillary") host.appendChild(mapillarySubOption());
   }
   updateSourceStates();
 }
+
+const sourceDot = s => s.ok === true ? (s.degraded ? "degraded" : "up")
+                     : s.ok === false ? "down" : "checking";
 
 function updateSourceStates() {
   // The Mapillary dots follow the layer: switching it on fetches them.
@@ -2660,15 +3856,35 @@ function updateSourceStates() {
     const s = byId[row.dataset.id];
     if (!s) continue;
     row.classList.toggle("off", !sourceOn(s));
-    row.querySelector(".dot").className =
-      "dot " + (s.ok === true ? (s.degraded ? "degraded" : "up")
-                : s.ok === false ? "down" : "checking");
+    row.querySelector(".switch").checked = sourceOn(s);
+    row.querySelector(".dot").className = "dot " + sourceDot(s);
+  }
+  for (const wrap of document.querySelectorAll(".sgroup")) {
+    const g = SOURCE_GROUPS.find(x => x.id === wrap.dataset.group);
+    const members = g.ids.map(id => byId[id]).filter(Boolean);
+    const on = members.filter(sourceOn);
+    const box = wrap.querySelector(".ghead .switch");
+    box.checked = on.length === members.length;
+    box.indeterminate = on.length > 0 && on.length < members.length;
+    box.disabled = members.every(s => lockedByStyle(s.id));
+    wrap.classList.toggle("off", on.length === 0);
+    // The group's light is its worst layer that is on.
+    const lights = on.map(sourceDot);
+    wrap.querySelector(".ghead .dot").className = "dot " + (
+      ["down", "checking", "degraded", "up"].find(l => lights.includes(l)) || "");
+    const down = on.filter(s => s.ok === false);
+    const who = wrap.querySelector(".gname .who");
+    who.classList.toggle("trouble", down.length > 0);
+    who.textContent =
+      down.length ? `${down.map(sourceName).join(", ")} onbereikbaar` :
+      on.length && on.length < members.length ? `${on.length} van ${members.length} aan` :
+      g.tip;
   }
 
   const blocking = sourceList.filter(s => s.required && s.ok === false);
   const noKey = sourceList.filter(s => s.missing === "token" && sourceOn(s));
   const optionalDown = sourceList.filter(s => !s.required && s.ok === false && sourceOn(s));
-  const names = list => list.map(s => escapeHtml(SOURCE_NAME[s.id] || s.label)).join(", ");
+  const names = list => list.map(s => escapeHtml(sourceName(s))).join(", ");
 
   let note = "";
   if (blocking.length) {
@@ -2704,10 +3920,13 @@ async function checkServices() {
       if (!sourcesSeen.has(s.id) && s.default_on === false) sourceOff.add(s.id);
       sourcesSeen.add(s.id);
     }
+    if (pendingGoal && sourceList.length) { setGoalSources(GOALS[pendingGoal]); pendingGoal = null; }
     renderSources();
     // The estimate depends on the selection, and until now there was nothing
     // to select from, so the first figure was computed against an empty list.
     refreshEstimate();
+    // An area page drawn before the list came counts its layers now.
+    if (openArea && areaShown()) showArea(openArea.name, { push: false });
   } catch {
     $("sources").textContent = "de lokale server is niet bereikbaar";
   } finally {
@@ -2829,13 +4048,13 @@ async function open3d(area, { push = true, retry = false, camera = null } = {}) 
   const run = ++viewerRun;
   disposeViewer();
   viewerArea = area;
-  if ($("modelDialog").open) $("modelDialog").close();
   hideTip();
   $("viewModels").hidden = true;
   $("viewBuild").hidden = true;
   $("view3d").hidden = false;
-  $("viewerTitle").textContent = area.name;
-  $("viewerTitle").title = area.name;
+  $("viewerTitle").textContent = areaTitle(area);
+  $("viewerTitle").title = areaTitle(area);
+  setPageTitle(`${areaTitle(area)} in 3D`);
   $("viewerMeta").textContent = areaMeta(area);
   $("viewerInfo").hidden = true;
   $("viewerCoords").textContent = "";
@@ -3243,9 +4462,16 @@ function leave3d() {
     history.back();
     return;
   }
-  history.replaceState(null, "", location.pathname + location.search);
+  // Opened straight from an address: back to the place it shows.
+  const name = viewerArea && viewerArea.name;
   hide3d();
-  showModels();
+  if (name && areas.some(a => a.name === name)) {
+    navigate(`#gebied/${encodeURIComponent(name)}`, { replace: true });
+    showArea(name, { push: false });
+  } else {
+    navigate("", { replace: true });
+    showModels({ push: false });
+  }
 }
 $("viewerBack").onclick = leave3d;
 $("viewerStatusBack").onclick = leave3d;
@@ -3253,7 +4479,13 @@ $("viewerStatusBack").onclick = leave3d;
 $("open3dModel").onclick = () => { if (openArea) open3d(openArea); };
 $("open3dResult").onclick = () => { if (lastArea) open3d(lastArea); };
 
-window.addEventListener("popstate", () => {
+const parseAreaHash = hash => {
+  const match = /^#gebied\/([^/]+)$/.exec(hash);
+  return match ? decodeURIComponent(match[1]) : null;
+};
+
+/* Back and Forward: show whatever the address now names. */
+function route() {
   const here = parseHash(location.hash);
   if (here) {
     const area = areas.find(a => a.name === here.name);
@@ -3266,9 +4498,21 @@ window.addEventListener("popstate", () => {
   if (!$("view3d").hidden) {
     viewerPushed = false;
     hide3d();
-    showModels();
   }
-});
+  const place = parseAreaHash(location.hash);
+  if (place) showPlaceOrList(place);
+  else if (location.hash === "#nieuw") showBuild({ push: false });
+  else showModels({ push: false });
+}
+
+/* A place the list does not have yet may have been built since it was read. */
+async function showPlaceOrList(place, { push = false } = {}) {
+  if (!areas.some(a => a.name === place)) await loadAreas();
+  if (areas.some(a => a.name === place)) { showArea(place, { push }); return; }
+  navigate("", { replace: true });
+  showModels({ push: false });
+}
+window.addEventListener("popstate", route);
 
 document.addEventListener("keydown", e => {
   const viewKey = !$("view3d").hidden && !e.ctrlKey && !e.metaKey && !e.altKey
@@ -3295,21 +4539,28 @@ document.addEventListener("keydown", e => {
   }
 });
 
-/* An address with #3d/<name> opens that model once the list is in. */
+/* An address opens what it names once the list is in: #3d/<name> the
+   model in 3D, #gebied/<name> its page, #nieuw the map. */
 function openFromAddress() {
   const here = parseHash(location.hash);
-  if (!here) return;
-  const area = areas.find(a => a.name === here.name);
-  if (area && can3d(area)) open3d(area, { push: false, camera: here.camera });
-  else history.replaceState(null, "", location.pathname + location.search);
+  if (here) {
+    const area = areas.find(a => a.name === here.name);
+    if (area && can3d(area)) open3d(area, { push: false, camera: here.camera });
+    else navigate("", { replace: true });
+    return;
+  }
+  const place = parseAreaHash(location.hash);
+  if (place) showPlaceOrList(place);
+  else if (location.hash === "#nieuw") showBuild({ push: false });
 }
 
 /* ---------- start ---------- */
 updateBboxInfo();
 applyStyle();
+applyGoal(storedGoal(), { remember: false });
 checkServices();
 loadOwnPhotos();
-loadAreas().then(() => { openFromAddress(); return resumeRunning(); });
+loadAreas().then(() => { openFromAddress(); return resumeRunning(); }).then(watchJobs);
 
 probeTileSource().then(source => {
   if (source === tileSource) return;

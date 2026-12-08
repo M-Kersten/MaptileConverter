@@ -14319,25 +14319,30 @@ class TestUIServer(unittest.TestCase):
 
     def test_an_area_carries_the_settings_it_was_built_with(self):
         """Opnieuw bouwen puts the area back on the map with its style and
-        detail; the page's own runs leave those in work/<name>/ui_config.json,
-        a command-line run only the style in its scene."""
+        detail. A model from before build records is known by what work/
+        says: the page's own runs leave work/<name>/ui_config.json, a
+        command-line run only the style in its scene. A folder with no model
+        in it is the start of one, and is not listed."""
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "output" / "a").mkdir(parents=True)
+            for name in ("a", "b", "c"):
+                (root / "output" / name).mkdir(parents=True)
+                (root / "output" / name / "metadata.json").write_text("{}")
             (root / "work" / "a").mkdir(parents=True)
             (root / "work" / "a" / "ui_config.json").write_text(json.dumps(
                 {"style": "survey", "detail": "high", "export": {"collision": True}}))
-            (root / "output" / "b").mkdir(parents=True)
             (root / "work" / "b").mkdir(parents=True)
             (root / "work" / "b" / "scene.json").write_text(json.dumps({"style": "layered"}))
-            (root / "output" / "c").mkdir(parents=True)
+            (root / "output" / "half").mkdir(parents=True)
+            (root / "output" / "half" / "aerial.png").write_bytes(b"")
             with mock.patch.object(self.server, "REPO_ROOT", root):
                 by_name = {a["name"]: a["settings"] for a in self.server.list_areas()}
         self.assertEqual(by_name["a"], {"style": "survey", "detail": "high", "collision": True})
         self.assertEqual(by_name["b"], {"style": "layered"})
         self.assertEqual(by_name["c"], {})
+        self.assertNotIn("half", by_name)
 
     def test_a_reopened_page_finds_the_running_build(self):
         job = self.server.Job("j1", "somewhere", {}, 60.0)
@@ -14620,6 +14625,8 @@ class TestUIServer(unittest.TestCase):
         job.status = "running"
 
         job.log("12:00:00 INFO pipeline | Step 3/10  ground surfaces (BGT water)")
+        # The bar is time spent against time needed, so give it some time.
+        job.started -= 5
         snapshot = job.snapshot(0)
         self.assertEqual(snapshot["step"], 3)
         self.assertEqual(snapshot["total_steps"], 10)
@@ -14635,6 +14642,47 @@ class TestUIServer(unittest.TestCase):
         job.status = "done"
         job.finished = job.started + 42
         self.assertEqual(job.snapshot(0)["fraction"], 1.0)
+
+    def test_progress_is_weighted_by_how_long_stages_take_here(self):
+        """A stage that took half of earlier runs fills half the bar; the bar
+        moves through a stage with the clock, slows when the stage runs
+        over, and never goes back."""
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(3):
+                (root / "work" / f"r{i}").mkdir(parents=True)
+                (root / "work" / f"r{i}" / "timings.json").write_text(json.dumps({
+                    "total_seconds": 100.0, "completed": True,
+                    "stages": [{"name": "terrain", "seconds": 10.0},
+                               {"name": "aerial relighting", "seconds": 50.0},
+                               {"name": "railways", "seconds": 1.0},
+                               {"name": "Blender", "seconds": 39.0}],
+                }))
+            with mock.patch.object(self.server, "REPO_ROOT", root):
+                history = self.server.stage_history(max_age=0)
+                self.assertEqual(history["stages"]["aerial relighting"], (50.0, 1 / 3))
+                self.assertEqual(history["total"], 100.0)
+
+                job = self.server.Job("id", "area", {}, estimate=100.0)
+                job.status = "running"
+                job.log("Step 2/4  aerial relighting")
+                job.started -= 10  # ten seconds of terrain, say
+                self.assertAlmostEqual(job.snapshot(0)["fraction"], 0.1, places=2)
+                job.started -= 25
+                job.stage_started -= 25  # half way through, by the clock
+                snap = job.snapshot(0)
+                self.assertAlmostEqual(snap["fraction"], 0.35, places=2)
+                self.assertAlmostEqual(snap["remaining"], 65.0, delta=1.0)
+                job.started -= 500
+                job.stage_started -= 500  # far over: slows, never reaches the end
+                late = job.snapshot(0)["fraction"]
+                self.assertGreater(late, 0.35)
+                self.assertLess(late, 0.99)
+                job.log("Step 3/4  railways")
+                self.assertGreaterEqual(job.snapshot(0)["fraction"], late)
+            self.server.stage_history(max_age=0)
 
     def test_progress_stays_indeterminate_before_the_first_stage(self):
         job = self.server.Job("id", "area", {}, estimate=100.0)
@@ -14739,6 +14787,222 @@ class _PanelScan(HTMLParser):
             self.explained.update(frame["controls"])
 
 
+class TestGeocodeTerm(unittest.TestCase):
+    """What the place search asks PDOK, for what a person types."""
+
+    def test_a_postcode_with_a_space_is_closed_up(self):
+        from ui.server import geocode_term
+
+        self.assertEqual(geocode_term("3011 AA"), "3011AA*")
+        self.assertEqual(geocode_term("3011 aa Rotterdam"), "3011AA Rotterdam*")
+
+    def test_a_search_box_searches_by_prefix(self):
+        from ui.server import geocode_term
+
+        self.assertEqual(geocode_term("Domplein Utrecht"), "Domplein Utrecht*")
+        self.assertEqual(geocode_term("Dom*"), "Dom*")
+        self.assertEqual(geocode_term('"Domplein"'), '"Domplein"')
+
+    def test_house_numbers_are_left_alone(self):
+        from ui.server import geocode_term
+
+        self.assertEqual(geocode_term("Coolsingel 40"), "Coolsingel 40*")
+
+
+class TestUIVersions(unittest.TestCase):
+    """output/<name>/ is always the newest build that finished; the ones it
+    replaced wait in versies/<name>/, the last three of them."""
+
+    def setUp(self):
+        from unittest import mock
+
+        sys.path.insert(0, str(REPO_ROOT / "ui"))
+        import server
+
+        self.server = server
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        patch = mock.patch.object(server, "REPO_ROOT", self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def model(self, folder: Path, marker: str, built: str | None = None) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.fbx").write_text(marker)
+        (folder / "metadata.json").write_text("{}")
+        if built:
+            (folder / self.server.BUILD_RECORD).write_text(json.dumps({"built": built}))
+        return folder
+
+    def job(self, name: str, returncode: int, status: str = "running"):
+        job = self.server.Job("j-" + name, name, {"bbox": {}}, 10.0,
+                              payload={"name": name, "title": "Maliebaan, Utrecht",
+                                       "bbox": {}, "style": "layered", "sources": ["trees"]})
+        job.status = status
+        job.started = time.time() - 5
+        job.finished = time.time()
+        job.returncode = returncode
+        return job
+
+    def test_a_good_build_moves_in_and_the_old_one_is_kept(self):
+        self.model(self.root / "output" / "a", "old", built="2026-01-02T10:30:00+00:00")
+        self.model(self.server.staging_dir("a"), "new")
+        job = self.job("a", 0)
+        self.server.finish_staged(job)
+
+        self.assertEqual(job.status, "done")
+        out = self.root / "output" / "a"
+        self.assertEqual((out / "model.fbx").read_text(), "new")
+        record = self.server.read_record(out)
+        self.assertEqual(record["title"], "Maliebaan, Utrecht")
+        self.assertEqual(record["settings"], {"style": "layered", "sources": ["trees"]})
+        self.assertFalse(self.server.staging_dir("a").exists())
+        kept = list((self.root / "versies" / "a").iterdir())
+        self.assertEqual(len(kept), 1)
+        self.assertEqual((kept[0] / "model.fbx").read_text(), "old")
+        # Named for when that build was made, in local time.
+        self.assertTrue(kept[0].name.startswith("2026-01-02_"))
+
+    def test_the_first_build_of_a_place_keeps_no_history(self):
+        self.model(self.server.staging_dir("a"), "new")
+        self.server.finish_staged(self.job("a", 0))
+        self.assertEqual((self.root / "output" / "a" / "model.fbx").read_text(), "new")
+        self.assertFalse((self.root / "versies" / "a").exists())
+
+    def test_only_the_last_three_builds_are_kept(self):
+        for day in range(1, 6):
+            self.model(self.root / "versies" / "a" / f"2026-01-0{day}_1200", str(day))
+        removed = self.server.prune_versions("a")
+        self.assertEqual(removed, ["2026-01-01_1200", "2026-01-02_1200"])
+        left = sorted(p.name for p in (self.root / "versies" / "a").iterdir())
+        self.assertEqual(left, ["2026-01-03_1200", "2026-01-04_1200", "2026-01-05_1200"])
+
+    def test_a_failed_build_leaves_the_model_alone(self):
+        self.model(self.root / "output" / "a", "old")
+        staged = self.server.staging_dir("a")
+        staged.mkdir(parents=True)
+        (staged / "aerial.png").write_bytes(b"")  # got no further
+        job = self.job("a", 1)
+        self.server.finish_staged(job)
+        self.assertEqual(job.status, "failed")
+        self.assertEqual((self.root / "output" / "a" / "model.fbx").read_text(), "old")
+        self.assertFalse(staged.exists())
+        self.assertIsNone(self.server.pending_review("a"))
+
+    def test_a_stopped_build_is_thrown_away(self):
+        self.model(self.server.staging_dir("a"), "new")
+        self.server.finish_staged(self.job("a", 1, status="cancelled"))
+        self.assertFalse(self.server.staging_dir("a").exists())
+        self.assertFalse((self.root / "output" / "a").exists())
+
+    def test_a_whole_model_with_failed_checks_waits_to_be_looked_at(self):
+        self.model(self.root / "output" / "a", "old")
+        self.model(self.server.staging_dir("a"), "new")
+        (self.root / "work" / "a" / "validation.json").write_text(json.dumps({
+            "ok": False, "passed": 1, "failed": 1, "warned": 0,
+            "checks": [{"name": "fbx reimport", "passed": False, "severity": "error",
+                        "detail": "3 objects missing"}],
+        }))
+        job = self.job("a", 1)
+        self.server.finish_staged(job)
+        self.assertEqual(job.status, "failed")
+        review = self.server.pending_review("a")
+        self.assertEqual(review["reason"], "checks")
+        self.assertEqual(review["failed"], [{"name": "fbx reimport", "detail": "3 objects missing"}])
+        # Still the old model, until the user says otherwise.
+        self.assertEqual((self.root / "output" / "a" / "model.fbx").read_text(), "old")
+
+        self.assertIsNone(self.server.accept_review("a"))
+        self.assertEqual((self.root / "output" / "a" / "model.fbx").read_text(), "new")
+        self.assertIsNone(self.server.pending_review("a"))
+        self.assertNotIn("review", self.server.read_record(self.root / "output" / "a"))
+        self.assertEqual(len(list((self.root / "versies" / "a").iterdir())), 1)
+
+    def test_a_held_build_can_be_thrown_away(self):
+        staged = self.model(self.server.staging_dir("a"), "new")
+        (staged / self.server.BUILD_RECORD).write_text(json.dumps({"review": {"reason": "checks"}}))
+        self.assertIsNotNone(self.server.pending_review("a"))
+        self.assertIsNone(self.server.discard_review("a"))
+        self.assertFalse(staged.exists())
+        self.assertEqual(self.server.discard_review("a")[0], 404)
+
+    def test_an_older_build_can_be_put_back(self):
+        self.model(self.root / "output" / "a", "now", built="2026-03-01T12:00:00+00:00")
+        self.model(self.root / "versies" / "a" / "2026-02-01_1200", "then")
+        self.assertIsNone(self.server.restore_version("a", "2026-02-01_1200"))
+        self.assertEqual((self.root / "output" / "a" / "model.fbx").read_text(), "then")
+        kept = {p.name: (p / "model.fbx").read_text()
+                for p in (self.root / "versies" / "a").iterdir()}
+        self.assertEqual(list(kept.values()), ["now"])
+        self.assertTrue(next(iter(kept)).startswith("2026-03-01_"))
+
+    def test_versions_are_listed_newest_first_with_their_size(self):
+        self.model(self.root / "output" / "a", "now", built="2026-03-01T12:00:00+00:00")
+        self.model(self.root / "versies" / "a" / "2026-01-01_1200", "x")
+        self.model(self.root / "versies" / "a" / "2026-02-01_1200", "y")
+        listed = self.server.list_versions("a")
+        self.assertEqual([v["id"] for v in listed["versions"]], ["2026-02-01_1200", "2026-01-01_1200"])
+        self.assertEqual(listed["current"]["built"], "2026-03-01T12:00:00+00:00")
+        self.assertIn("size_mb", listed["current"])
+        self.assertEqual(listed["keep"], 3)
+
+    def test_a_kept_version_without_a_record_is_dated_by_its_folder(self):
+        from datetime import datetime
+
+        self.model(self.root / "versies" / "a" / "2026-01-05_0930", "x")
+        listed = self.server.list_versions("a")["versions"][0]
+        local = datetime.fromisoformat(listed["built"]).astimezone()
+        self.assertEqual(local.strftime("%Y-%m-%d %H:%M"), "2026-01-05 09:30")
+
+    def test_the_checks_shown_are_those_of_the_build_in_output(self):
+        out = self.model(self.root / "output" / "a", "now")
+        (out / self.server.BUILD_RECORD).write_text(json.dumps(
+            {"built": "2026-03-01T12:00:00+00:00", "validation": {"ok": True, "checks": []}}))
+        (self.root / "work" / "a").mkdir(parents=True)
+        (self.root / "work" / "a" / "validation.json").write_text(json.dumps({"ok": False}))
+        summary = self.server.area_summary("a")
+        self.assertTrue(summary["validation"]["ok"])
+        self.assertNotIn(self.server.BUILD_RECORD, [f["name"] for f in summary["files"]])
+
+    def test_names_and_versions_stay_inside_their_folders(self):
+        self.assertEqual(self.server.restore_version("a", "..")[0], 400)
+        self.assertEqual(self.server.restore_version("..", "x")[0], 400)
+        self.assertEqual(self.server.delete_version("a", "../../output")[0], 400)
+        self.assertEqual(self.server.open_folder("a", "..")[0], 400)
+        self.assertEqual(self.server.open_folder("a")[0], 404)
+        self.assertEqual(self.server.restore_version("a", "2026-01-01_1200")[0], 404)
+
+    def test_the_name_check_says_what_a_build_would_do(self):
+        self.assertFalse(self.server.name_check("a b")["ok"])
+        fresh = self.server.name_check("nieuw")
+        self.assertTrue(fresh["ok"])
+        self.assertFalse(fresh["exists"])
+        out = self.model(self.root / "output" / "a", "now")
+        (out / self.server.BUILD_RECORD).write_text(json.dumps({"title": "Maliebaan, Utrecht"}))
+        self.model(self.root / "versies" / "a" / "2026-01-01_1200", "x")
+        known = self.server.name_check("a")
+        self.assertTrue(known["exists"])
+        self.assertEqual(known["title"], "Maliebaan, Utrecht")
+        self.assertEqual(known["versions"], 1)
+
+    def test_a_model_from_before_records_keeps_its_settings_into_the_history(self):
+        """submit() notes what the model in output/ was built with before the
+        new run's config overwrites work/ui_config.json."""
+        self.model(self.root / "output" / "a", "old")
+        (self.root / "work" / "a").mkdir(parents=True)
+        (self.root / "work" / "a" / "ui_config.json").write_text(json.dumps({"style": "survey"}))
+        self.server.remember_current_build("a")
+        record = self.server.read_record(self.root / "output" / "a")
+        self.assertEqual(record["settings"], {"style": "survey"})
+
+    def test_deleting_a_place_removes_its_history_too(self):
+        self.model(self.root / "output" / "a", "now")
+        self.model(self.root / "versies" / "a" / "2026-01-01_1200", "x")
+        self.assertIsNone(self.server.delete_area("a"))
+        self.assertFalse((self.root / "versies" / "a").exists())
+
+
 class TestUIPage(unittest.TestCase):
     """The page is one file holding both the markup and the script that drives
     it, so an edit to either can move the two apart. Nothing here renders the
@@ -14824,15 +15088,19 @@ class TestUIPage(unittest.TestCase):
         previews -- and, for the layered style only, the ground layout, asked
         for so the grid and the ribcage can be built side by side. And two for
         street photos: adding your own, and whether Mapillary's may become
-        wall textures, which is a licence decision no default can make."""
+        wall textures, which is a licence decision no default can make. The
+        goal sets the others in one go, so most builds need only that."""
         self.assertNotIn('type="range"', self.html)
         controls = set(re.findall(r'<(?:input|select)[^>]*\bid="(\w+)"', self.html))
         groups = set(re.findall(r'<input type="radio" name="(\w+)"', self.html))
         # The model list's own search and style filter are not build
         # settings, and neither are the 3D view's search and wireframe choice.
         self.assertEqual(
-            (controls | groups) - {"modelStyle", "modelFilter", "viewerSearch", "wireMode"},
-            {"q", "size", "name", "style", "detail", "mesher", "preview", "collision",
+            # Outside the build form: finding models, the viewer, and the one-off
+        # setup ticked off on an area page.
+        (controls | groups) - {"modelStyle", "modelFilter", "viewerSearch", "wireMode",
+                               "setupBlender", "setupUnity"},
+            {"q", "size", "name", "goal", "style", "detail", "mesher", "preview", "collision",
              "photoInput", "mlyTextures"},
         )
 
@@ -14878,6 +15146,87 @@ class TestUIPage(unittest.TestCase):
             self.assertEqual(shown[style]["unticked"], unticked, style)
         sentences = re.search(r"const STYLE_PLAIN = \{(.*?)\n\};", self.html, re.S).group(1)
         self.assertEqual(set(re.findall(r"^\s*(\w+):", sentences, re.M)), set(STYLE_PRESETS))
+
+    def _js_table(self, name: str) -> str:
+        return re.search(rf"const {name} = [\[{{](.*?)\n[\]}}];", self.html, re.S).group(1)
+
+    def test_every_layer_has_a_dutch_name(self):
+        """The page is Dutch; a layer without an entry falls back to the
+        server's English label, which is how "Street details" got onto it."""
+        from src.sources import SOURCES
+
+        named = set(re.findall(r"(\w+): \"", self._js_table("SOURCE_NAME")))
+        missing = sorted(s.id for s in SOURCES if s.id not in named)
+        self.assertEqual(missing, [], f"layers without a Dutch name: {missing}")
+
+    def test_every_optional_layer_is_in_one_group(self):
+        """Grouped, the panel reads as five choices. A layer the groups forget
+        still shows, on its own under them, so this keeps the list tidy rather
+        than working: only the street photos, with their own key and licence,
+        are meant to stand alone."""
+        from src.sources import SOURCES
+
+        groups = re.findall(r"ids: \[([^\]]*)\]", self._js_table("SOURCE_GROUPS"))
+        placed = [i for ids in groups for i in re.findall(r'"(\w+)"', ids)]
+        self.assertEqual(len(placed), len(set(placed)), "a layer sits in two groups")
+        optional = {s.id for s in SOURCES if not s.required}
+        self.assertEqual(set(placed) - optional, set(), "a group names a layer that is not there")
+        self.assertEqual(optional - set(placed), {"mapillary"})
+
+    def test_every_stage_is_said_in_dutch(self):
+        """The progress line names the stage the pipeline printed. The page
+        says it in Dutch, keyed by the exact label, so a renamed stage shows
+        in English until the table follows: held equal here instead."""
+        from pathlib import Path
+
+        pipeline = (Path(__file__).resolve().parents[1] / "pipeline.py").read_text(encoding="utf-8")
+        printed = set()
+        for call in re.findall(r"with Stage\(\s*(.*?),\s*(?:next_step\(\)|total)", pipeline, re.S):
+            printed |= set(re.findall(r'"([^"]+)"', call))
+        self.assertGreater(len(printed), 15, "the stage labels are no longer found")
+        from ui import server
+
+        printed |= {server.PREVIEW_STAGE, "starting"}
+        said = set(re.findall(r'^\s*"([^"]+)": "', self._js_table("STAGE_NL"), re.M))
+        self.assertEqual(sorted(printed - said), [], "stages without Dutch")
+        self.assertEqual(sorted(said - printed), [], "Dutch for stages that no longer exist")
+
+    def test_every_check_is_said_in_dutch(self):
+        """A held build lists the checks that failed. Each one by a Dutch name;
+        the measurement after it stays the pipeline's own."""
+        from pathlib import Path
+
+        validate = (Path(__file__).resolve().parents[1] / "src" / "validate.py").read_text(encoding="utf-8")
+        names = set(re.findall(r'\.add\(\s*f?"([a-z_0-9{}]+)"', validate))
+        self.assertGreater(len(names), 80, "the check names are no longer found")
+        # bbox_{label} is the width and the height; output_{filename} is read
+        # by its own rule on the page.
+        names.discard("output_{filename}")
+        names.discard("bbox_{label}")
+        names |= {"bbox_width", "bbox_height"}
+        said = set(re.findall(r"^\s*(\w+): \"", self._js_table("CHECK_NL"), re.M))
+        self.assertEqual(sorted(names - said), [], "checks without Dutch")
+        self.assertEqual(sorted(said - names), [], "Dutch for checks that no longer exist")
+
+    def test_the_goals_name_real_settings(self):
+        """A goal that names a layer, style or detail level the server does not
+        have would never match what is on screen, and show Aangepast forever."""
+        from src.config import DETAIL_PRESETS, STYLE_PRESETS
+        from src.sources import SOURCES
+
+        body = self._js_table("GOALS")
+        self.assertEqual(set(re.findall(r"^  (\w+):\s*\{", body, re.M)), {"unity", "blender", "quick"})
+        options = set(re.findall(r'name="goal" value="(\w+)"', self.html))
+        self.assertEqual(options, {"unity", "blender", "quick", "custom"})
+        for style in re.findall(r'style: "(\w+)"', body):
+            self.assertIn(style, STYLE_PRESETS)
+        for detail in re.findall(r'detail: "(\w+)"', body):
+            self.assertIn(detail, DETAIL_PRESETS)
+        optional = {s.id for s in SOURCES if not s.required}
+        for ids in re.findall(r"(?:only|except): \[([^\]]*)\]", body):
+            for source_id in re.findall(r'"(\w+)"', ids):
+                self.assertIn(source_id, optional)
+
 
 
     def test_the_3d_view_is_there_and_starts_hidden(self):

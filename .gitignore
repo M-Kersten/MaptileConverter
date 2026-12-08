@@ -2,6 +2,8 @@
 # aerial rasters alone are tens of megabytes.
 map_pipeline/work/
 map_pipeline/output/
+# Older builds of each area, kept beside output/ (see ui/server.py).
+map_pipeline/versies/
 
 __pycache__/
 *.py[cod]

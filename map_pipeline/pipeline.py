@@ -866,7 +866,9 @@ def draw_walls_without_photos(buildings, config: PipelineConfig, work_dir: Path,
 
 def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     work_dir = config.work_dir(REPO_ROOT)
-    out_dir = config.out_dir(REPO_ROOT)
+    # The page builds into a folder of its own and moves it into output/ only
+    # when the run succeeds, so a failed run never leaves half a model there.
+    out_dir = Path(args.out) if getattr(args, "out", None) else config.out_dir(REPO_ROOT)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2190,6 +2192,11 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-preflight",
         action="store_true",
         help="do not check the data services are reachable before starting",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="write the model here instead of output/<name>/",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
