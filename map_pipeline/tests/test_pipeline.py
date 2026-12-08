@@ -1410,6 +1410,77 @@ class TestServiceFailures(unittest.TestCase):
         self.assertIn("buildings (3DBAG)", down[0])
 
 
+class TestOfflineBuilds(unittest.TestCase):
+    """`--offline` builds from what an earlier run downloaded, or stops."""
+
+    URL = "https://api.3dbag.nl/collections/pand/items"
+
+    def setUp(self):
+        import unittest.mock as mock
+
+        from src import http_util
+
+        self.http_util = http_util
+        self.addCleanup(http_util.keep_downloads, None)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.network = mock.patch.object(http_util.requests, "get").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def _serve(self, body: bytes):
+        import requests
+
+        response = requests.Response()
+        response.status_code = 200
+        response._content = body
+        self.network.return_value = response
+
+    def test_a_download_is_kept_and_read_back_offline(self):
+        http_util = self.http_util
+        self._serve(b'{"features": [1, 2]}')
+        http_util.keep_downloads(self.tmp)
+        http_util.get_with_retry(self.URL, params={"limit": 2}, description="3DBAG page 0")
+
+        self.network.reset_mock()
+        http_util.keep_downloads(self.tmp, offline=True)
+        response = http_util.get_with_retry(
+            self.URL, params={"limit": 2}, description="3DBAG page 0"
+        )
+        self.assertEqual(response.json(), {"features": [1, 2]})
+        self.network.assert_not_called()
+        # Another page of the same service is another download, not this one.
+        with self.assertRaises(SystemExit):
+            http_util.get_with_retry(
+                self.URL, params={"limit": 2, "offset": 2}, description="3DBAG page 0"
+            )
+
+    def test_a_missing_download_stops_the_build_and_names_the_file(self):
+        """A stage that carries on without its download online must not
+        offline: the model would quietly differ from the online one."""
+        from src.elevation import ensure_dsm
+
+        self.http_util.keep_downloads(self.tmp, offline=True)
+        with self.assertRaises(SystemExit) as caught:
+            ensure_dsm(
+                BBox(136500, 455700, 136900, 456100),
+                self.tmp,
+                wcs_url="https://service.pdok.nl/rws/ahn/wcs/v1_0",
+            )
+        message = str(caught.exception)
+        self.assertIn(str(self.tmp / "_downloads" / "AHN_WCS_GetCoverage"), message)
+        self.assertIn("without --offline", message)
+        self.network.assert_not_called()
+
+    def test_offline_never_asks_whether_a_service_answers(self):
+        """Offline, the 3DBAG probe must not send the buildings to the tiles,
+        whose downloads an online run through the API never kept."""
+        self.http_util.keep_downloads(self.tmp, offline=True)
+        ok, _ = self.http_util.check_reachable(self.URL)
+        self.assertTrue(ok)
+        self.network.assert_not_called()
+
+
 class TestShadowCasting(unittest.TestCase):
     """Shadows cast from the geometry the model already has.
 

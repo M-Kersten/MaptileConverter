@@ -2,12 +2,18 @@
 
 All three data sources are public services that occasionally rate-limit or time
 out. One retry helper with backoff keeps that handling in a single place.
+
+Every download also goes through here, so this is where a run keeps what it
+downloaded and where an offline run reads it back.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import requests
@@ -103,6 +109,47 @@ def extract_service_exception(payload: bytes) -> str:
     return " ".join(text.split())[:400]
 
 
+# Each response a run downloads is kept under its work directory, named for
+# the request. With `_offline` set, requests are answered from there and the
+# network is never touched, so a rebuild of an area gives the same model
+# without asking PDOK or 3DBAG anything.
+_downloads: Path | None = None
+_offline = False
+
+
+def keep_downloads(work_dir: Path | None, *, offline: bool = False) -> None:
+    """Keep every download under `work_dir`; with `offline`, read them back instead."""
+    global _downloads, _offline
+    _downloads = None if work_dir is None else Path(work_dir) / "_downloads"
+    _offline = offline and _downloads is not None
+
+
+def _kept_path(url: str, params: dict[str, Any] | None, description: str) -> Path | None:
+    if _downloads is None:
+        return None
+    full_url = requests.Request("GET", url, params=params).prepare().url or url
+    digest = hashlib.sha1(full_url.encode("utf-8")).hexdigest()[:16]
+    name = re.sub(r"[^A-Za-z0-9]+", "_", description).strip("_")[:60]
+    return _downloads / f"{name}-{digest}"
+
+
+def _read_kept(path: Path, description: str) -> requests.Response:
+    if not path.is_file():
+        # SystemExit rather than ServiceError: several stages carry on with
+        # less when a download fails (no surface model, no road network, a
+        # drawn wall instead of a photo), and an offline build doing that
+        # would quietly differ from the online build it is meant to repeat.
+        raise SystemExit(
+            f"--offline: {path} is missing ({description}). "
+            "Run once without --offline to download it."
+        )
+    response = requests.Response()
+    response.status_code = 200
+    response._content = path.read_bytes()
+    response.encoding = "utf-8"
+    return response
+
+
 def get_with_retry(
     url: str,
     params: dict[str, Any] | None = None,
@@ -118,6 +165,10 @@ def get_with_retry(
     Retries on transport errors, on 5xx and 429, and — when `expect_binary` is
     set — on OGC exception documents returned under HTTP 200.
     """
+    kept = _kept_path(url, params, description)
+    if _offline:
+        return _read_kept(kept, description)
+
     http = session or requests
     delay = 2.0
     last_error: Exception | None = None
@@ -177,6 +228,13 @@ def get_with_retry(
                 # A service exception is a rejected request, not a flaky one.
                 raise ServiceError(f"{description} was refused: {message}")
             else:
+                if kept is not None:
+                    # Through a temporary name, so an interrupted run cannot
+                    # leave half a response for an offline run to trust.
+                    kept.parent.mkdir(parents=True, exist_ok=True)
+                    staging = kept.with_name(kept.name + ".part")
+                    staging.write_bytes(response.content)
+                    staging.replace(kept)
                 return response
 
         if attempt < max_retries:
@@ -205,6 +263,10 @@ def check_reachable(url: str, timeout: float = 8.0) -> tuple[bool, str]:
     404 or a 400, proves the host is up and answering, which is all the caller
     needs to know before committing to a long run.
     """
+    if _offline:
+        # The kept downloads stand in for the service. Whether the one a
+        # stage needs is there is found out when it is read.
+        return True, "offline"
     try:
         response = requests.get(
             url,
@@ -289,6 +351,7 @@ __all__ = [
     "get_with_retry",
     "host_of",
     "is_unreachable",
+    "keep_downloads",
     "looks_like_xml",
     "preflight",
     "probe_targets",

@@ -63,7 +63,7 @@ from src.export import (  # noqa: E402
     write_metadata,
     write_scene_description,
 )
-from src.http_util import host_of, probe_targets  # noqa: E402
+from src.http_util import host_of, keep_downloads, probe_targets  # noqa: E402
 from src.sources import (  # noqa: E402
     BY_ID,
     down_sources,
@@ -544,7 +544,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     active = enabled_sources(config.as_dict())
     LOG.info("sources: %s", ", ".join(source.label for source in active))
 
-    if not args.skip_preflight:
+    if not args.skip_preflight and not args.offline:
         # Cheaper to ask now than to find out at stage five. Only the sources
         # this run actually uses are checked, and only once per host.
         LOG.info("checking the services this run needs")
@@ -632,6 +632,8 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         # Cache BGT responses under this run, so a re-run over the same area
         # starts without waiting on the slowest service it uses.
         bgt_cache(work_dir)
+        # Keep every download, so a later --offline run can build from them.
+        keep_downloads(work_dir, offline=args.offline)
         terrain = build_terrain(config.bbox, work_dir, terrain_cfg=config.terrain)
 
     with Stage("aerial imagery (PDOK)", next_step(), total):
@@ -1230,6 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-preflight",
         action="store_true",
         help="do not check the data services are reachable before starting",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="build from what an earlier run downloaded into work/<area>/, "
+        "without the network; implies --skip-preflight",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
