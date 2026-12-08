@@ -44,6 +44,15 @@ it and the platform 0.96 m, which is where the survey has the old platforms.
 A platform with no train track at grade along it is left out and counted:
 one beside a tram or metro track is built to another height, and one on a
 viaduct stands on a deck this stage does not know.
+
+**Numbers and stops** come from OpenStreetMap, which the BGT has neither of.
+A ``railway=platform`` drawn over a BGT outline gives it its number, the
+track it serves (``ref=1a``): the platform is named ``Perron_1a``, or
+``Perron_2_3`` for an island between two tracks, and keeps ``Perron_01`` and
+so on where nobody mapped one. A ``railway=stop`` node is where on the track
+a train stops. `station_layout` writes them to ``station.json`` with the
+track through each stop as drawn, from one side of the area to the other: a
+path for a train to run along, and where to halt on it.
 """
 
 from __future__ import annotations
@@ -104,6 +113,18 @@ RAMP_M = 40.0
 SURVEY_STEP_M = 1.0
 SURVEY_R_M = 3.0
 SURVEY_GAP_M = 15.0
+# OpenStreetMap's platforms belong to the outline they cover this share of,
+# or run this far along; a stop or a station counts this far from a platform.
+OSM_MATCH_SHARE = 0.3
+OSM_MATCH_M = 3.0
+STOP_REACH_M = 8.0
+STATION_REACH_M = 300.0
+# A track joins the next where their ends are this close and turn no more
+# than this: through a switch, the line that runs on straightest.
+JOIN_M = 1.0
+JOIN_ANGLE_DEG = 25.0
+# The path a train runs along is written at this spacing.
+PATH_STEP_M = 2.0
 
 
 class _Tracks:
@@ -315,6 +336,11 @@ class StationPlan:
     survey_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     survey_z: np.ndarray = field(default_factory=lambda: np.zeros(0))
     survey: object = None  # the DTM sampler, for the checks
+    # From OpenStreetMap: each outline's numbers (the tracks it serves), the
+    # points trains stop at, (ref, x, y), and the station's name and code.
+    refs: list = field(default_factory=list)
+    stops: list = field(default_factory=list)
+    station: dict = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.outlines)
@@ -380,18 +406,109 @@ class StationPlan:
         return ground
 
 
+def _natural(ref: str):
+    """1a, 1b, 2, 10 in that order."""
+    import re
+
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", ref.lower())]
+
+
+def _refs_of(tags: dict) -> list[str]:
+    raw = str(tags.get("ref") or tags.get("local_ref") or "")
+    return [r.strip() for r in raw.replace(",", ";").split(";") if r.strip()]
+
+
+def _osm_shape(feature):
+    import shapely
+
+    xy = np.asarray(feature.xy, dtype=np.float64)
+    if feature.closed and len(xy) >= 4:
+        polygon = shapely.make_valid(shapely.Polygon(xy))
+        if polygon.area > 0:
+            return polygon
+    return shapely.LineString(xy) if len(xy) >= 2 else shapely.Point(xy[0])
+
+
+def _number_outlines(outlines: list, osm) -> list[list[str]]:
+    """Each outline's numbers: the refs of OpenStreetMap's platforms over it.
+
+    A mapped platform belongs to the outline it overlaps most, by area (an
+    area drawn over it) or by length within `OSM_MATCH_M` (a line along it);
+    it has to cover `OSM_MATCH_SHARE` of the smaller of the two, or run
+    `OSM_MATCH_M` metres of the outline, so a neighbour's corner does not
+    count."""
+    refs: list[list[str]] = [[] for _ in outlines]
+    if osm is None or not outlines:
+        return refs
+    for feature in osm.of_kind("rail_platform"):
+        numbers = _refs_of(feature.tags)
+        if not numbers:
+            continue
+        shape = _osm_shape(feature)
+        best, best_score = -1, 0.0
+        for k, outline in enumerate(outlines):
+            if shape.geom_type == "Polygon" or shape.geom_type == "MultiPolygon":
+                share = shape.intersection(outline).area / max(min(shape.area, outline.area), 1e-9)
+                score = share if share >= OSM_MATCH_SHARE else 0.0
+            else:
+                run = shape.intersection(outline.buffer(OSM_MATCH_M)).length
+                score = run / max(shape.length, 1e-9) if run >= OSM_MATCH_M else 0.0
+            if score > best_score:
+                best, best_score = k, score
+        if best >= 0:
+            refs[best].extend(r for r in numbers if r not in refs[best])
+    return [sorted(r, key=_natural) for r in refs]
+
+
+def _osm_stops(osm, outlines: list) -> list[tuple[str, float, float]]:
+    """Where trains stop, near a platform: (ref, x, y)."""
+    import shapely
+
+    if osm is None or not outlines:
+        return []
+    zone = shapely.union_all(np.array(outlines, dtype=object))
+    out = []
+    for feature in osm.of_kind("rail_stop"):
+        x, y = (float(v) for v in feature.centroid)
+        if shapely.distance(shapely.Point(x, y), zone) > STOP_REACH_M:
+            continue
+        numbers = _refs_of(feature.tags)
+        out.append((numbers[0] if numbers else "", x, y))
+    return sorted(out, key=lambda s: (_natural(s[0]), s[1], s[2]))
+
+
+def _osm_station(osm, outlines: list) -> dict:
+    """The nearest station's name and code, within `STATION_REACH_M`."""
+    import shapely
+
+    if osm is None or not outlines:
+        return {}
+    zone = shapely.union_all(np.array(outlines, dtype=object))
+    best, best_d = {}, STATION_REACH_M
+    for feature in osm.of_kind("rail_station"):
+        x, y = (float(v) for v in feature.centroid)
+        d = shapely.distance(shapely.Point(x, y), zone)
+        if d <= best_d and feature.tags.get("name"):
+            best_d = d
+            best = {"name": feature.tags["name"], "code": feature.tags.get("railway:ref")}
+    return best
+
+
 def plan_stations(
     bbox: BBox,
     rails,
     survey=None,
     *,
     fetch_kwargs: dict | None = None,
+    osm=None,
 ) -> StationPlan:
     """Which platforms have a train track along them, and the survey along
     the tracks near them, from the rails' centrelines before they are drawn.
 
     `survey(x, y)` reads the AHN DTM at its own half metre; without one the
-    plan has no profile and the rails lie on the ground as drawn.
+    plan has no profile and the rails lie on the ground as drawn. `osm` (an
+    `osm.OsmSet`) gives the platforms their numbers and the trains their
+    stops; without it they are numbered in turn and nobody stops.
     """
     import shapely
 
@@ -417,6 +534,11 @@ def plan_stations(
             plan.counts["skipped_no_train_track"] += 1
             continue
         plan.outlines.append(polygon)
+    plan.refs = _number_outlines(plan.outlines, osm)
+    plan.stops = _osm_stops(osm, plan.outlines)
+    plan.station = _osm_station(osm, plan.outlines)
+    plan.counts["numbered_from_osm"] = sum(1 for r in plan.refs if r)
+    plan.counts["stops_from_osm"] = len(plan.stops)
     if not plan.outlines or survey is None:
         return plan
 
@@ -442,6 +564,12 @@ class PlatformSet:
     tri_kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))
     tri_platform: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
     names: list[str] = field(default_factory=list)
+    # Each platform's numbers from OpenStreetMap, empty where none was mapped.
+    refs: list = field(default_factory=list)
+    # Each platform's outline and the stretches of it along a track, for
+    # `station_layout`.
+    outlines: list = field(default_factory=list)
+    edges: list = field(default_factory=list)
     # Points along every edge, the platform's top there and the rail top of
     # the track beside it: the checks hold the one to the other.
     edge_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
@@ -466,6 +594,40 @@ class PlatformSet:
     def stats(self) -> dict:
         return {"platforms": len(self.names), "above_rail_m": self.above_rail_m, **self.counts}
 
+    def top_at(self, x, y) -> np.ndarray:
+        """The platform's top over each point, NaN off every platform."""
+        import shapely
+
+        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
+        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
+        out = np.full(len(x), np.nan)
+        top = self.tris[self.tri_kind != SIDES] if len(self.tris) else np.zeros((0, 3, 3))
+        if not len(top) or not len(x):
+            return out
+        tree = shapely.STRtree(shapely.polygons(top[:, :, :2]))
+        point, tri = tree.query(shapely.points(np.column_stack([x, y])), predicate="intersects")
+        # One triangle per point: on a shared edge either gives the same height.
+        point, first = np.unique(point, return_index=True)
+        a, b, c = (top[tri[first], k] for k in range(3))
+        d1, d2 = b[:, :2] - a[:, :2], c[:, :2] - a[:, :2]
+        q = np.column_stack([x[point], y[point]]) - a[:, :2]
+        det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+        u = (q[:, 0] * d2[:, 1] - q[:, 1] * d2[:, 0]) / det
+        v = (d1[:, 0] * q[:, 1] - d1[:, 1] * q[:, 0]) / det
+        out[point] = a[:, 2] + u * (b[:, 2] - a[:, 2]) + v * (c[:, 2] - a[:, 2])
+        return out
+
+    def lift(self, xy: np.ndarray, ground_z: np.ndarray) -> tuple[np.ndarray, int]:
+        """What stands on a platform, set on its top: it was placed on the
+        survey before the platform was built, a metre down where the platform
+        is newer than the survey. The new heights, and how many moved."""
+        xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+        ground_z = np.asarray(ground_z, dtype=np.float64)
+        top = self.top_at(xy[:, 0], xy[:, 1])
+        on = np.isfinite(top)
+        moved = on & ~(np.abs(ground_z - top) <= 0.005)
+        return np.where(on, top, ground_z), int(moved.sum())
+
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
@@ -475,6 +637,7 @@ class PlatformSet:
             tri_platform=self.tri_platform.astype(np.int32),
             # Plain unicode arrays: Blender reads these without pickle.
             platform_names=np.array(self.names or [""], dtype=str),
+            platform_refs=np.array([";".join(r) for r in self.refs] or [""], dtype=str),
             kind_names=np.array([KIND_NAMES[k] for k in sorted(KIND_NAMES)], dtype=str),
         )
         LOG.info("wrote %s (%d platforms)", path, len(self.names))
@@ -665,13 +828,15 @@ def build_platforms(
     profile = PROFILES[KIND_TRAIN]
     bed_below_rail = profile.rail_height + profile.ballast_lift
 
-    plans = []
-    for polygon in plan.outlines:
+    plans, plan_refs = [], []
+    refs = plan.refs if len(plan.refs) == len(plan.outlines) else [[] for _ in plan.outlines]
+    for polygon, numbers in zip(plan.outlines, refs):
         edge, used = _edge(polygon, tracks)
         if edge is None:
             result.counts["skipped_no_train_track"] = result.counts.get("skipped_no_train_track", 0) + 1
             continue
         plans.append((polygon, edge, tracks.subset(used)))
+        plan_refs.append(list(numbers))
 
     # The ground first, everywhere: one platform's strip can lie under the
     # next one's ballast.
@@ -712,7 +877,7 @@ def build_platforms(
     edge_xy, edge_top, edge_rail = [], [], []
     track_top, track_survey = [], []
     area = edge_m = 0.0
-    for polygon, edge, own in plans:
+    for (polygon, edge, own), numbers in zip(plans, plan_refs):
         n = len(result.names)
 
         def top_at(xy, own=own):
@@ -745,7 +910,13 @@ def build_platforms(
                 chunks.append(tris)
                 kinds.append(np.full(len(tris), kind, dtype=np.int8))
                 owners.append(np.full(len(tris), n, dtype=np.int32))
-        result.names.append(f"Perron_{n + 1:02d}")
+        name = "Perron_" + ("_".join(numbers) if numbers else f"{n + 1:02d}")
+        if name in result.names:
+            name += f"_{sum(1 for other in result.names if other.startswith(name)) + 1}"
+        result.names.append(name)
+        result.refs.append(numbers)
+        result.outlines.append(polygon)
+        result.edges.append(edge)
         area += polygon.area
         edge_m += edge.length
         for line in shapely.get_parts(edge):
@@ -789,6 +960,226 @@ def build_platforms(
     return result
 
 
+def _ends(points: np.ndarray):
+    """A line's two ends, each with the way the line leaves it, outwards."""
+    def away(a, b):
+        d = a - b
+        return d / max(float(np.linalg.norm(d)), 1e-12)
+
+    return (points[0], away(points[0], points[1])), (points[-1], away(points[-1], points[-2]))
+
+
+def _chain(drawn: list, start: int) -> tuple[np.ndarray, np.ndarray]:
+    """The track through line `start`, joined to the line that runs on
+    straightest at each end, as far as the drawn lines go: points and the
+    rail top at each.
+
+    `drawn` is `RailSet.drawn` cut to the train lines: (index, points,
+    rail_top). A line is used once, so a loop ends where it closes."""
+    cos_limit = math.cos(math.radians(JOIN_ANGLE_DEG))
+    by_index = {index: (points, top) for index, points, top in drawn}
+    points, top = by_index[start]
+    path_xy, path_z = [np.asarray(points)], [np.asarray(top)]
+    used = {start}
+
+    def extend(xy: np.ndarray, forward: bool):
+        pieces_xy, pieces_z = [], []
+        end_xy = xy[-1] if forward else xy[0]
+        end_dir = _ends(xy)[1 if forward else 0][1]
+        while True:
+            best, best_cos = None, cos_limit
+            for index, (pts, z) in by_index.items():
+                if index in used:
+                    continue
+                for which, (point, leave) in enumerate(_ends(pts)):
+                    if np.linalg.norm(point - end_xy) > JOIN_M:
+                        continue
+                    # Joining here, the line runs on the opposite way it
+                    # leaves its end.
+                    c = float(np.dot(-leave, end_dir))
+                    if c > best_cos:
+                        best, best_cos = (index, which), c
+            if best is None:
+                break
+            index, which = best
+            pts, z = by_index[index]
+            pts, z = (pts, z) if which == 0 else (pts[::-1], z[::-1])
+            used.add(index)
+            pieces_xy.append(pts[1:])
+            pieces_z.append(z[1:])
+            end_xy, end_dir = pts[-1], _ends(pts)[1][1]
+        return pieces_xy, pieces_z
+
+    ahead_xy, ahead_z = extend(path_xy[0], True)
+    behind_xy, behind_z = extend(path_xy[0][::-1], True)
+    xy = np.concatenate([*(p[::-1] for p in reversed(behind_xy)), path_xy[0], *ahead_xy])
+    z = np.concatenate([*(q[::-1] for q in reversed(behind_z)), path_z[0], *ahead_z])
+    return xy, z
+
+
+def _resample(xy: np.ndarray, z: np.ndarray, step: float):
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))])
+    keep = np.concatenate([[True], np.diff(along) > 1e-6])
+    xy, z, along = xy[keep], z[keep], along[keep]
+    at = np.linspace(0.0, along[-1], max(2, int(math.ceil(along[-1] / step)) + 1))
+    return (
+        np.column_stack([np.interp(at, along, xy[:, 0]), np.interp(at, along, xy[:, 1])]),
+        np.interp(at, along, z),
+        at,
+    )
+
+
+def station_layout(platforms: PlatformSet, plan: StationPlan, rails) -> dict:
+    """Where a train runs through the station and where it stops.
+
+    One stop per OpenStreetMap ``railway=stop`` near a platform, or, where
+    nobody mapped one, one at the middle of every platform edge's track. Each
+    stop is on a path: the track through it as drawn (`RailSet.drawn`), joined
+    on across the area, with the rail top along it. Paths are shared by the
+    stops on the same track. Heights are NAP, positions RD.
+    """
+    import shapely
+
+    from .rails import KIND_TRAIN
+
+    out = {"station": dict(plan.station) if plan is not None else {}, "platforms": [], "tracks": [], "stops": []}
+    if not len(platforms) or rails is None or not rails.drawn:
+        return out
+    drawn = [d for d in rails.drawn if rails.lines[d[0]].kind == KIND_TRAIN]
+    if not drawn:
+        return out
+    lines = [shapely.LineString(points) for _, points, _ in drawn]
+    tree = shapely.STRtree(np.array(lines, dtype=object))
+
+    for name, numbers, polygon, edge in zip(platforms.names, platforms.refs, platforms.outlines, platforms.edges):
+        out["platforms"].append({
+            "name": name, "refs": list(numbers),
+            "rd_centre": [round(polygon.centroid.x, 3), round(polygon.centroid.y, 3)],
+            "area_m2": round(polygon.area, 1), "edge_m": round(edge.length, 1),
+        })
+
+    # The stops: OpenStreetMap's, else the middle of each edge.
+    stops = []
+    for ref, x, y in (plan.stops if plan is not None else []):
+        stops.append({"ref": ref, "xy": np.array([x, y]), "source": "openstreetmap"})
+    if not stops:
+        for name, numbers, edge in zip(platforms.names, platforms.refs, platforms.edges):
+            for part in shapely.get_parts(edge):
+                if part.length < 10.0:
+                    continue
+                mid = shapely.get_coordinates(part.interpolate(0.5, normalized=True))[0]
+                stops.append({"ref": numbers[0] if len(numbers) == 1 else "", "xy": mid,
+                              "source": "platform_middle", "platform": name})
+
+    paths = {}  # start line index -> track record
+    for stop in stops:
+        hit, dist = tree.query_nearest(shapely.Point(stop["xy"]), return_distance=True, all_matches=False)
+        if not len(hit) or dist[0] > STOP_REACH_M:
+            continue
+        k = int(hit[0])
+        index = drawn[k][0]
+        # A track already walked through this line: the same path.
+        track = next((rec for rec in paths.values() if index in rec["_lines"]), None)
+        if track is None:
+            xy, z = _chain(drawn, index)
+            xy, z, along = _resample(xy, z, PATH_STEP_M)
+            track = {"id": len(paths), "_lines": set(), "_line": shapely.LineString(xy), "_z": z,
+                     "_along": along, "rd": xy, "rail_top_nap": z}
+            # Which drawn lines the path runs along, so a second stop on
+            # it finds it.
+            for j, line in enumerate(lines):
+                if track["_line"].buffer(0.5).contains(line.interpolate(0.5, normalized=True)):
+                    track["_lines"].add(drawn[j][0])
+            track["_lines"].add(index)
+            paths[track["id"]] = track
+        along = float(track["_line"].project(shapely.Point(stop["xy"])))
+        on = shapely.get_coordinates(track["_line"].interpolate(along))[0]
+        ahead = shapely.get_coordinates(track["_line"].interpolate(min(along + 1.0, track["_line"].length)))[0]
+        behind = shapely.get_coordinates(track["_line"].interpolate(max(along - 1.0, 0.0)))[0]
+        d = ahead - behind
+        heading = (90.0 - math.degrees(math.atan2(d[1], d[0]))) % 360.0
+        # The platform this stop serves: its number, else the nearest.
+        platform, side = stop.get("platform"), None
+        if platform is None:
+            named = [n for n, numbers in zip(platforms.names, platforms.refs) if stop["ref"] in numbers]
+            if named:
+                platform = named[0]
+            else:
+                dists = [shapely.distance(shapely.Point(on), p) for p in platforms.outlines]
+                platform = platforms.names[int(np.argmin(dists))]
+        polygon = platforms.outlines[platforms.names.index(platform)]
+        # Which side the platform is on, facing along the path.
+        to_platform = shapely.get_coordinates(shapely.shortest_line(polygon, shapely.Point(on)))[0] - on
+        cross = d[0] * to_platform[1] - d[1] * to_platform[0]
+        side = "left" if cross > 0 else "right"
+        out["stops"].append({
+            "ref": stop["ref"] or None, "platform": platform, "track": track["id"],
+            "along_m": round(along, 2),
+            "rd": [round(float(on[0]), 3), round(float(on[1]), 3)],
+            "rail_top_nap": round(float(np.interp(along, track["_along"], track["_z"])), 3),
+            "heading_deg": round(heading, 1), "platform_side": side, "source": stop["source"],
+        })
+
+    for track in sorted(paths.values(), key=lambda r: r["id"]):
+        refs = sorted({s["ref"] for s in out["stops"] if s["track"] == track["id"] and s["ref"]}, key=_natural)
+        out["tracks"].append({
+            "id": track["id"], "refs": refs, "length_m": round(float(track["_along"][-1]), 1),
+            "rd": track["rd"], "rail_top_nap": track["rail_top_nap"],
+        })
+    return out
+
+
+def write_station_list(layout: dict, geo, out_dir: Path, filename: str = "station.json") -> Path | None:
+    """`station_layout` for an engine: the platforms, the paths a train runs
+    along and the stops on them. Same frame and conventions as ``signs.json``."""
+    import json
+
+    if not layout.get("platforms"):
+        return None
+
+    def local(x, y):
+        lx, lz = geo.rd_to_local(x, y)
+        return {"x": round(float(lx), 3), "z": round(float(lz), 3)}
+
+    tracks = []
+    for track in layout["tracks"]:
+        xy = np.asarray(track["rd"], dtype=np.float64)
+        lx, lz = geo.rd_to_local(xy[:, 0], xy[:, 1])
+        tracks.append({
+            "id": track["id"], "refs": track["refs"], "length_m": track["length_m"],
+            "step_m": PATH_STEP_M,
+            "rd": [[round(float(x), 3), round(float(y), 3)] for x, y in xy],
+            "local": [[round(float(x), 3), round(float(z), 3)] for x, z in zip(lx, lz)],
+            "rail_top_nap": [round(float(v), 3) for v in track["rail_top_nap"]],
+        })
+    payload = {
+        "crs": "EPSG:28992",
+        "note": (
+            "local.x / local.z are metres in the model frame; heights are NAP, subtract "
+            "metadata.ground_z_offset_nap for local Y. A track is the path a train runs "
+            "along, its points every step_m with the rail top at each; a stop is a point on "
+            "one, along_m from its first point. heading_deg is the direction of increasing "
+            "along_m as a Unity Y rotation (clockwise from north); platform_side is the "
+            "platform's side, facing that way."
+        ),
+        "source": (
+            "Platforms and tracks from the BGT (PDOK); platform numbers, stops and the "
+            "station's name from OpenStreetMap (ODbL), where mapped."
+        ),
+        "station": layout.get("station") or {},
+        "platforms": [
+            {**p, "local_centre": local(*p["rd_centre"])} for p in layout["platforms"]
+        ],
+        "tracks": tracks,
+        "stops": [{**s, "local": local(*s["rd"])} for s in layout["stops"]],
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / filename
+    path.write_text(json.dumps(payload, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    LOG.info("wrote %s (%d tracks, %d stops)", path, len(tracks), len(payload["stops"]))
+    return path
+
+
 def save_platforms(platforms: PlatformSet, path: Path) -> Path:
     return platforms.save(path)
 
@@ -797,6 +1188,8 @@ __all__ = [
     "ABOVE_RAIL_M",
     "KIND_NAMES",
     "PlatformSet",
+    "station_layout",
+    "write_station_list",
     "StationPlan",
     "build_platforms",
     "fetch_outlines",

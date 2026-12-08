@@ -118,6 +118,8 @@ from src.platforms import (  # noqa: E402
     build_platforms,
     plan_stations,
     save_platforms,
+    station_layout,
+    write_station_list,
 )
 from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
 from src.structures import deck_outlines, fill_approaches  # noqa: E402
@@ -1761,6 +1763,22 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # ground's squares the platform's bump spills into the bed.
                 # So the platforms are found before the track is drawn.
                 survey_dtm = work_dir / "ahn_dtm.tif"
+                # OpenStreetMap numbers the platforms and says where trains
+                # stop: the street details' download where there was one.
+                station_osm = osm
+                if station_osm is None and config.rails.get("osm", True):
+                    from src.osm import fetch_osm
+
+                    try:
+                        station_osm = fetch_osm(
+                            config.bbox, cache_dir=work_dir / "_osm",
+                            api_url=str(config.furniture["osm_url"]),
+                        )
+                    except Exception as exc:  # noqa: BLE001 - a soft source
+                        LOG.warning(
+                            "OpenStreetMap could not be read (%s); the platforms are "
+                            "numbered in turn and no stops are known", exc,
+                        )
                 station = plan_stations(
                     config.bbox,
                     rails,
@@ -1771,6 +1789,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                         "max_retries": int(config.rails.get("max_retries", 4)),
                         "max_pages": int(config.rails.get("max_pages", 200)),
                     },
+                    osm=station_osm if config.rails.get("osm", True) else None,
                 )
                 if len(station) and len(station.survey_z):
                     station_ground = station.ground_at(terrain.surface)
@@ -1802,6 +1821,17 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             )
             if len(platforms):
                 save_platforms(platforms, work_dir / "platforms.npz")
+                # Where a train runs through the station and stops, for an
+                # engine to run one.
+                write_station_list(station_layout(platforms, station, rails), config.geo, out_dir)
+                if len(furniture):
+                    # Benches, bins and lamps were placed on the survey before
+                    # the platform was built: on its top now.
+                    lifted, moved = platforms.lift(furniture.xy, furniture.ground_z_nap)
+                    platforms.counts["furniture_set_on_the_top"] = moved
+                    if moved:
+                        furniture.ground_z_nap = lifted
+                        save_furniture(furniture, work_dir / "furniture.npz")
                 if ground_layers is not None:
                     ground_layers.save(work_dir)
                 terrain.save(work_dir)
@@ -2076,7 +2106,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             report, vehicles if want_vehicles else None, config.bbox, surfaces
         )
         check_rails(report, rails if want_rails else None, terrain)
-        check_platforms(report, platforms if want_platforms else None, terrain)
+        check_platforms(
+            report, platforms if want_platforms else None, terrain,
+            furniture=furniture if want_furniture else None,
+        )
         check_structures(
             report, structures if want_structures else None, terrain
         )

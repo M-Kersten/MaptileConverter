@@ -13,7 +13,11 @@ steps up to a church door. OpenStreetMap volunteers map exactly that:
 * ``highway=steps`` are flights of steps, with their direction;
 * benches, bins, bicycle parking, bollards, street lamps, fountains and
   planters fill in where a smaller municipality never registered its own
-  street furniture in the BGT, which its optional "plus" layer allows.
+  street furniture in the BGT, which its optional "plus" layer allows;
+* at a station, ``railway=platform`` gives a platform its number (``ref``,
+  the track it serves: ``1a``), ``railway=stop`` the point on the track a
+  train stops at, and ``railway=station`` the station's name. The signals,
+  buffer stops and level crossings come along for whatever draws them.
 
 The data comes from the main OSM API in small tiles, each cached, and only
 once per area: the API is a shared, volunteer-run service whose usage policy
@@ -43,7 +47,7 @@ API_URL = "https://api.openstreetmap.org/api/0.6/map"
 # city centre stays well under the API's 50,000-node limit.
 TILE_DEG = 0.004
 # Bumped when what a cached tile keeps changes.
-CACHE_VERSION = "osm6"
+CACHE_VERSION = "osm7"
 ATTRIBUTION = "© OpenStreetMap contributors (ODbL). https://www.openstreetmap.org/copyright"
 
 
@@ -113,6 +117,21 @@ def classify(tags: dict, closed: bool) -> str | None:
         return "hydrant"
     if amenity in ("post_box", "vending_machine", "parcel_locker"):
         return "box"
+    railway = tags.get("railway")
+    if railway == "platform":
+        return "rail_platform"
+    if railway == "stop" or (
+        tags.get("public_transport") == "stop_position" and tags.get("train") == "yes"
+    ):
+        return "rail_stop"
+    if railway in ("station", "halt"):
+        return "rail_station"
+    if railway == "signal":
+        return "rail_signal"
+    if railway == "buffer_stop":
+        return "buffer_stop"
+    if railway == "level_crossing":
+        return "level_crossing"
     return None
 
 

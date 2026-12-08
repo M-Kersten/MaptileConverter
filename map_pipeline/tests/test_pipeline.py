@@ -6532,7 +6532,7 @@ class TestPlatforms(unittest.TestCase):
 
         return survey
 
-    def _build(self, *, survey=True, hole=False, profile=True, **kwargs):
+    def _build(self, *, survey=True, hole=False, profile=True, osm=None, **kwargs):
         from types import SimpleNamespace
         from unittest import mock
 
@@ -6581,7 +6581,9 @@ class TestPlatforms(unittest.TestCase):
             return features, SimpleNamespace()
 
         with mock.patch.object(platforms, "fetch_current", fetch):
-            plan = platforms.plan_stations(bbox, rails, self._survey(hole) if survey else None)
+            plan = platforms.plan_stations(
+                bbox, rails, self._survey(hole) if survey else None, osm=osm,
+            )
         ground_at = plan.ground_at(terrain.surface) if profile and len(plan.survey_z) else None
         # The rails stage, on the ground as it stands.
         build_track_geometry(rails, terrain.surface, step_m=4.0, ground_at=ground_at)
@@ -6828,6 +6830,163 @@ class TestPlatforms(unittest.TestCase):
         self.assertEqual(len(plan), 0)
         built = platforms.build_platforms(plan, RailSet(), terrain=None)
         self.assertEqual(len(built), 0)
+
+    @staticmethod
+    def _osm(*features):
+        from src.osm import OsmFeature, OsmSet
+
+        return OsmSet(features=[
+            OsmFeature(f"n{k}", kind, tags, np.asarray(xy, dtype=np.float64), closed)
+            for k, (kind, tags, xy, closed) in enumerate(features)
+        ])
+
+    def _station_osm(self):
+        ring = [[22.0, 22.0], [78.0, 22.0], [78.0, 29.0], [22.0, 29.0], [22.0, 22.0]]
+        return self._osm(
+            ("rail_platform", {"railway": "platform", "ref": "1a"}, ring, True),
+            # Over the tram's platform, which is not built: no number for it.
+            ("rail_platform", {"railway": "platform", "ref": "9"},
+             [[31, 62], [59, 62], [59, 63], [31, 63], [31, 62]], True),
+            ("rail_stop", {"railway": "stop", "ref": "1a"}, [[40.0, 20.0]], False),
+            ("rail_station", {"railway": "station", "name": "Teststad", "railway:ref": "Tst"},
+             [[50.0, 40.0]], False),
+        )
+
+    def test_the_platforms_take_their_numbers_from_openstreetmap(self):
+        built, _ = self._build(osm=self._station_osm())
+        self.assertEqual(built.names, ["Perron_1a"])
+        self.assertEqual(built.refs, [["1a"]])
+        self.assertEqual(self.plan.station, {"name": "Teststad", "code": "Tst"})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = built.save(Path(tmp) / "platforms.npz")
+            with np.load(path) as data:
+                self.assertEqual([str(r) for r in data["platform_refs"]], ["1a"])
+
+    def test_an_island_takes_both_numbers_in_order(self):
+        from src.platforms import _number_outlines
+
+        import shapely
+
+        outline = shapely.box(0.0, 0.0, 100.0, 8.0)
+        osm = self._osm(
+            ("rail_platform", {"railway": "platform", "ref": "10;2"},
+             [[1, 1], [99, 1], [99, 7], [1, 7], [1, 1]], True),
+            # A line along it counts as much as an area over it.
+            ("rail_platform", {"railway": "platform", "ref": "1b"}, [[5, 4], [90, 4]], False),
+            # A neighbour's corner does not.
+            ("rail_platform", {"railway": "platform", "ref": "7"},
+             [[98, 7], [140, 7], [140, 20], [98, 20], [98, 7]], True),
+        )
+        self.assertEqual(_number_outlines([outline], osm), [["1b", "2", "10"]])
+
+    def test_a_platform_nobody_numbered_is_numbered_in_turn(self):
+        built, _ = self._build()
+        self.assertEqual(built.names, ["Perron_01"])
+        self.assertEqual(built.refs, [[]])
+
+    def test_the_train_stops_where_openstreetmap_says_on_the_track_as_drawn(self):
+        from src.platforms import station_layout
+
+        built, _ = self._build(osm=self._station_osm())
+        layout = station_layout(built, self.plan, self.rails)
+        self.assertEqual(len(layout["stops"]), 1)
+        stop = layout["stops"][0]
+        self.assertEqual((stop["ref"], stop["platform"], stop["source"]), ("1a", "Perron_1a", "openstreetmap"))
+        self.assertAlmostEqual(stop["along_m"], 40.0, delta=0.01)
+        np.testing.assert_allclose(stop["rd"], [40.0, 20.0], atol=1e-6)
+        # On the rail top as drawn, east along the track, the platform on the left.
+        self.assertAlmostEqual(stop["rail_top_nap"], float(self._rail_top(40.0)), delta=self.PROFILE_TOL)
+        self.assertEqual(stop["heading_deg"], 90.0)
+        self.assertEqual(stop["platform_side"], "left")
+        track = layout["tracks"][stop["track"]]
+        self.assertEqual(track["refs"], ["1a"])
+        self.assertAlmostEqual(track["length_m"], 100.0, places=3)
+        # Every 2 m, the rail top as drawn, which a train's wheels run on.
+        self.assertEqual(len(track["rd"]), 51)
+        heads = self._drawn_rail_tops(0.0, 100.0)
+        for (x, _), z in zip(track["rd"], track["rail_top_nap"]):
+            near = np.abs(heads[:, 0] - x) <= 2.01
+            self.assertLessEqual(heads[near, 2].min() - 1e-6, z)
+            self.assertLessEqual(z, heads[near, 2].max() + 1e-6)
+
+    def test_without_a_mapped_stop_the_train_stops_mid_platform(self):
+        from src.platforms import station_layout
+
+        built, _ = self._build()
+        layout = station_layout(built, self.plan, self.rails)
+        self.assertEqual(len(layout["stops"]), 1)
+        stop = layout["stops"][0]
+        self.assertEqual((stop["platform"], stop["source"]), ("Perron_01", "platform_middle"))
+        self.assertAlmostEqual(stop["along_m"], 50.0, delta=0.5)
+
+    def test_the_path_runs_on_through_the_straightest_switch(self):
+        from src.platforms import _chain
+
+        straight = np.array([[0.0, 0.0], [50.0, 0.0]])
+        drawn = [
+            (0, straight, np.zeros(2)),
+            # Drawn the other way round: turned to run on.
+            (1, np.array([[100.0, 0.0], [50.0, 0.0]]), np.ones(2)),
+            # A branch 31 degrees off: not taken.
+            (2, np.array([[50.0, 0.0], [100.0, 30.0]]), np.full(2, 5.0)),
+            # Behind the start.
+            (3, np.array([[-40.0, 3.0], [0.0, 0.0]]), np.full(2, -1.0)),
+        ]
+        xy, z = _chain(drawn, 0)
+        np.testing.assert_allclose(xy, [[-40.0, 3.0], [0.0, 0.0], [50.0, 0.0], [100.0, 0.0]])
+        np.testing.assert_allclose(z, [-1.0, 0.0, 0.0, 1.0])
+
+    def test_the_station_list_is_written_in_the_model_frame(self):
+        import json
+
+        from src.geo import BBox, GeoContext
+        from src.platforms import station_layout, write_station_list
+
+        built, _ = self._build(osm=self._station_osm())
+        geo = GeoContext.from_bbox(BBox(0.0, 0.0, 100.0, 100.0))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_station_list(station_layout(built, self.plan, self.rails), geo, Path(tmp))
+            data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["station"]["name"], "Teststad")
+        self.assertEqual(data["platforms"][0]["name"], "Perron_1a")
+        self.assertEqual(data["stops"][0]["local"], {"x": -10.0, "z": -30.0})
+        self.assertEqual(data["tracks"][0]["local"][0], [-50.0, -30.0])
+        self.assertEqual(len(data["tracks"][0]["local"]), len(data["tracks"][0]["rail_top_nap"]))
+
+    def test_openstreetmap_railway_tags_are_read(self):
+        from src.osm import classify
+
+        self.assertEqual(classify({"railway": "platform", "ref": "1a"}, True), "rail_platform")
+        self.assertEqual(classify({"railway": "stop", "ref": "1a"}, False), "rail_stop")
+        self.assertEqual(classify({"public_transport": "stop_position", "train": "yes"}, False), "rail_stop")
+        # A bus stop's stop position is not a train's.
+        self.assertIsNone(classify({"public_transport": "stop_position", "bus": "yes"}, False))
+        self.assertEqual(classify({"railway": "station", "name": "X"}, False), "rail_station")
+
+    def test_what_stands_on_a_platform_is_set_on_its_top(self):
+        from src.furniture import FurnitureSet
+        from src.validate import CheckReport, check_platforms
+
+        built, terrain = self._build()
+        xy = np.array([[50.0, 26.0], [30.0, 25.0], [50.0, 40.0]])
+        # Placed on the survey before the platform was built: one under its
+        # top, one level with it, one on the forecourt behind it.
+        ground = np.array([10.5, float(self._rail_top(30.0)) + 0.76, 10.1])
+        lifted, moved = built.lift(xy, ground)
+        self.assertEqual(moved, 1)
+        np.testing.assert_allclose(lifted[:2], self._rail_top(xy[:2, 0]) + 0.76, atol=self.PROFILE_TOL)
+        self.assertEqual(lifted[2], 10.1)
+        np.testing.assert_allclose(built.top_at([50.0, 50.0], [26.0, 40.0])[:1], lifted[:1])
+        self.assertTrue(np.isnan(built.top_at([50.0], [40.0])[0]))
+
+        def verdict(z):
+            report = CheckReport()
+            things = FurnitureSet(xy=xy, ground_z_nap=z, kind=np.zeros(len(xy), dtype=np.int32))
+            check_platforms(report, built, terrain, furniture=things)
+            return {c.name: c for c in report.checks}["furniture_on_platforms"].passed
+
+        self.assertTrue(verdict(lifted))
+        self.assertFalse(verdict(ground))
 
 
 class TestVehiclePlacement(unittest.TestCase):

@@ -601,6 +601,7 @@ Other knobs worth knowing:
 | `rails.step_m` | `4.0` | How far apart points along a track may get before the ground under it stops being followed. |
 | `rails.platforms` | `true` | Station platforms from BGT `kunstwerkdeel` type `perron`, built up to the rail beside them. See [Station platforms](#station-platforms). |
 | `rails.platform_above_rail_m` | `0.76` | How far a platform's top stands over the top of the rail: the Dutch standard. |
+| `rails.osm` | `true` | Platform numbers and where trains stop from OpenStreetMap, written with the track through each stop to `station.json`. |
 | `structures.bridges` | `true` | Bridge decks and piers from BGT `overbruggingsdeel`, heights read off the AHN surface model. |
 | `structures.deck_thickness_m` | `0.8` | From a deck's top to its underside, edge beam included. The surface model sees only the top, so this is chosen. `0` is the old flat sheet. |
 | `structures.tunnels` | `true` | Tunnels from BGT `tunneldeel`: mouths read from the survey, the floor drawn between them. |
@@ -2727,13 +2728,35 @@ are within 2 cm of the survey's platforms at the median; and over the tunnel
 the rail heads run 45.64 to 45.96 m NAP where they dipped by 2 m, and the
 platform tops 46.61 to 46.88 m where they ran from 44.61 to 47.37.
 
+**Numbers, stops and `station.json`.** The BGT has neither a platform's
+number nor where a train stops; OpenStreetMap usually has both, and
+`rails.osm` reads them (from the same cached tiles as the street details).
+
+- A `railway=platform` over a BGT outline gives it its number, the track it
+  serves: it covers 30% of the smaller of the two, or runs 3 m along it. The
+  object is `Perron_1a`, `Perron_2_10` for an island between tracks 2 and 10,
+  and carries `platform_ref` (`1a`, `2;10`), which the viewer shows as
+  "spoor". Where nobody mapped one it stays `Perron_01` and so on. Over
+  Oldenzaal the three are 1a, 1b and 2.
+- `output/<name>/station.json` is for an engine that runs a train. A *stop*
+  is a `railway=stop` within 8 m of a platform, or, where none is mapped, the
+  middle of each platform edge. A *track* is the path through a stop: the
+  drawn train track it lies on, joined at each end to the track that runs on
+  straightest (within 25°, ends within 1 m), out to the edge of the area,
+  every 2 m with the rail top as drawn. Each stop has its distance along its
+  track, its rail top, the heading of increasing distance as a Unity Y
+  rotation, and which side the platform is on. Same frame and conventions
+  as `signs.json`: RD, `local.x`/`local.z`, heights NAP.
+- What was placed on the survey before the platform was built (benches,
+  bins, lamps) is set on its top; the check `furniture_on_platforms` holds
+  it there. Over Oldenzaal four of nine stood 0.4 to 0.9 m into a platform.
+
 What is not done yet:
 
-- Over the tunnel stairs the ballast spans the cut between the tracks, and the
-  platform's side runs down into it: the stairs themselves are not built.
-- What stands on a platform (lamps, benches, the canopy's columns) was placed
-  on the survey before the platform was built.
-- The platforms have no numbers, stairs or ramps.
+- The stairs and ramps from the platforms down into the passenger tunnel are
+  not built: over them the ballast spans the cut, and the platform's side
+  runs down into it.
+- Signs and canopies on a platform keep the heights they were drawn at.
 
 ## Cars and boats
 

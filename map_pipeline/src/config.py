@@ -618,6 +618,10 @@ DEFAULTS: dict[str, Any] = {
         # Dutch standard. See src/platforms.py.
         "platforms": True,
         "platform_above_rail_m": 0.76,
+        # Platform numbers (railway=platform ref) and where trains stop
+        # (railway=stop) from OpenStreetMap, written with the track through
+        # each stop to output/<name>/station.json.
+        "osm": True,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,

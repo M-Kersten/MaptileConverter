@@ -114,6 +114,9 @@ class RailSet:
     rail_tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     rail_kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
     rail_uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    # Every line as drawn: (index into `lines`, its points, the rail top at
+    # each), for what runs along the track afterwards, a train among them.
+    drawn: list = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     stats_by_collection: dict[str, str] = field(default_factory=dict)
 
@@ -364,8 +367,9 @@ def build_track_geometry(
     """
     ballast_tris, ballast_kind, ballast_uv = [], [], []
     rail_tris, rail_kind, rail_uv = [], [], []
+    rails.drawn = []
 
-    for line in rails.lines:
+    for index, line in enumerate(rails.lines):
         points = densify(simplify(line.points), step_m)
         if len(points) < 2:
             continue
@@ -414,6 +418,7 @@ def build_track_geometry(
                 ballast_kind.append(np.full(len(tris), line.kind, dtype=np.int32))
 
         rail_z = ground + profile.ballast_lift + profile.rail_height
+        rails.drawn.append((index, points, rail_z))
         for side in (-0.5, 0.5):
             tris, uv = _ribbon(
                 points,

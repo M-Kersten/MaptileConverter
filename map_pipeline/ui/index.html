@@ -3633,6 +3633,7 @@ const CHECK_NL = {
   fbx_written: "model.fbx is geschreven",
   found_trees_are_tree_sized: "Gevonden bomen zijn zo groot als bomen",
   furniture_inside_bbox: "Straatmeubilair ligt in het gebied",
+  furniture_on_platforms: "Meubilair staat op de perronvloer",
   furniture_present: "Straatmeubilair is er",
   ground_layers_built: "Grondlagen zijn gebouwd",
   ground_under_platforms: "Grond blijft onder perrons en ballast",
@@ -3977,7 +3978,9 @@ const PROPERTY = {
   rijksmonument: ["rijksmonument", v => String(v)],
   height_m: ["hoogte", v => `${String(v).replace(".", ",")} m`],
   detected: ["herkomst", v => (v ? "gevonden in het hoogtemodel" : "BGT-bomenregister")],
-  kind: ["soort", v => String(v)]
+  kind: ["soort", v => String(v)],
+  // OpenStreetMap's numbers, the tracks a platform serves: "1a", "2;3".
+  platform_ref: ["spoor", v => String(v).split(";").join(" en ")]
 };
 
 function layerLabel(name) {

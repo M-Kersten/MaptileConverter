@@ -998,8 +998,9 @@ STATION_TRACK_MEDIAN_M = 0.05
 STATION_TRACK_P90_M = 0.15
 
 
-def check_platforms(report: CheckReport, platforms, terrain) -> None:
-    """A platform stands its height over the rail, and the ground under it."""
+def check_platforms(report: CheckReport, platforms, terrain, *, furniture=None) -> None:
+    """A platform stands its height over the rail, and the ground under it,
+    and what stands on it stands on its top."""
     if platforms is None or not len(platforms):
         return
     counts = platforms.counts
@@ -1092,6 +1093,18 @@ def check_platforms(report: CheckReport, platforms, terrain) -> None:
             )
             + (f" ({'; '.join(notes)})" if notes else ""),
         )
+    # Benches, bins and lamps on the platform's top, not in it or over it.
+    if furniture is not None and len(furniture) and hasattr(platforms, "top_at"):
+        xy = np.asarray(furniture.xy, dtype=np.float64).reshape(-1, 2)
+        top = platforms.top_at(xy[:, 0], xy[:, 1])
+        on = np.isfinite(top)
+        if on.any():
+            off = np.abs(np.asarray(furniture.ground_z_nap, dtype=np.float64)[on] - top[on])
+            report.add(
+                "furniture_on_platforms",
+                bool((off <= 0.01).all()),
+                f"{int(on.sum())} objects on the platforms, within {off.max():.2f} m of the top",
+            )
 
 
 def check_structures(report: CheckReport, structures, terrain) -> None:

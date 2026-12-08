@@ -3963,6 +3963,10 @@ def build_platforms(scene: dict, work_dir: Path) -> list:
         owner = data["tri_platform"].astype(np.int64)
         names = [str(n) for n in data["platform_names"]]
         kind_names = [str(n) for n in data["kind_names"]]
+        refs = (
+            [str(r) for r in data["platform_refs"]] if "platform_refs" in data.files
+            else [""] * len(names)
+        )
     if not len(tris):
         return []
     origin = np.array([*scene["origin_rd"], float(scene["ground_z_offset_nap"])])
@@ -4010,6 +4014,9 @@ def build_platforms(scene: dict, work_dir: Path) -> list:
         bm.to_mesh(obj.data)
         bm.free()
         obj["maptile_role"] = "platform"
+        if p < len(refs) and refs[p]:
+            # The tracks it serves, OpenStreetMap's numbers: "1a", "2;3".
+            obj["platform_ref"] = refs[p]
         made.append(obj.name)
         log(f"platforms: {obj.name}, {n} triangles")
     return made
