@@ -17,7 +17,7 @@ Contents
 6. How work is checked
 7. Phases and work packages
 8. Orchestration
-9. Open decisions and their defaults
+9. Decisions and defaults
 10. Kick-off prompt
 11. Progress log
 Appendix A. Material table v1
@@ -38,6 +38,15 @@ Taken by the owner on 2026-12-08.
 6. Facades get a facelift.
 7. The code gets simpler, not larger.
 
+Added by the owner later that day, after reading the plan:
+
+8. No cars and no boats. The feature leaves the pipeline.
+9. No skies. The Unity project brings its own.
+10. Unity 6000.7 with URP.
+11. A Unity importer package is the way in.
+12. The survey style is retired.
+13. The owner supplies the trees, from 2026-12-09.
+
 ## 2. The design in short
 
 **One geometry, two looks. Material names are the contract.**
@@ -57,13 +66,13 @@ Three things follow.
 - **Facades** become geometry: real openings with reveals, frames, glass,
   sills and doors, laid out per wall from the building's age and use. The
   painted window tiles go.
-- **Repeated objects** (trees, street furniture, cars) are placements in one
+- **Repeated objects** (trees, street furniture) are placements in one
   manifest. The model carries simple stand-ins. Unity swaps a stand-in for a
   prefab as soon as one exists for its key, and reports what is still missing.
 
 The Unity side is a small package of editor scripts in this repository. It
-sets the import options, builds the material library, spawns prefabs, sets up
-light and sky, and saves screenshots from fixed spots. No hand-made `.mat`,
+sets the import options, builds the material library, spawns prefabs and
+saves screenshots from fixed spots. No hand-made `.mat`,
 `.prefab` or shader graph files.
 
 ## 3. Where the project stands
@@ -185,8 +194,8 @@ Found in the review, with pictures, at eye level (1.7 m):
   `map_pipeline/.venv` is not in git: create it with Python 3.13 and
   `pip install -r requirements.txt`.
 - **A machine with the Unity Editor** is needed for package D and for the
-  final check. Unity runs there in batch mode. See section 6. Mesh LOD at
-  import needs Unity 6.2 or newer.
+  final check. Unity runs there in batch mode. See section 6. The owner
+  uses Unity 6000.7 with URP.
 
 ## 4. Contract v1
 
@@ -234,7 +243,6 @@ library/
   textures/<set>_albedo.jpg
   textures/<set>_normal.png   OpenGL convention, as Unity wants it
   textures/<set>_mask.png     R metallic, G occlusion, B free, A smoothness
-  skies/<name>.hdr
   ATTRIBUTION.txt
 ```
 
@@ -278,13 +286,12 @@ street. Section 7, Phase 4 has the follow-up.
   `bag_id`, `build_year`, `function`, `archetype`.
 - Stand-ins: trees as today (instances under `Trees`). Street furniture as
   one mesh per kind, named `Furniture_<kind>`, under `Street furniture`.
-  Cars have no stand-in in the model.
 - `Collision_*` objects as today.
 
 ### 4.5 Placements
 
-`output/<area>/placements.json` replaces `trees.json` and `vehicles.json`.
-Coordinates are Unity's: x east, y up, z north, metres from the model origin.
+`output/<area>/placements.json` replaces `trees.json`. It holds trees,
+street furniture and landmarks. Coordinates are Unity's: x east, y up, z north, metres from the model origin.
 Flat fields only, so Unity's `JsonUtility` reads it without a library.
 
 ```json
@@ -294,17 +301,15 @@ Flat fields only, so Unity's `JsonUtility` reads it without a library.
   "ground_z_offset_nap": 2.4,
   "items": [
     {"key": "tree.deciduous.l", "id": "t000123", "x": 12.3, "y": 1.2, "z": -40.2,
-     "yaw": 0.0, "h": 14.2, "w": 8.0, "l": 0.0, "species": ""},
+     "yaw": 0.0, "h": 14.2, "w": 8.0, "species": ""},
     {"key": "furniture.lamppost", "id": "f000017", "x": 3.1, "y": 1.3, "z": 8.8,
-     "yaw": 270.0, "h": 8.0, "w": 0.0, "l": 0.0, "species": ""},
-    {"key": "vehicle.car", "id": "v000450", "x": -20.5, "y": 1.1, "z": 61.0,
-     "yaw": 35.0, "h": 0.0, "w": 1.8, "l": 4.3, "species": ""}
+     "yaw": 270.0, "h": 8.0, "w": 0.0, "species": ""}
   ]
 }
 ```
 
 - `yaw` in degrees, clockwise seen from above, 0 = north (Unity's +Z).
-- `h` height, `w` width or crown diameter, `l` length. Zero means unknown.
+- `h` height, `w` crown diameter. Zero means unknown.
 - `id` is stable between runs of the same area.
 - Keys are listed in `docs/ASSETS.md`. The pipeline owns the list
   (`src/placements.py`), and a test checks that the two agree.
@@ -321,7 +326,8 @@ Flat fields only, so Unity's `JsonUtility` reads it without a library.
 
 ### 4.7 Unity
 
-- Unity 6.3 LTS or newer, URP, Forward+. See section 9.
+- Unity 6000.7 with URP: the owner's versions. Read the scripting
+  documentation of that version before writing a call.
 - Package `unity/com.terreinlab.importer`, editor scripts plus one small
   runtime assembly.
 - Prefabs are found by file name: `Assets/TerreinLab/Prefabs/<key>.prefab`,
@@ -454,7 +460,7 @@ build). `aerial.png` is now the photo as PDOK serves it.
 Done when: tests pass, the golden areas build, `grep -ri relight` finds
 nothing outside `RETIRED`.
 
-**P0.4 One ground style, one mesher.** Needs the owner's yes. See section 9.
+**P0.4 One ground style, one mesher, no vehicles.** Decided by the owner.
 Retire the survey style, the `ribcage` and `triangles` meshers and the
 preview render (`blender/preview.py`, `--preview`). Do it by measurement:
 run the golden builds and the tests under `coverage`, list the functions
@@ -464,8 +470,18 @@ used. Keys go into `RETIRED`. Candidates: `src/roads.py` (1,489 lines),
 `src/ribcage_mesh.py` (484), `blender/preview.py` (189), most of
 `src/terrain_mesh.py` (1,924), the survey branches of `blender/process.py`
 and their tests. The coverage run decides what goes whole and what in part.
-If the owner says no: leave the survey style in place, frozen, and go on.
-Done when: tests pass, the golden areas build to the same numbers as P0.3.
+
+Cars and boats go in the same step: `src/vehicles.py` (555 lines), its stage
+in `pipeline.py`, `build_vehicles` and the `Vehicles` layer in
+`blender/process.py`, `check_vehicles` in `src/validate.py`, the vehicle
+atlas in `src/facade.py`, the `vehicles` section of the config (into
+`RETIRED`), its controls in `ui/server.py` and `ui/index.html`,
+`vehicles.json`, the test class `TestVehiclePlacement` and the README
+chapter "Cars and boats". Mooring posts stay: they come from
+`src/harbour.py`, not from the vehicles.
+Done when: tests pass, the golden areas build to the same numbers as P0.3
+apart from what was removed, and `grep -ri vehicle` finds nothing outside
+`RETIRED`.
 
 **P0.5 Split the two large files.**
 `tests/test_pipeline.py` becomes `tests/test_<module>.py`, one per source
@@ -510,8 +526,8 @@ from the table (base colour, normal, roughness from the set, mapping scale
 views into one captioned JPEG.
 
 **P1.4 Manifest skeleton.** `src/placements.py` with the schema of 4.5 and
-the key list, writing trees and cars from the data that `trees.json` and
-`vehicles.json` hold today. Package C completes it.
+the key list, writing trees from the data that `trees.json` holds today.
+Package C completes it.
 
 **P1.5 Hooks.** In `pipeline.py`, `src/config.py` and
 `blender/scene/main.py`, put in the calls the Phase 2 packages will fill, so
@@ -693,7 +709,7 @@ behind glass, signs on shops.
 to put there, and stand-ins a kind at a time.
 
 **Owns.** `src/placements.py`, `src/trees.py`, `src/furniture.py`,
-`src/vehicles.py`, `blender/scene/placed.py`, `src/export.py`, their tests.
+`blender/scene/placed.py`, `src/export.py`, their tests.
 
 **Steps.**
 1. Trees: key `tree.<form>.<size>`. Size from height: `s` under 8 m, `m` to
@@ -705,21 +721,18 @@ to put there, and stand-ins a kind at a time.
    `furniture.pylon`. Yaw from the
    nearest road: a lamppost's arm points at the road, a bench faces it, a
    shelter stands along it. Height where BGT or the kind gives one.
-3. Cars and boats: always in the manifest, whatever the style. Key
-   `vehicle.car` with length and width. No stand-in in the model.
-4. Furniture stand-ins: one mesh per kind, `Furniture_<kind>`, with table
+3. Furniture stand-ins: one mesh per kind, `Furniture_<kind>`, with table
    materials. The `M_furniture` atlas goes.
-5. Tree stand-ins: keep the twelve shapes, on table materials (`Boomstam`,
+4. Tree stand-ins: keep the twelve shapes, on table materials (`Boomstam`,
    `Blad`). The `M_tree` atlas goes. This changes how trees look in the
    modellers' file: send a before and after picture with the report.
-6. Review spots: six points on public roads with buildings on both sides
+5. Review spots: six points on public roads with buildings on both sides
    where the area has such, spread over the area, heading along the road.
    Pure geometry from the road axes and the footprints. Write them to
    `metadata.json`.
-7. Remove `trees.json` and `vehicles.json`. Check first that
-   `blender/maptile_tools.py` does not read them. If it does, tell the
-   orchestrator.
-8. Keep `docs/ASSETS.md` in step with the key list. A test compares them.
+6. Remove `trees.json`. Check first that `blender/maptile_tools.py` does
+   not read it. If it does, tell the orchestrator.
+7. Keep `docs/ASSETS.md` in step with the key list. A test compares them.
 
 **Done when.**
 - The manifest of each golden area validates against the schema, ids are
@@ -727,7 +740,8 @@ to put there, and stand-ins a kind at a time.
 - No atlas PNG is left in the output.
 - The review tool stands at the review spots.
 
-**Not in this package.** Species from municipal registers, traffic signs, bicycles.
+**Not in this package.** Species from municipal registers, traffic signs,
+bicycles. Cars and boats are out of the product.
 
 ---
 
@@ -765,17 +779,17 @@ with PBR materials, prefabs where they exist and a report of what is missing.
    reports a scale outside 0.6 to 1.6), places them under `Placements/<kind>`,
    hides the stand-ins of every kind that has a prefab. Writes
    `ImportReport.md`: per key the count and whether a prefab was found.
-6. **Light.** Menu "TerreinLab > Create Lighting": a sun, a skybox from a
-   library HDRI, ambient light from the sky, light fog, a global volume with
-   tone mapping. A second menu item checks the URP settings (shadow distance
-   at least 300 m, four cascades, soft shadows, ambient occlusion, Forward+,
-   GPU Resident Drawer) and lists what differs. It changes project settings
-   only when asked.
+6. **Settings report.** One menu item lists the URP settings that hold the
+   look back (shadow distance under 300 m, fewer than four cascades, hard
+   shadows, no ambient occlusion, no GPU Resident Drawer). It changes
+   nothing. There is no sky and no lighting rig in the package: the owner's
+   scene has its own. The review capture adds a sun for its screenshots
+   only when the scene has no directional light.
 7. **Review.** `TerreinLab.Editor.Review.Capture` as in 6.2.
 8. Edit-mode tests for the manifest reader, the key fallback and the material builder.
 
 **Done when.**
-- A clean Unity 6 URP project with the package imports the golden
+- A clean Unity 6000.7 URP project with the package imports the golden
   areas by menu and by batch command with no console errors.
 - Every material in the model resolves to a library material. The report
   lists none missing.
@@ -815,8 +829,8 @@ and the list of assets still missing per area.
 
 ### Phase 4. After that, in this order
 
-1. **Assets in.** Trees, cars and furniture from `docs/ASSETS.md`, as they
-   arrive. No code: files with the right names.
+1. **Assets in.** The owner's trees, and furniture from `docs/ASSETS.md`, as
+   they arrive. No code: files with the right names.
 2. **Road markings.** Centre lines, edge lines, cycle lane lines, zebra
    crossings and shark teeth as thin meshes on `Markering_Wit`, from NWB and
    WKD (`https://downloads.rijkswaterstaatdata.nl/wkd/`, CC0).
@@ -878,25 +892,37 @@ with the owner's project folder attached through Remote Control. Either way
 the worker compiles and runs in the real Editor. C# written without a
 compile is not delivered.
 
-**Gates.** At each gate, report and go on. Stop and wait only where this
-plan says the owner's yes is needed: P0.4, anything that costs money, and
-anything on the owner's computer.
+**Gates.** At each gate, report and go on. Stop and wait only for what
+costs money and for anything on the owner's computer.
 
 **The log.** After each step, add a line to section 11: date, step, commit,
 the numbers. That is how the next session knows where things stand.
 
-## 9. Open decisions and their defaults
+## 9. Decisions and defaults
 
-| # | Decision | Default | Needs the owner |
-|---|---|---|---|
-| 1 | Unity version and render pipeline | Unity 6.3 LTS or newer, URP, Forward+ | yes, before package D |
-| 2 | Where Unity work runs | on the owner's computer | yes, before package D |
-| 3 | Retire the survey style, the two extra meshers and the preview render | retire | yes, before P0.4 |
-| 4 | Who supplies trees, cars and furniture | the modellers make or buy them; stand-ins until then | yes, any time |
-| 5 | Names of the new materials | Appendix A; the modellers may rename before Gate 1 | no |
-| 6 | Texture size | 1k, 2k on request | no |
-| 7 | Cars in the manifest for every area | yes | no |
-| 8 | `trees.json` and `vehicles.json` | replaced by `placements.json` | no |
+Settled by the owner on 2026-12-08:
+
+| # | Decision | Outcome |
+|---|---|---|
+| 1 | Unity version and render pipeline | Unity 6000.7, URP |
+| 2 | How the model gets into Unity | an importer package, built and tested in a real Editor |
+| 3 | The survey style, the two extra meshers, the preview render | retired |
+| 4 | Trees | the owner supplies them, from 2026-12-09 |
+| 5 | Cars and boats | out of the product |
+| 6 | Skies | none; the Unity scene has its own |
+
+Defaults that need no yes:
+
+| # | Decision | Default |
+|---|---|---|
+| 7 | Names of the new materials | Appendix A; the modellers may rename before Gate 1 |
+| 8 | Texture size | 1k, 2k on request |
+| 9 | `trees.json` | replaced by `placements.json` |
+| 10 | Street furniture | stand-ins until prefabs exist; free models to start, see `docs/ASSETS.md` |
+
+Still open: in which form the trees arrive (Unity prefabs or model files).
+The spawner needs prefabs named by key. When the trees are in, check them
+against `docs/ASSETS.md` sections 2 and 4 and say what is missing.
 
 ## 10. Kick-off prompt
 
@@ -912,10 +938,10 @@ review pictures. After each step add a line to the progress log in the plan
 and commit. After Gate 1, start packages A, B and C as parallel sub-agents
 in separate worktrees, each with its section of the plan as its brief.
 
-Follow section 5 without exception. Section 9 tells you which decisions are
-the owner's: for those, use the default only where the table says no yes is
-needed. Package D needs a machine with Unity. Do not write it blind: when
-Gate 1 has passed, tell the owner it is ready to start there.
+Follow section 5 without exception. Section 9 holds the owner's decisions:
+they are settled, do not ask again. Package D needs a machine with Unity
+6000.7. Do not write it blind: when Gate 1 has passed, tell the owner it is
+ready to start there.
 
 Report at each gate with numbers and pictures. Keep going between gates.
 ```
@@ -924,7 +950,8 @@ Report at each gate with numbers and pictures. Keep going between gates.
 
 | Date | Step | Commit | Result |
 |---|---|---|---|
-| 2026-12-08 | Plan written; `tools/review_render.py` added | see git log | Baseline facts in section 3 |
+| 2026-12-08 | Plan written; `tools/review_render.py` added | 204794c | Baseline facts in section 3 |
+| 2026-12-08 | Owner's decisions 8 to 13 written in | see git log | Cars, boats and skies out; Unity 6000.7 with URP; survey style retired; owner supplies trees |
 
 ---
 
@@ -1011,9 +1038,6 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Geluidsscherm` | noise barriers | pick |
 | `Hout`, `Staal`, `Meerpaal` | as today | plain or pick |
 | `Boomstam`, `Blad` | tree stand-ins | plain |
-
-Skies for the library: `kloofendal_48d_partly_cloudy_puresky`,
-`kloofendal_overcast_puresky`, `overcast_soil_puresky`.
 
 ## Appendix B. Facade style table
 
