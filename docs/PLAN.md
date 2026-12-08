@@ -952,6 +952,7 @@ Report at each gate with numbers and pictures. Keep going between gates.
 |---|---|---|---|
 | 2026-12-08 | Plan written; `tools/review_render.py` added | 204794c | Baseline facts in section 3 |
 | 2026-12-08 | Owner's decisions 8 to 13 written in | see git log | Cars, boats and skies out; Unity 6000.7 with URP; survey style retired; owner supplies trees |
+| 2026-12-08 | P0.1 baseline | 63790ca | Tests: 593 run, 0 failed, 4 skipped, 25.8 s. Python outside tests 30,983 lines, tests 12,247, README 2,272. Golden builds (objects / triangles / materials / buildings / trees / furniture / seconds): centrum 1,082 / 238,860 / 30 / 635 / 427 / 464 / 115; woonwijk 1,978 / 193,226 / 27 / 673 / 1,293 / 18 / 81; bedrijven 741 / 88,379 / 23 / 27 / 699 / 89 / 50; nieuwbouw 775 / 139,611 / 24 / 232 / 528 / 255 / 61. Slowest stages: buildings (centrum 38 s), ground surfaces (10 to 19 s), aerial relighting (6.5 to 11.5 s). Blender stage 2 to 6 s. All built in the layered style. Building counts include sheds without a BAG function, so they are higher than the counts in Appendix C. Boards in `work/_review/baseline/`, camera spots in its `views.json` files. |
 
 ---
 
