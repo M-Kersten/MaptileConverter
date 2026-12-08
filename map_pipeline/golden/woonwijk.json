@@ -1,0 +1,11 @@
+{
+  "name": "golden_woonwijk",
+  "bbox": {
+    "crs": "EPSG:28992",
+    "xmin": 193300,
+    "ymin": 445300,
+    "xmax": 193700,
+    "ymax": 445700
+  },
+  "detail": "standard"
+}

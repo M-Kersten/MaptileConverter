@@ -1076,12 +1076,7 @@ built for the review. Contents were counted from those builds on 2026-12-08.
 | `golden/centrum.json` | 136500 455700 136900 456100 | Utrecht centre. 619 buildings: 294 shops, 155 houses, 86 monumental, 41 offices, 22 apartment blocks, 21 industrial. 316 built before 1900, 258 from 1900 to 1944. A canal (0.56 ha of water), 1.5 ha of clinker road, 2.0 ha of walkway tiles. Holds the Dom tower (pand `0344100000039864`, 104 m, built 1382) and the Dom church (`0344100000005581`, 78 m): the test case for the landmark slot. |
 | `golden/woonwijk.json` | 193300 445300 193700 445700 | Arnhem Bronbeek. 397 buildings, 390 of them houses. 356 built from 1900 to 1944, 39 from 1945 to 1974. |
 | `golden/bedrijven.json` | 109950 389000 110350 389400 | Hazeldonk. 25 buildings: 16 offices, 8 sheds, 1 house, built from 1975 to 2009. 4.1 ha of asphalt, 5.2 ha of grass, 1.4 ha of water. |
-
-What the three lack: buildings from after 1995 (19 in all) and blocks of
-flats. P0.1 adds a fourth square, `golden/nieuwbouw.json`, in a district
-built after 2000 with apartment blocks. Leidsche Rijn in Utrecht is a
-candidate. Check the mix of build years in the 3DBAG attributes before
-fixing the square, and write its numbers into this table.
+| `golden/nieuwbouw.json` | 133300 456100 133700 456500 | Utrecht Leidsche Rijn, Leeuwesteyn, next to Leidsche Rijn Centrum. 232 buildings: 219 houses, 12 apartment blocks, 1 office. 231 built from 2009 to 2024, 1 in 1938. The blocks were built from 2017 to 2024 and stand 11 to 25 m tall. 3DBAG has a storey count for 3 of them (5 storeys). 101 of the houses are sheds and garages without a BAG function. 3.3 ha of grass, 3.0 ha of unpaved ground, 2.2 ha of asphalt, 2.1 ha of walkway. Not cut from a review area: counted from its own build on 2026-12-08. |
 
 The wind turbine (pand `0879100000024198`, RD 109472 389193, 136 m, classed
 today as an apartment block of 45 storeys) lies outside the third square.
