@@ -1418,6 +1418,54 @@ def _path_like(plan: _Plan, line: int) -> bool:
     return bool(plan.path_lines and line in plan.path_lines)
 
 
+def burn_triangles(triangles: np.ndarray, bbox, raster: np.ndarray) -> int:
+    """Raise `raster` to the height of every triangle covering each cell.
+
+    The maximum, not the last one written: where a kerb and the carriageway
+    beside it both cover a cell, what stands there stands on the kerb.
+    Heights are interpolated across each triangle, not averaged from its
+    corners, so a sloping road keeps its slope.
+    """
+    if not len(triangles):
+        return 0
+    rows, cols = raster.shape
+    cell_x = bbox.width / cols
+    cell_y = bbox.height / rows
+
+    # Triangle corners in fractional cell coordinates, north-up.
+    px = (triangles[:, :, 0] - bbox.xmin) / cell_x
+    py = (bbox.ymax - triangles[:, :, 1]) / cell_y
+    pz = triangles[:, :, 2]
+
+    lo_c = np.maximum(np.floor(px.min(axis=1)).astype(np.int64), 0)
+    hi_c = np.minimum(np.ceil(px.max(axis=1)).astype(np.int64), cols - 1)
+    lo_r = np.maximum(np.floor(py.min(axis=1)).astype(np.int64), 0)
+    hi_r = np.minimum(np.ceil(py.max(axis=1)).astype(np.int64), rows - 1)
+
+    v0x, v0y = px[:, 1] - px[:, 0], py[:, 1] - py[:, 0]
+    v1x, v1y = px[:, 2] - px[:, 0], py[:, 2] - py[:, 0]
+    denominator = v0x * v1y - v0y * v1x
+
+    burned = 0
+    for i in range(len(triangles)):
+        if hi_c[i] < lo_c[i] or hi_r[i] < lo_r[i] or abs(denominator[i]) < 1e-12:
+            continue
+        cc = np.arange(lo_c[i], hi_c[i] + 1) + 0.5
+        rr = np.arange(lo_r[i], hi_r[i] + 1) + 0.5
+        dx = cc[None, :] - px[i, 0]
+        dy = rr[:, None] - py[i, 0]
+        u = (dx * v1y[i] - dy * v1x[i]) / denominator[i]
+        v = (dy * v0x[i] - dx * v0y[i]) / denominator[i]
+        inside = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+        if not inside.any():
+            continue
+        height = pz[i, 0] + u * (pz[i, 1] - pz[i, 0]) + v * (pz[i, 2] - pz[i, 0])
+        block = raster[lo_r[i] : hi_r[i] + 1, lo_c[i] : hi_c[i] + 1]
+        np.maximum(block, np.where(inside, height, -np.inf), out=block)
+        burned += 1
+    return burned
+
+
 def road_top(mesh: RoadMesh, bbox, cell_m: float = 0.5):
     """The top of the road seen from above, as a height raster.
 
@@ -1425,7 +1473,6 @@ def road_top(mesh: RoadMesh, bbox, cell_m: float = 0.5):
     a lamp post under a bridge stands on the quay.
     """
     from .elevation import HeightRaster
-    from .relight import burn_triangles
 
     cols = max(1, int(math.ceil(bbox.width / cell_m)))
     rows = max(1, int(math.ceil(bbox.height / cell_m)))
@@ -1445,8 +1492,6 @@ def road_underside(mesh: RoadMesh, bbox, cell_m: float = 0.25) -> np.ndarray:
     grazes a cell without covering its centre still counts. Roads on bridges
     are left out: the ground under a deck needs pushing nowhere.
     """
-    from .relight import burn_triangles
-
     tris, owner = mesh.triangles((SURFACE,))
     if not len(tris):
         return np.zeros((0, 3))

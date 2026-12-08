@@ -16,10 +16,8 @@ The WMTS mosaic is the fallback for when WMS refuses or throttles.
 from __future__ import annotations
 
 import io
-import json
 import logging
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,7 +47,7 @@ class AerialResult:
     size_px: int
     layer_name: str
     layer_title: str
-    source: str  # "wms" or "wmts"
+    source: str  # "wms", "wmts", or "kept" when an offline run used an earlier one
 
     @property
     def resolution_m(self) -> float:
@@ -414,53 +412,54 @@ def fetch_aerial_wmts(
     return out_path
 
 
-def write_world_file(path: Path, bbox: BBox, size_px: int) -> Path:
-    """Write an ESRI world file so the PNG opens georeferenced in GIS tools."""
+def _world_file_text(bbox: BBox, size_px: int) -> str:
+    """The ESRI world file of a `size_px` square image covering `bbox`."""
     res_x = bbox.width / size_px
     res_y = bbox.height / size_px
-    world_path = path.with_suffix(".pgw")
-    world_path.write_text(
-        "\n".join(
-            [
-                f"{res_x:.10f}",
-                "0.0000000000",
-                "0.0000000000",
-                f"{-res_y:.10f}",
-                # World files reference the centre of the top-left pixel.
-                f"{bbox.xmin + res_x / 2:.6f}",
-                f"{bbox.ymax - res_y / 2:.6f}",
-                "",
-            ]
-        ),
-        encoding="utf-8",
+    return "\n".join(
+        [
+            f"{res_x:.10f}",
+            "0.0000000000",
+            "0.0000000000",
+            f"{-res_y:.10f}",
+            # World files reference the centre of the top-left pixel.
+            f"{bbox.xmin + res_x / 2:.6f}",
+            f"{bbox.ymax - res_y / 2:.6f}",
+            "",
+        ]
     )
+
+
+def write_world_file(path: Path, bbox: BBox, size_px: int) -> Path:
+    """Write an ESRI world file so the PNG opens georeferenced in GIS tools."""
+    world_path = path.with_suffix(".pgw")
+    world_path.write_text(_world_file_text(bbox, size_px), encoding="utf-8")
     return world_path
 
 
 def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResult:
     """Fetch the ortho for `bbox`, trying WMS first and WMTS as fallback.
 
-    The relighting stage paints over aerial.png, so the photo as fetched is
-    kept beside it with a note of what it is. An offline run starts from that.
+    aerial.png is the photo as PDOK serves it. Offline, the one an earlier run
+    fetched is used as it is, if its world file puts it over this bbox at this
+    size. Nothing records which layer name and service that run used, so an
+    offline run gives the layer as configured and "kept" as the source.
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     out_path = work_dir / "aerial.png"
-    fetched = work_dir / "aerial_fetched.png"
-    note = work_dir / "aerial_fetched.json"
+    world = out_path.with_suffix(".pgw")
     size_px = int(aerial_cfg["size_px"])
     timeout = float(aerial_cfg["timeout_s"])
     max_retries = int(aerial_cfg["max_retries"])
 
-    if must_reuse(fetched) and must_reuse(note):
-        kept = json.loads(note.read_text(encoding="utf-8"))
-        if kept["bbox_rd"] != bbox.as_list() or kept["size_px"] != size_px:
+    if must_reuse(out_path) and must_reuse(world):
+        if world.read_text(encoding="utf-8") != _world_file_text(bbox, size_px):
             raise SystemExit(
-                f"--offline: {fetched} is {kept['size_px']} px over "
-                f"{kept['bbox_rd']}, not {size_px} px over {bbox.as_list()}"
+                f"--offline: {out_path} was fetched for another area or size, "
+                f"not {size_px} px over {bbox.as_list()} (see {world.name})"
             )
-        layer_name, layer_title, source = (
-            kept["layer_name"], kept["layer"], kept["source"]
-        )
+        layer_name = layer_title = str(aerial_cfg["layer"])
+        source = "kept"
     else:
         layer_name, layer_title = resolve_layer_name(
             str(aerial_cfg["wms_url"]),
@@ -473,7 +472,7 @@ def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResul
         try:
             fetch_aerial_wms(
                 bbox,
-                fetched,
+                out_path,
                 layer_name=layer_name,
                 size_px=size_px,
                 wms_url=str(aerial_cfg["wms_url"]),
@@ -486,7 +485,7 @@ def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResul
             LOG.warning("WMS path failed (%s); falling back to WMTS tiles", exc)
             fetch_aerial_wmts(
                 bbox,
-                fetched,
+                out_path,
                 layer_name=layer_name,
                 size_px=size_px,
                 wmts_url=str(aerial_cfg["wmts_url"]),
@@ -495,10 +494,9 @@ def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResul
             )
             source = "wmts"
 
-    shutil.copyfile(fetched, out_path)
     write_world_file(out_path, bbox, size_px)
 
-    result = AerialResult(
+    return AerialResult(
         path=out_path,
         bbox=bbox,
         size_px=size_px,
@@ -506,8 +504,6 @@ def build_aerial(bbox: BBox, work_dir: Path, *, aerial_cfg: dict) -> AerialResul
         layer_title=layer_title,
         source=source,
     )
-    note.write_text(json.dumps(result.to_dict()), encoding="utf-8")
-    return result
 
 
 __all__ = [

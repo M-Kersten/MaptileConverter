@@ -24,8 +24,8 @@ const CHUNK_BIN = 0x004e4942;
 // Attribute locations, the same in every program.
 const LOC = { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, _OBJECT: 3, MATRIX: 4 };
 
-// The sun: from the south-east, 40 degrees up. The aerial photo had its own
-// shadows taken out, so any sun agrees with it. This one stands to the side
+// The sun: from the south-east, 40 degrees up. The aerial photo keeps the
+// shadows it was flown with. This one stands to the side
 // of the opening view, from the south-west, so that view sees the shadows
 // fall beside the buildings rather than hidden behind them, and the south
 // and west walls apart.
