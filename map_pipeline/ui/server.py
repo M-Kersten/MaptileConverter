@@ -347,8 +347,6 @@ _OVERRIDES = {
     "facade_ground_floor": ("facade", "ground_floor", bool),
     "facade_photo_textures": ("facade", "photo_textures", bool),
     "clip_mode": ("buildings", "clip_mode", str),
-    "deshadow": ("aerial", "deshadow", float),
-    "tree_ground_shade": ("trees", "ground_shade", float),
     "car_occupancy": ("vehicles", "car_occupancy", float),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
     "collision_thickness_m": ("barriers", "collision_thickness_m", float),
