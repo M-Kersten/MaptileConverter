@@ -15,6 +15,8 @@ Each facet gets a class from what stands in front of it:
   it.
 * `yard`: free in front, no public ground.
 
+`front` keeps the street, yard or blind of a narrow facet too.
+
 Coordinates are local to a building: x and y less its `origin`, z in NAP.
 """
 
@@ -49,6 +51,9 @@ class Facet:
     outline: shapely.Polygon  # (u, v): u = along . p, v = z
     corners: np.ndarray  # (k, 3) the source vertices in this plane (local)
     kind: str = "yard"
+    # What stands in front, narrow or not: a front door can go in a porch
+    # recess under 2.5 m wide.
+    front: str = "yard"
     # Added to u for the wall UV, so it runs on round the footprint.
     u_shift: float = 0.0
 
@@ -216,7 +221,8 @@ def wrap_round(facets: list[Facet], footprint) -> None:
 def classify(
     facets: list[list[Facet]], origins: np.ndarray, footprints: list, public: list
 ) -> None:
-    """Class every facet in place (see the module notes).
+    """Class every facet in place (see the module notes), and say what
+    stands in front of it in `front`, narrow or not.
 
     `facets` and `origins` are per building, `footprints` the buildings'
     footprints in RD (shapely, one per building), `public` the public ground
@@ -225,9 +231,6 @@ def classify(
     points, normals, owner, which = [], [], [], []
     flat = [(b, f) for b, fs in enumerate(facets) for f in fs]
     for index, (building, facet) in enumerate(flat):
-        if facet.width < NARROW_M:
-            facet.kind = "narrow"
-            continue
         umin, _, umax, _ = facet.outline.bounds
         count = max(1, int(round((umax - umin) / STEP_M)))
         u = umin + (np.arange(count) + 0.5) * (umax - umin) / count
@@ -255,15 +258,14 @@ def classify(
 
     for index, (_, facet) in enumerate(flat):
         mine = which == index
-        if not mine.any():
-            continue
         free = mine & ~blind
         if blind[mine].mean() >= 0.5:
-            facet.kind = "blind"
+            facet.front = "blind"
         elif sees_street[free].mean() >= 0.5:
-            facet.kind = "street"
+            facet.front = "street"
         else:
-            facet.kind = "yard"
+            facet.front = "yard"
+        facet.kind = "narrow" if facet.width < NARROW_M else facet.front
 
 
 def _first_hit(rays, starts: np.ndarray, shapes: list, owner: np.ndarray | None = None):

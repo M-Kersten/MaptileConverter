@@ -87,10 +87,13 @@ class TestClasses(unittest.TestCase):
     """What stands in front of a wall decides its class."""
 
     @staticmethod
-    def _kinds(buildings, public):
+    def _facets(buildings, public):
         facets = [wall_facets(b.wall_tris, b.wall_face) for b in buildings]
         classify(facets, np.zeros((len(buildings), 2)), [b.footprint for b in buildings], public)
-        return {(i, _side(f)): f.kind for i, mine in enumerate(facets) for f in mine}
+        return {(i, _side(f)): f for i, mine in enumerate(facets) for f in mine}
+
+    def _kinds(self, buildings, public):
+        return {key: f.kind for key, f in self._facets(buildings, public).items()}
 
     def test_shared_wall_blind_front_on_the_road_street_back_yard(self):
         west, east = box("0001"), box("0002", at=(10.0, 0.0))
@@ -102,8 +105,11 @@ class TestClasses(unittest.TestCase):
         self.assertEqual(kinds[(0, (0, 1))], "yard")
 
     def test_a_wall_under_two_and_a_half_metres_is_narrow(self):
-        kinds = self._kinds([box(size=(2.0, 6.0, 9.0))], [shapely.box(-5, -12, 25, -2)])
-        self.assertEqual(kinds[(0, (0, -1))], "narrow")
+        """And still says it faces the street: a porch recess is where the
+        front door goes."""
+        facets = self._facets([box(size=(2.0, 6.0, 9.0))], [shapely.box(-5, -12, 25, -2)])
+        self.assertEqual(facets[(0, (0, -1))].kind, "narrow")
+        self.assertEqual(facets[(0, (0, -1))].front, "street")
 
     def test_a_road_behind_another_building_is_not_in_front(self):
         back, front = box("0001"), box("0002", at=(0.0, -12.0))

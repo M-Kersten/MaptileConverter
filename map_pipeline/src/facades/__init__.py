@@ -140,8 +140,8 @@ def build_facades(
         "file": FILE,
         "triangles": len(names),
         "facets": dict(sorted(kinds.items())),
-        # Where B2 puts a front door.
-        "buildings_on_a_street": sum(any(f.kind == "street" for f in mine) for mine in facets),
+        # Where B2 puts a front door: a street facet, or a narrow one in front.
+        "buildings_on_a_street": sum(any(f.front == "street" for f in mine) for mine in facets),
         "walls": dict(walls_worn.most_common()),
         "roof_faces": dict(roofs_worn.most_common()),
     }
