@@ -7,11 +7,13 @@ from collections import Counter
 import numpy as np
 
 from src.buildings import (
-    ARCH_HOUSE, ARCH_INDUSTRIAL, ARCH_OFFICE, Building, BuildingSet,
+    ARCH_HOUSE, ARCH_INDUSTRIAL, ARCH_OFFICE, ARCH_RETAIL, Building, BuildingSet,
 )
 from src.facades.materials import WallMaterial, merge_tints, roof_row, row_of, wall_material
 from src.facades.openings import layout_atlas
-from src.facades.walls import WallPlan, cut_openings, cut_walls, plan_walls
+from src.facades.walls import (
+    ROLE_PANEL, ROLE_REVEAL, ROLE_WALL, WallPlan, cut_openings, cut_walls, plan_walls,
+)
 from src.materials import material
 
 
@@ -111,13 +113,13 @@ class TestPlan(unittest.TestCase):
         self.assertNotIn("window", kinds[2])
         self.assertIn("band", kinds[3])
         self.assertEqual(plan.building_material[2].row, "Gevel_Staalplaat")
-        # Each opening is exactly the cells cut out for it, ready to be set back.
+        # Each opening is built whole: its panel exactly its rectangle.
         mesh = cut_walls(buildings, plan, layout_atlas())
         area = _area(mesh.tris)
         self.assertEqual(len(mesh.openings), sum(len(l.openings) for _, l, _ in plan.layouts.values()))
-        for k, (_key, o, _face) in enumerate(mesh.openings):
-            self.assertAlmostEqual(float(area[mesh.opening_id == k].sum()), o.width_m * o.height_m,
-                                   places=6, msg=o)
+        for k, recess in enumerate(mesh.openings):
+            panel = (mesh.opening_id == k) & (mesh.role == ROLE_PANEL)
+            self.assertAlmostEqual(float(area[panel].sum()), recess.width * recess.height, places=6)
 
     def test_a_wind_turbine_gets_no_windows(self):
         from src.buildings import assign_archetypes
@@ -129,6 +131,253 @@ class TestPlan(unittest.TestCase):
         plan = plan_walls(buildings, _faces(buildings))
         self.assertEqual(plan.layouts, {})
         self.assertEqual(plan.counts["openings"], 0)
+
+
+def _edges(tris):
+    """Undirected edges of a triangle soup, rounded, with how often each is used."""
+    out = Counter()
+    for tri in np.round(tris, 6):
+        for i in range(3):
+            out[tuple(sorted((tuple(tri[i]), tuple(tri[(i + 1) % 3]))))] += 1
+    return out
+
+
+def _normals(tris):
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    return n / np.linalg.norm(n, axis=1)[:, None]
+
+
+class TestOpenings(unittest.TestCase):
+    """Openings as geometry on made-up walls: each set back by a reveal of
+    four faces, a panel closing it, the building still closed."""
+
+    def _house(self, **kw):
+        # A detached house of three storeys, 1930, its front to the south.
+        house = _box("NL.IMBAG.Pand.1", 0, 0, 10.2, 8, 9.0, build_year=1930, function=0, **kw)
+        house.archetype = ARCH_HOUSE
+        return BuildingSet([house])
+
+    def test_storeys_and_bays_as_the_era_lays_them_out(self):
+        """A 1930 house 10.2 m wide and 9 m to its eaves with three storeys:
+        four bays of the era's 2.4 m on each long wall, a row of windows a
+        storey; on its way in, a door every other bay of the ground storey,
+        as a row of houses has them; every opening built."""
+        buildings = self._house()
+        plan = plan_walls(buildings, _faces(buildings))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        walls = {}
+        for r in mesh.openings:
+            walls.setdefault(tuple(np.round(r.inward, 6)), []).append(r)
+        long = [w for d, w in walls.items() if abs(d[1]) == 1.0]
+        self.assertEqual(len(long), 2)
+        for openings in long:
+            # Three storeys of four bays: the ground storey's doors and windows together.
+            rows = Counter(round(r.origin[2], 2) if r.origin[2] > 2.0 else 0.0 for r in openings)
+            self.assertEqual(sorted(rows.values()), [4, 4, 4], rows)
+        doors = [r for r in mesh.openings if r.kind == "door"]
+        self.assertEqual(len(doors), 2)
+        self.assertEqual(len({tuple(r.inward) for r in doors}), 1, "doors on more than one wall")
+        self.assertEqual(mesh.dropped, {})
+
+    def test_the_building_stays_closed_and_faces_out(self):
+        """Every edge of walls and roof together is used twice, but along the
+        walls' foot, where the building has no floor; every wall and panel
+        faces out of the building, every reveal into its opening, the panel
+        its depth behind the wall."""
+        buildings = self._house()
+        plan = plan_walls(buildings, _faces(buildings))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        self.assertGreater(len(mesh.openings), 20)
+        tris = np.concatenate([mesh.tris, buildings.buildings[0].roof_tris])
+        for (p, q), n in _edges(tris).items():
+            at_foot = p[2] < 1e-6 and q[2] < 1e-6
+            self.assertIn(n, (1, 2) if at_foot else (2,), f"edge {p} {q}")
+        normal = _normals(mesh.tris)
+        centre = np.array([5.1, 4.0])
+        out = mesh.tris.mean(axis=1)[:, :2] - centre
+        facing = (normal[:, :2] * out).sum(axis=1)
+        flat = mesh.role != ROLE_REVEAL
+        self.assertTrue((facing[flat] > 0).all(), "a wall or panel faces in")
+        for k, recess in enumerate(mesh.openings):
+            mine = mesh.opening_id == k
+            reveal = mine & (mesh.role == ROLE_REVEAL)
+            panel = mine & (mesh.role == ROLE_PANEL)
+            # Four sides: each reveal faces the opening's middle line.
+            axis = recess.origin + recess.along * recess.width / 2 + [0, 0, recess.height / 2]
+            to_axis = axis - mesh.tris[reveal].mean(axis=1)
+            to_axis -= recess.inward * (to_axis @ recess.inward)[:, None]
+            self.assertTrue(((normal[reveal] * to_axis).sum(axis=1) > 0).all(), recess.kind)
+            sides = {tuple(np.round(n, 3)) for n in normal[reveal]}
+            self.assertEqual(len(sides), 4, recess.kind)
+            depth = (mesh.tris[panel].reshape(-1, 3) - recess.origin) @ recess.inward
+            np.testing.assert_allclose(depth, recess.depth, atol=1e-9)
+        # The door, sunk deeper than the windows, stands on the wall's foot.
+        door = next(r for r in mesh.openings if r.kind == "door")
+        self.assertAlmostEqual(door.origin[2], 0.0)
+        self.assertGreater(door.depth, max(r.depth for r in mesh.openings if r.kind == "window"))
+
+    def test_a_blind_wall_and_the_part_of_a_wall_against_a_neighbour_get_nothing(self):
+        """The wall two houses share gets no opening; nor does the part of a
+        long front that a lower neighbour's wall stands a foot in front of."""
+        long = _box("NL.IMBAG.Pand.1", 0, 0, 20, 8, 9.0, build_year=1930, function=0)
+        # A shed standing 0.3 m off the long front's left half, 4 m high.
+        shed = _box("NL.IMBAG.Pand.2", 0, -6.3, 9, -0.3, 4.0, build_year=1930, function=0, floors=1)
+        long.archetype = shed.archetype = ARCH_HOUSE
+        buildings = BuildingSet([long, shed])
+        faces = _faces(buildings)
+        plan = plan_walls(buildings, faces)
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        front = [r for r in mesh.openings if r.building == 0 and np.allclose(r.inward, [0, 1, 0])]
+        self.assertTrue(front)
+        for r in front:  # nothing looks out at the shed's wall; over its roof, yes
+            low_left = r.origin[0] < 9.0 and r.origin[2] + 0.25 < 4.0
+            self.assertFalse(low_left, f"{r.kind} at {r.origin} faces the shed's wall")
+        self.assertGreater(plan.counts["blind_dropped"], 0)
+        from src.checks.facades import blind_openings
+
+        self.assertEqual(blind_openings(mesh, faces), [])
+
+    def test_a_shop_front_reads_as_one(self):
+        """Glass in bays over a stall riser, a door that the glass gives way
+        to, and the sign board across the front over both, none touching."""
+        from src.facade_layout import BULKHEAD_M
+
+        from src.doors import road_index
+        from src.osm_ways import OsmData, OsmWay
+
+        shop = _box("NL.IMBAG.Pand.1", 0, 0, 9.6, 10, 12.0, build_year=1900, function=1, floors=4)
+        shop.archetype = ARCH_RETAIL
+        buildings = BuildingSet([shop])
+        street = OsmWay(1, np.array([[-20.0, -6.0], [30.0, -6.0]]), (1, 2), {"highway": "pedestrian"})
+        plan = plan_walls(buildings, _faces(buildings), roads=road_index(OsmData(ways=[street])))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        front = [r for r in mesh.openings if np.allclose(r.inward, [0, 1, 0])]
+        kinds = Counter(r.kind for r in front)
+        self.assertGreaterEqual(kinds["shop"], 3)
+        self.assertEqual(kinds["door"], 1)
+        self.assertEqual(kinds["fascia"], 1)
+        door = next(r for r in front if r.kind == "door")
+        fascia = next(r for r in front if r.kind == "fascia")
+        glass = [r for r in front if r.kind == "shop"]
+        self.assertTrue(all(abs(g.origin[2] - BULKHEAD_M) < 1e-9 for g in glass))
+        self.assertAlmostEqual(door.origin[2], 0.0)
+        top = max(g.origin[2] + g.height for g in glass)
+        self.assertGreater(fascia.origin[2], top)
+        span = (min(g.origin[0] for g in glass), max(g.origin[0] + g.width for g in glass))
+        self.assertLessEqual(fascia.origin[0], span[0] + 1e-9)
+        self.assertGreaterEqual(fascia.origin[0] + fascia.width, span[1] - 1e-9)
+        for g in glass:  # the glass stands clear of the door
+            self.assertTrue(g.origin[0] + g.width < door.origin[0] or g.origin[0] > door.origin[0] + door.width)
+        self.assertEqual(plan.building_material[0].row, mesh.materials[0].row)
+        self.assertIn("Pui_Bord", {m.row for m in mesh.materials})
+
+    def test_a_window_under_a_gable_slope_is_lowered_or_left_out(self):
+        """An opening the wall's outline would cut is lowered under it by a
+        third at most, or not built; none touches the outline."""
+        from src.facades.reveals import CLEAR_M, outline, within
+
+        # A gable end 6 m wide, 6 m to its eaves, 9 m to the ridge.
+        a, b, c, d, e = [0, 0, 0], [6, 0, 0], [6, 0, 6], [3, 0, 9], [0, 0, 6]
+        wall = np.array([[a, b, c], [a, c, e], [e, c, d]], dtype=float)
+        shapes = outline(wall, (1.0, 0.0))
+        normal = (0.0, -1.0)
+        fits = within(shapes, wall, (1, 0), normal, (2.5, 3.5, 3.0, 5.0), at_foot=False)
+        self.assertEqual(fits, (2.5, 3.5, 3.0, 5.0))
+        # Up into the slope: its head comes down below the slope, by less than a third.
+        lowered = within(shapes, wall, (1, 0), normal, (3.6, 4.6, 5.5, 7.8), at_foot=False)
+        self.assertIsNotNone(lowered)
+        top = 9.0 - (4.6 - 3.0)  # the slope over the window's right edge
+        self.assertLess(lowered[3], top - CLEAR_M)
+        self.assertGreater(lowered[3], top - 2 * CLEAR_M)
+        self.assertEqual(lowered[:3], (3.6, 4.6, 5.5))
+        # Most of it over the slope: not built.
+        self.assertIsNone(within(shapes, wall, (1, 0), normal, (4.6, 5.8, 7.0, 9.0), at_foot=False))
+
+    def test_a_tower_gets_a_door_slits_and_its_belfry_not_a_grid(self):
+        from src.buildings import ARCH_MONUMENTAL
+
+        tower = _box("NL.IMBAG.Pand.1", 0, 0, 9, 9, 60.0, build_year=1450, function=4,
+                     storeys_known=False, floors=20)
+        tower.archetype = ARCH_MONUMENTAL
+        buildings = BuildingSet([tower])
+        plan = plan_walls(buildings, _faces(buildings))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        kinds = Counter(r.kind for r in mesh.openings)
+        self.assertEqual(kinds["door"], 1)
+        self.assertEqual(kinds["arched"], 8)  # two belfry openings a side, near the top
+        self.assertLessEqual(kinds["lancet"], 4 * 7)  # one slit every 7 m up one line
+        self.assertTrue(all(r.origin[2] > 50.0 for r in mesh.openings if r.kind == "arched"))
+        self.assertNotIn("window", kinds)
+
+    def test_a_narrow_face_holds_one_window_a_storey_and_a_pier_none(self):
+        from src.facade_layout import layout_from_data
+
+        wing = layout_from_data(face=0, width_m=1.7, z_min=0.0, z_max=9.0, ground_z=0.0, eave_z=9.0,
+                                function=0, year=1930, floors=3, entrance=False)
+        self.assertEqual(Counter(round(o.x0, 3) for o in wing.openings).most_common(1)[0][1], 3)
+        pier = layout_from_data(face=0, width_m=1.4, z_min=0.0, z_max=9.0, ground_z=0.0, eave_z=9.0,
+                                function=0, year=1930, floors=3, entrance=False)
+        self.assertEqual(pier.openings, [])
+
+    def test_the_door_goes_to_the_street_and_starts_at_its_level(self):
+        """Of a house's walls, the one looking at the street gets the door;
+        where the street runs higher than the building's foot, as along a
+        block over its car park, the ground storey starts at the street."""
+        from src.doors import road_index
+        from src.osm_ways import OsmData, OsmWay
+
+        buildings = self._house()
+        # A street 8 m north of the house: its back wall is the street side.
+        road = OsmWay(1, np.array([[-20.0, 16.0], [30.0, 16.0]]), (1, 2), {"highway": "residential"})
+        faces = _faces(buildings)
+        plan = plan_walls(buildings, faces, roads=road_index(OsmData(ways=[road])),
+                          ground_at=lambda x, y: np.where(np.asarray(y) > 8.0, 1.5, 0.0))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        doors = [r for r in mesh.openings if r.kind == "door"]
+        self.assertTrue(doors)
+        self.assertTrue(all(np.allclose(r.inward, [0, -1, 0]) for r in doors), "a door off the street")
+        self.assertTrue(all(abs(r.origin[2] - 1.5) < 1e-9 for r in doors))
+        from src.stages.buildings import houses_with_street_side
+
+        self.assertEqual(houses_with_street_side(plan, mesh, buildings, faces)["with_door"], 1)
+
+
+class TestOpeningChecks(unittest.TestCase):
+    def test_the_checks_fail_on_a_window_in_a_party_wall_and_a_house_without_its_door(self):
+        from types import SimpleNamespace
+
+        from src.checks.facades import check_openings
+        from src.checks.report import CheckReport
+        from src.doors import road_index
+        from src.facades.reveals import Recess
+        from src.osm_ways import OsmData, OsmWay
+
+        left = _box("NL.IMBAG.Pand.1", 0, 0, 6, 9, 9.0, build_year=1930, function=0)
+        right = _box("NL.IMBAG.Pand.2", 6, 0, 12, 9, 9.0, build_year=1930, function=0)
+        left.archetype = right.archetype = ARCH_HOUSE
+        buildings = BuildingSet([left, right])
+        faces = _faces(buildings)
+        street = OsmWay(1, np.array([[-20.0, -6.0], [30.0, -6.0]]), (1, 2), {"highway": "residential"})
+        plan = plan_walls(buildings, faces, roads=road_index(OsmData(ways=[street])))
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        run = SimpleNamespace(walls=mesh, wall_plan=plan, wall_faces=faces, buildings=buildings)
+
+        def outcome():
+            report = CheckReport()
+            check_openings(report, run)
+            return {c.name: c.passed for c in report.checks}
+
+        self.assertEqual(outcome(), {"openings_on_open_walls": True,
+                                     "doors_on_houses_with_a_street_side": True})
+        party = next(f for f in faces if f.building == 0 and np.allclose(f.normal, [1, 0]))
+        window = mesh.openings[0]
+        mesh.openings.append(Recess(
+            key=tuple(party.key), opening=window.opening, face=party, layout=window.layout, era="interbellum",
+            building=0, depth=0.1, origin=np.array([6.0, 4.0, 4.0]), along=np.array([0.0, 1.0, 0.0]),
+            inward=np.array([-1.0, 0.0, 0.0]), width=1.0, height=1.5))
+        mesh.openings[:] = [r for r in mesh.openings if not (r.building == 1 and r.kind == "door")]
+        self.assertEqual(outcome(), {"openings_on_open_walls": False,
+                                     "doors_on_houses_with_a_street_side": False})
 
 
 class TestMaterials(unittest.TestCase):

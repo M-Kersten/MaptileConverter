@@ -9,8 +9,10 @@ with the run (`src/stages/__init__.py` says how they share it).
 
 Set on the run here, for the stages after these and the checks: `usage`,
 `buildings`, `landmarks`, `roof_atlas`, `observed_plan`, `photo_textures`
-(the walls that wear their photos) and `facades` (what the walls and roofs
-wear). The rest is what these stages hand each other.
+(the walls that wear their photos), `facades` (what the walls and roofs
+wear), and for the checks `wall_plan`, `walls` and `wall_faces` (the walls
+laid out, as built, and their faces). The rest is what these stages hand
+each other.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from .structures import concrete_texture
 
 LOG = logging.getLogger(__name__)
 
-# The painted openings, until they are geometry (`facades.openings`).
+# The painted openings the panels wear until package B3 (`facades.openings`).
 OPENINGS_MATERIAL = "M_facade_openings"
 
 
@@ -44,6 +46,7 @@ def start(run) -> None:
     run.usage = UsageSet()
     run.buildings = None
     run.landmarks = None
+    run.landmark_shapes = {}
     run.landmark_file = None
     run.roof_atlas = RoofAtlas(None, note="switched off (buildings.roof_cm is 0)")
     run.observed_plan = None
@@ -51,6 +54,7 @@ def start(run) -> None:
     run.passage_texture = None
     run.roof_colours = []
     run.facades = None
+    run.wall_plan = run.walls = run.wall_faces = None
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +72,7 @@ def building_function(run) -> None:
 def from_3dbag(run) -> None:
     """The buildings stage, after the pipeline has read OpenStreetMap
     (`street_osm`). Sets `buildings`, `landmarks`, and the meshes of the
-    sails, turbines, doors and solar panels Blender reads."""
+    sails, turbines and solar panels (`landmark_shapes`)."""
     config, work_dir, terrain, usage = run.config, run.work_dir, run.terrain, run.usage
     street_osm, want_solar = run.street_osm, run.want.solar
     # The roads, water and platforms at ground level, for a tunnel through
@@ -102,18 +106,15 @@ def from_3dbag(run) -> None:
         landmarks=landmarks,
         osm=street_osm if bool(config.facade.get("landmarks", True)) else None,
     )
-    # Sails on the windmills the register names, and the wind turbines;
-    # a door in the closed walls of every shed, barn and kiosk.
-    landmark_file = None
+    # Sails on the windmills the register names, and the wind turbines; the
+    # doors of sheds, barns and kiosks follow with the walls
+    # (`facade_textures`), which know which buildings have a door already.
     shapes = landmark_meshes(buildings, landmarks, terrain)
-    shapes.update(door_meshes(buildings, osm=street_osm, terrain=terrain))
     # The solar panels OpenStreetMap maps, in the parks and on the roofs.
     if want_solar and street_osm:
         solar, buildings.solar_stats = solar_meshes(street_osm, buildings, terrain, config.bbox)
         shapes.update(solar)
-    if shapes:
-        landmark_file = save_landmarks(shapes, work_dir / "landmarks.npz")
-    run.buildings, run.landmarks, run.landmark_file = buildings, landmarks, landmark_file
+    run.buildings, run.landmarks, run.landmark_shapes = buildings, landmarks, shapes
 
 
 def roof_textures(run) -> None:
@@ -222,10 +223,12 @@ def wall_faces_of(run):
 
 def facade_textures(run) -> None:
     """The facade textures stage: every wall cut along its openings on its
-    table material, every pitched roof on its tiles, their texture sets and
-    the painted openings, and the buildings file Blender reads. Sets
-    `facades`."""
+    table material, each opening set back by its reveal, every pitched roof
+    on its tiles, their texture sets and the painted openings, the doors of
+    the closed buildings, and the files Blender reads. Sets `facades`,
+    `wall_plan`, `walls` and `landmark_file`."""
     from ..buildings import save_buildings
+    from ..doors import road_index
     from ..facades.openings import layout_atlas, write_atlas
     from ..facades.roofs import plan_roofs
     from ..facades.sets import write_sets
@@ -235,13 +238,21 @@ def facade_textures(run) -> None:
     origin = (float(config.geo.origin_x), float(config.geo.origin_y))
     faces, layouts, readings = wall_faces_of(run)
     textures = run.photo_textures
+    terrain = getattr(run, "terrain", None)
     plan = plan_walls(
         buildings, faces, layouts=layouts, facades=readings,
         min_quality=float(config.facade.get("drawn_min_quality", 0.5)),
         skip_keys=textures.placements.keys() if textures is not None else (),
+        roads=road_index(run.street_osm), ground_at=terrain.sample if terrain is not None else None,
     )
     atlas = layout_atlas()
     walls = cut_walls(buildings, plan, atlas, origin=origin)
+    run.wall_plan, run.walls, run.wall_faces = plan, walls, faces
+    # A door in the closed walls of every shed, barn and kiosk that has none.
+    shapes = dict(getattr(run, "landmark_shapes", None) or {})
+    shapes.update(door_meshes(buildings, osm=run.street_osm, terrain=terrain,
+                              has_door={r.building for r in walls.openings if r.kind == "door"}))
+    run.landmark_file = save_landmarks(shapes, work_dir / "landmarks.npz") if shapes else None
     roof_rows, roof_material, roof_uv, roof_stats = plan_roofs(
         buildings, run.roof_colours, origin=origin)
     entries = write_sets(
@@ -263,6 +274,7 @@ def facade_textures(run) -> None:
             "walls": dict(plan.counts),
             "wall_m2": {k: round(v, 1) for k, v in sorted(walls.area_m2.items())},
             "wall_triangles": int(len(walls.tris)),
+            **opening_stats(plan, walls, buildings, faces),
             "openings_painted": {
                 "_".join(map(str, (CELLS[i][0], *CELLS[i][1]))): n
                 for i, n in sorted(atlas.used.items())
@@ -271,10 +283,55 @@ def facade_textures(run) -> None:
         },
     }
     LOG.info(
-        "walls on %d materials, %d triangles (%d opening cells); pitched roofs on %s",
-        n_walls, len(walls.tris), int((walls.opening >= 0).sum()),
+        "walls on %d materials, %d triangles, %d openings set back (%d left as wall); "
+        "pitched roofs on %s",
+        n_walls, len(walls.tris), len(walls.openings), sum(walls.dropped.values()),
         ", ".join(f"{k} {v['roofs']}" for k, v in roof_stats.items() if k != "photo") or "none",
     )
+
+
+def opening_stats(plan, walls, buildings, faces) -> dict:
+    """What the openings came to: how many of each kind were built, how many
+    the walls could not hold whole, the exposed walls of the kinds meant to
+    have openings that have none, and the houses with a street side that
+    have a door on it (`checks.facades`)."""
+    from collections import Counter
+
+    from ..facades.walls import OPEN_KINDS
+
+    kinds = Counter(r.kind for r in walls.openings)
+    blank = sum(1 for key in plan.chosen if not walls.built.get(key)
+                and buildings.buildings[key[0]].archetype in OPEN_KINDS)
+    houses = houses_with_street_side(plan, walls, buildings, faces)
+    return {
+        "openings": dict(sorted(kinds.items())),
+        "openings_left_as_wall": dict(sorted(walls.dropped.items())),
+        "openings_against_a_neighbour_left_out": int(plan.counts.get("blind_dropped", 0)),
+        "walls_facing_a_street": len(plan.street),
+        "walls_without_openings": blank,
+        "houses_with_a_street_side": houses["houses"],
+        "houses_with_a_door_on_it": houses["with_door"],
+    }
+
+
+def houses_with_street_side(plan, walls, buildings, faces) -> dict:
+    """The houses (`facades.walls.is_house`) with a street side, a wall at
+    ground level facing a street (`plan.street`) big enough to hold an
+    opening (`plan.chosen`), and how many of them have a door built on one
+    of those walls. Lists the ids of the ones without."""
+    from ..facades.walls import is_house
+
+    street = {}
+    for face in faces:
+        key = tuple(face.key)
+        building = buildings.buildings[face.building]
+        if key in plan.street and key in plan.chosen and face.z_min <= building.ground_z_nap + 1.0 \
+                and is_house(building):
+            street.setdefault(face.building, set()).add(key)
+    doors = {(r.building, r.key) for r in walls.openings if r.kind == "door"}
+    without = [buildings.buildings[b].identifier for b, keys in sorted(street.items())
+               if not any((b, k) in doors for k in keys)]
+    return {"houses": len(street), "with_door": len(street) - len(without), "without": without}
 
 
 # ---------------------------------------------------------------------------
@@ -385,7 +442,8 @@ def metadata(run) -> dict:
             ),
             OPENINGS_MATERIAL: (
                 "painted windows, doors and shop fronts, one atlas cell stretched "
-                "over each opening cut out of the wall"
+                "over the panel at the back of each opening, set back in the wall "
+                "by its reveal"
             ),
         },
         "landmarks": dict(getattr(buildings, "landmark_stats", {}) or {}),

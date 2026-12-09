@@ -1,14 +1,16 @@
-"""The painted openings: one small atlas every opening cell is stretched over.
+"""The painted openings: one small atlas the panels of the openings wear.
 
-Until the openings are geometry (package B2), a wall's window, door or shop
-front is the cell of its opening cut out of the wall (`walls.cut_walls`)
-wearing a painting of one. The paintings are few and the same in every area:
-a window of each glazing (sash, casement, plain) in each frame colour and
-three proportions, a door of each colour with or without a fanlight, a shop
-front, a shed's roller door, an office's window band, a church's lancet, an
-arched window, glasshouse glass and a car park's open deck. Each is drawn at
-its usual size in metres, so a frame comes out about as thick on a real
-opening as it is drawn.
+Every opening is geometry (`reveals`): a hole in the wall, its reveal, and
+a panel at the back. Until package B3 builds frames, glass, mullions and
+door leaves in front of it, the panel wears a painting of what fills the
+opening. The paintings are few and the same in every area: a window of each
+glazing (sash, casement, plain) in each frame colour and three proportions,
+a door of each colour with or without a fanlight, a shop door, a shop
+front's glass, a shed's roller door, an office's window band, a church's
+lancet, an arched window and glasshouse glass. Each is drawn at its usual
+size in metres, so a frame comes out about as thick on a real opening as it
+is drawn. A shop's sign board and a car park's open deck are not painted:
+their panels wear table rows (`walls.panel_material`).
 
 The atlas is one colour page, its normal map from the drawn relief (glass
 behind the frame) and a mask with the glass smooth, as URP reads it:
@@ -32,13 +34,15 @@ PAGE_W = 2048
 FRAMES = ((236, 233, 224), (226, 214, 190), (56, 74, 62), (120, 104, 92), (70, 74, 78))
 DOORS = ((40, 58, 46), (52, 38, 32), (30, 32, 36), (96, 36, 32), (34, 48, 74))
 GLASS = (40, 52, 64)
+# A shop's glass: its lit inside, warmer and lighter than a window's.
+SHOP_GLASS = (104, 98, 86)
 STONE = (196, 190, 176)
 # Window proportions: width over height below 0.8 is tall, above 1.4 wide.
 ASPECTS = (("tall", 1.1, 2.0), ("square", 1.4, 1.4), ("wide", 2.2, 1.3))
 PANES = ("sash", "casement", "plain")
 
 # Relief, 0 deepest: glass sits behind its frame.
-RELIEF_FRAME, RELIEF_GLASS, RELIEF_LEAF, RELIEF_DEEP = 0.6, 0.25, 0.45, 0.0
+RELIEF_FRAME, RELIEF_GLASS, RELIEF_LEAF = 0.6, 0.25, 0.45
 SMOOTH_GLASS, SMOOTH_FRAME = 0.85, 0.35
 
 
@@ -54,14 +58,14 @@ def _cells() -> list[tuple[str, tuple, float, float]]:
         cells.append(("door", ("plain", colour), 1.05, 2.3))
     cells += [
         ("door", ("glass", 4), 1.8, 2.4),
-        ("shop", (), 3.0, 2.6),
+        ("door", ("shop", 4), 1.1, 3.0),
+        ("shop", (), 2.2, 2.8),
         ("roller", (), 4.0, 4.2),
         ("band", (4,), 1.7, 1.6),
         ("band", (0,), 1.7, 1.6),
         ("lancet", (), 1.6, 7.0),
         ("arched", (), 1.4, 3.5),
         ("glass", (), 3.0, 3.0),
-        ("deck", (), 5.0, 1.5),
     ]
     return cells
 
@@ -98,8 +102,10 @@ class OpeningAtlas:
             aspect = "tall" if ratio < 0.8 else ("square" if ratio < 1.4 else "wide")
             style = (panes, _nearest(FRAMES, layout.frame_rgb), aspect)
         elif kind == "door":
-            if layout.ground == "shop" or opening.width_m > 1.5:
+            if opening.width_m > 1.5:
                 style = ("glass", 4)
+            elif layout.ground == "shop":
+                style = ("shop", 4)
             else:
                 style = ("house" if layout.ground == "house" else "plain",
                          _nearest(DOORS, layout.door_rgb))
@@ -184,6 +190,15 @@ def draw_cell(kind: str, style: tuple, w: int, h: int):
             _glass(canvas, relief, smooth, f, f, w - f, h, ramp=(1.3, 0.8))
             c = w // 2 - bar // 2
             _box(canvas, relief, smooth, c, f, c + bar, h, frame, RELIEF_FRAME, SMOOTH_FRAME)
+        elif which == "shop":
+            # A glazed door under a fanlight, a push bar across it.
+            fan = h - px(2.3)
+            _glass(canvas, relief, smooth, f, f, w - f, fan, rgb=SHOP_GLASS, ramp=(1.5, 1.1))
+            _box(canvas, relief, smooth, 0, fan, w, fan + f, frame, RELIEF_FRAME, SMOOTH_FRAME)
+            _glass(canvas, relief, smooth, 2 * f, fan + 2 * f, w - 2 * f, h - 2 * f, rgb=SHOP_GLASS,
+                   ramp=(1.25, 0.8))
+            y = h - px(1.05)
+            _box(canvas, relief, smooth, 2 * f, y, w - 2 * f, y + bar, (150, 152, 154), RELIEF_FRAME, 0.6)
         else:
             top = f
             if which == "house":
@@ -200,13 +215,13 @@ def draw_cell(kind: str, style: tuple, w: int, h: int):
                     canvas[y0:y1, x0:x1] = leaf * 0.82
                     relief[y0:y1, x0:x1] = RELIEF_LEAF - 0.08
     elif kind == "shop":
-        dark = np.asarray((46, 46, 48), np.float32)
-        _box(canvas, relief, smooth, 0, 0, w, h, dark, RELIEF_FRAME, 0.4)
-        g = max(1, f // 2)
-        warm = 0.55 * np.asarray(GLASS, np.float32) + 0.45 * np.asarray((92, 84, 72), np.float32)
-        _glass(canvas, relief, smooth, g, g, w - g, h - g, rgb=warm, ramp=(1.2, 0.8))
-        for c in range(px(1.0), w - px(0.5), px(1.0)):
-            _box(canvas, relief, smooth, c, 0, c + g, h, dark, RELIEF_FRAME, 0.4)
+        # One pane in a slim anthracite frame under a transom, the shop lit
+        # behind it; the bays are the wall's piers.
+        frame = np.asarray(FRAMES[4], np.float32)
+        _box(canvas, relief, smooth, 0, 0, w, h, frame, RELIEF_FRAME, 0.4)
+        transom = px(0.55)
+        _glass(canvas, relief, smooth, f, f, w - f, transom, rgb=SHOP_GLASS, ramp=(1.5, 1.1))
+        _glass(canvas, relief, smooth, f, transom + f, w - f, h - f, rgb=SHOP_GLASS, ramp=(1.3, 0.85))
     elif kind == "roller":
         grey = np.asarray((168, 172, 174), np.float32)
         _box(canvas, relief, smooth, 0, 0, w, h, grey, RELIEF_LEAF, 0.45)
@@ -236,14 +251,12 @@ def draw_cell(kind: str, style: tuple, w: int, h: int):
         # Lead cames across the glass.
         for y0 in range(int(rise) + f + px(0.6), h - f, px(0.6)):
             canvas[y0:y0 + max(1, bar // 2), f:w - f] = (70, 70, 72)
-    elif kind == "glass":
+    else:  # glasshouse glass
         alu = np.asarray((214, 218, 220), np.float32)
         _box(canvas, relief, smooth, 0, 0, w, h, alu, RELIEF_FRAME, 0.5)
         _glass(canvas, relief, smooth, bar, bar, w - bar, h - bar, rgb=(150, 170, 172), ramp=(1.1, 0.85))
         for c in range(px(0.6), w, px(0.6)):
             _box(canvas, relief, smooth, c, 0, c + bar, h, alu, RELIEF_FRAME, 0.5)
-    else:  # deck: the dark inside of a car park
-        _box(canvas, relief, smooth, 0, 0, w, h, np.asarray((38, 40, 42), np.float32), RELIEF_DEEP, 0.1)
     return np.clip(canvas, 0, 255).astype(np.uint8), relief, smooth
 
 

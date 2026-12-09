@@ -1,10 +1,11 @@
 """One door in the closed walls of a shed, a barn, a kiosk or a tower.
 
 A building with no unit in the BAG, or one the registers call a barn, a water
-tower or a transformer house, gets walls without windows (src/facade.py). A
-closed wall reads as a block; one door says what it is. Drawing the door into
-the wall texture would repeat it every few metres, all the way round, so it is
-a piece of geometry of its own instead, set on one wall:
+tower or a transformer house, gets walls without windows (`facades.layouts`).
+A closed wall reads as a block; one door says what it is: a piece of geometry
+of its own, set on one wall. A building whose walls already have a door as
+an opening (`facades.walls`) gets none here: one door, one way of making it.
+The wall is:
 
 * the wall that looks at the nearest road, when OpenStreetMap has one near;
 * on a barn, a gable end, where the big doors are;
@@ -251,8 +252,9 @@ def place_door(building, others, roads=None, terrain=None) -> dict[str, list] | 
     return pieces
 
 
-def door_meshes(buildings, osm=None, terrain=None) -> dict[str, np.ndarray]:
-    """Every door, as triangles in RD and NAP per mesh key."""
+def door_meshes(buildings, osm=None, terrain=None, has_door=()) -> dict[str, np.ndarray]:
+    """Every door, as triangles in RD and NAP per mesh key, but for the
+    buildings in `has_door` (indices), whose door is an opening in a wall."""
     import shapely
 
     from .landmarks import footprint
@@ -260,10 +262,11 @@ def door_meshes(buildings, osm=None, terrain=None) -> dict[str, np.ndarray]:
     owners = list(getattr(buildings, "buildings", None) or [])
     if not owners:
         return {}
+    skip = set(has_door)
     wanted = [
-        b for b in owners
+        b for i, b in enumerate(owners)
         if DOORS.get(getattr(b, "archetype", None)) is not None
-        and getattr(b, "kind", "") not in NO_DOOR_KINDS
+        and getattr(b, "kind", "") not in NO_DOOR_KINDS and i not in skip
     ]
     if not wanted:
         return {}
