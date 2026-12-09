@@ -392,7 +392,6 @@ def _box(cx, cy, cz, sx, sy, sz, spin=0.0):
     return corners, faces
 
 
-
 # What the furniture stand-ins are made of: a part to its table material.
 FURNITURE_MATERIALS = {
     "metal": "Staal", "wood": "Hout", "stone": "Hardsteen", "glass": "Glas",
