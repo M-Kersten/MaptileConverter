@@ -87,18 +87,21 @@ ROWS: tuple[Material, ...] = (
     _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0),
     _row("Water", (0.018, 0.045, 0.05), 0.08, kind="water"),
     _row("Markering_Wit", (0.8, 0.8, 0.78), 0.6),
-    # ---- walls
+    # ---- walls. A brick course with its joint is 0.0625 to 0.08 m; the
+    # sizes of five sets are set to give 0.07 m (B1, counted on the albedos:
+    # Poly Haven's sizes gave 0.21 m for brick_wall_001, 0.25 m for
+    # brick_wall_003 and 0.085 m for the other three).
     _row("Gevel_Baksteen_Rood", (0.358, 0.235, 0.167), 0.93, "brick_wall_09", 2.01),
-    _row("Gevel_Baksteen_Bruin", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 3.0),
-    _row("Gevel_Baksteen_Paars", (0.068, 0.041, 0.031), 0.79, "brick_wall_10", 1.9),
-    _row("Gevel_Baksteen_Geel", (0.283, 0.143, 0.053), 0.94, "brick_wall_12", 1.9),
-    _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 4.0),
-    _row("Gevel_Baksteen_Oud", (0.337, 0.183, 0.087), 0.69, "brick_wall_07", 1.7),
+    _row("Gevel_Baksteen_Bruin", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 0.98),
+    _row("Gevel_Baksteen_Paars", (0.068, 0.041, 0.031), 0.79, "brick_wall_10", 1.56),
+    _row("Gevel_Baksteen_Geel", (0.283, 0.143, 0.053), 0.94, "brick_wall_12", 1.56),
+    _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 1.12),
+    _row("Gevel_Baksteen_Oud", (0.337, 0.183, 0.087), 0.69, "brick_wall_07", 1.41),
     _row("Gevel_Stuc", (0.272, 0.246, 0.199), 0.91, "white_plaster_02", 1.0),
     _row("Gevel_Beton", (0.404, 0.368, 0.33), 0.87, "concrete_slab_wall", 2.3),
     _row("Gevel_Damwand", (0.152, 0.182, 0.182), 0.76, "corrugated_iron_03", 2.0),
     _row("Gevel_Natuursteen", (0.563, 0.378, 0.217), 0.88, "sandstone_blocks_04", 3.0),
-    _row("Plint", (0.041, 0.025, 0.019), 0.79, "brick_wall_10", 1.9, tint=_DARKER),
+    _row("Plint", (0.041, 0.025, 0.019), 0.79, "brick_wall_10", 1.56, tint=_DARKER),
     _row("Landmark", (0.5, 0.5, 0.5), 0.8),
     # ---- openings and trim
     _row("Kozijn_Wit", (0.8, 0.8, 0.78), 0.4),
