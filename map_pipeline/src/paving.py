@@ -26,14 +26,13 @@ are its row in the material table (`src/materials.py`).
 from __future__ import annotations
 
 import logging
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from .materials import Material, material as table_row, srgb8
-from .polyhaven import fetch_map, photograph, tint
+from .polyhaven import NORMAL_SUFFIX, fetch_map, photograph, tint
 
 LOG = logging.getLogger(__name__)
 
@@ -322,8 +321,10 @@ def build_paving_textures(
     """A coloured photograph and a normal map for each material that has one.
 
     Written to the work directory as ``paving_<material>.jpg`` and
-    ``paving_<material>_normal.jpg``. A material whose photograph cannot be
-    had is left out, and keeps its flat colour.
+    ``paving_<material>_normal.png``: the importer takes a texture for a
+    normal map by that suffix alone, and reads anything else as colour. A
+    material whose photograph cannot be had is left out, and keeps its flat
+    colour.
     """
     from PIL import Image
 
@@ -351,8 +352,9 @@ def build_paving_textures(
         Image.fromarray(np.clip(coloured, 0, 255).astype(np.uint8)).save(colour_path, quality=92)
         normal_path = None
         if normal_source is not None:
-            normal_path = Path(work_dir) / f"paving_{material}_normal{normal_source.suffix}"
-            shutil.copyfile(normal_source, normal_path)
+            normal_path = Path(work_dir) / f"paving_{material}{NORMAL_SUFFIX}"
+            with Image.open(normal_source) as normal:
+                normal.convert("RGB").save(normal_path)
         made[material] = PavingTexture(
             material=material,
             colour=colour_path,

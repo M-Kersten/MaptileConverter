@@ -176,6 +176,11 @@ class PavingTests(unittest.TestCase):
             entry = paving.scene_entry(made)["Bakstenen"]
             self.assertEqual(entry["colour"], "paving_Bakstenen.jpg")
             self.assertEqual(entry["colour_from"], "street photos")
+            # Unity imports a normal map as one by its "_normal.png" suffix
+            # alone (TerreinLabNames.cs); the source here is a JPEG.
+            self.assertEqual(entry["normal"], "paving_Bakstenen_normal.png")
+            with Image.open(texture.normal) as normal:
+                self.assertEqual(normal.format, "PNG")
 
     def test_ground_uvs_are_metres_over_the_texture(self):
         ns = _process_namespace({"_paving_uv", "planar_uv"})

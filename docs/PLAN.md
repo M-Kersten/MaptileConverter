@@ -189,7 +189,7 @@ the wall and up, roofs along the eaves and up the slope.
 
 - `trees.json` stays, with its setting per tree. It is what *Place trees* reads.
 - `vehicles.json` goes.
-- `metadata.json` gains `review_spots`: six eye-level spots on public roads, `{x, y, z, yaw}` in Unity coordinates, used by the review render and the Unity screenshot command.
+- `metadata.json` gains `review_spots`: six eye-level spots on public roads, `{x, y, z, yaw}` in Unity coordinates, used by the review render and the Unity screenshot command. Three eye points 1.7 m above a road (`maptile_role` "road"), each with a level view down the street and one at the nearest wall, found in the Blender stage (`blender/scene/review_spots.py`). The frame is the one `unity_axis` names and `TerreinLabModel` converts with: x east, y up (the model's heights, NAP minus `ground_z_offset_nap`), z north, metres from the model origin; `yaw` in degrees clockwise from north, as `Quaternion.Euler(0, yaw, 0)` turns +z. Not yet seen in Unity: package C's first screenshot from spot 1 must show the street the review render's `spot_1` shows.
 
 ### 4.4 Unity
 
