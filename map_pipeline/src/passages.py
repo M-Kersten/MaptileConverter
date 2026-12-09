@@ -210,10 +210,18 @@ def opening(geometry, radius: float):
     edges and right-angled corners where they were."""
     if geometry.is_empty or radius <= 0:
         return geometry
+    import shapely
+
     eroded = geometry.buffer(-radius, join_style="mitre", mitre_limit=4.0)
     if eroded.is_empty:
         return eroded
-    return eroded.buffer(radius, join_style="mitre", mitre_limit=4.0).intersection(geometry)
+    widened = eroded.buffer(radius, join_style="mitre", mitre_limit=4.0)
+    try:
+        return widened.intersection(geometry)
+    except shapely.errors.GEOSException:
+        # A mitred buffer can cross itself (golden/nieuwbouw has one), and
+        # GEOS refuses to overlay it; buffer(0) undoes the crossing.
+        return widened.buffer(0).intersection(geometry)
 
 
 class SurfaceHeights:
