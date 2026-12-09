@@ -1,9 +1,6 @@
-"""Facades read off photos as layouts, and walls drawn from layouts."""
+"""Facades read off photos as layouts, and walls laid out from the registers."""
 
-import tempfile
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
@@ -131,60 +128,6 @@ class DataLayoutTests(unittest.TestCase):
         self.assertEqual(merged.material, "plaster")
         good = fl.FacadeLayout(face=0, width_m=8.0, z_min=0.0, z_max=10.0, ground_z=0.0, quality=0.8)
         self.assertIs(fl.merged_layout(good, data, min_quality=0.5), good)
-
-
-class DrawTests(unittest.TestCase):
-    def test_windows_are_drawn_where_the_layout_has_them(self):
-        layout = fl.FacadeLayout(face=0, width_m=4.0, z_min=0.0, z_max=6.0, ground_z=0.0, eave_z=6.0,
-                                 floors=[0.0, 3.0], wall_rgb=(150, 80, 62))
-        layout.openings = [fl.Opening("window", 1.0, 2.2, 3.8, 5.4)]
-        rgb, relief = fl.draw_layout(layout, 0.04, masonry=fl.Masonry(None))
-        self.assertEqual(rgb.shape, (150, 100, 3))
-        # In a pane: off the glazing bars down the middle and across.
-        pane = (int((6.0 - 5.0) / 0.04), int(1.3 / 0.04))
-        glass = rgb[pane]
-        wall = rgb[int((6.0 - 2.0) / 0.04), int(3.5 / 0.04)]
-        self.assertLess(int(glass.sum()), int(wall.sum()))
-        self.assertLess(relief[pane], fl.RELIEF_WALL)
-
-
-class AtlasTests(unittest.TestCase):
-    def test_every_exposed_wall_is_drawn_and_placed(self):
-        from src.photo_coverage import WallFace
-        from src.wall_atlas import draw_walls
-
-        def face(i, x0, building=0):
-            return WallFace(
-                building=building, building_id=f"b{building}", start=np.array([x0, 0.0]),
-                end=np.array([x0 + 6.0, 0.0]), z_min=0.0, z_max=10.0, normal=np.array([0.0, -1.0]),
-                area_m2=60.0, samples=np.zeros((0, 3)), triangles=np.zeros((0, 3, 3)),
-                key=(building, i, 0), exposed=True,
-            )
-
-        faces = [face(0, 0.0), face(1, 10.0), face(2, 20.0)]
-        faces[2].exposed = False  # a party wall: not drawn
-        building = SimpleNamespace(
-            identifier="b0", ground_z_nap=0.0, wall_top_nap=9.0, roof_max_nap=12.0, floors=3,
-            storeys_known=True, function=0, build_year=1900,
-        )
-        buildings = SimpleNamespace(buildings=[building])
-        with tempfile.TemporaryDirectory() as tmp:
-            textures = draw_walls(buildings, faces, Path(tmp), Path(tmp),
-                                  facade_cfg={"photo_textures": False, "drawn_px_per_m": 10.0})
-            self.assertEqual(len(textures.placements), 2)
-            self.assertTrue(all(p.is_file() for p in textures.pages))
-            self.assertTrue(all(p.is_file() for p in textures.normal_pages))
-            self.assertTrue((Path(tmp) / "facade_layouts.json").is_file())
-        placement = textures.placements[(0, 0, 0)]
-        corners = np.array([[0.0, 0.0, 10.0], [6.0, 0.0, 0.0]])
-        uv = placement.uv(corners, textures.page_sizes[placement.page])
-        self.assertTrue(np.all((uv >= 0.0) & (uv <= 1.0)))
-
-    def test_photo_textures_are_off_and_walls_drawn_by_default(self):
-        from src.config import DEFAULTS
-
-        self.assertEqual(DEFAULTS["photos"]["textures"], "off")
-        self.assertTrue(DEFAULTS["facade"]["drawn_walls"])
 
 
 if __name__ == "__main__":
