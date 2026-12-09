@@ -250,21 +250,36 @@ build. A package takes its names off the list when it removes them.
 ```
 library/
   materials.json            the table, as data
-  textures/<set>_albedo.jpg
+  textures/<set>_albedo.jpg   as served; PNG with alpha for a drawn cutout
   textures/<set>_normal.png   OpenGL convention, as Unity wants it
-  textures/<set>_mask.png     R metallic, G occlusion, B free, A smoothness
+  textures/<set>_mask.png     R metallic, G occlusion, B 0, A smoothness
   ATTRIBUTION.txt
 ```
+
+`materials.json` holds `contract` (1), `resolution` and `materials`: one
+entry per row of the table, in its order, with the row's fields (`name`,
+`rgb`, `roughness`, `texture`, `size_m`, `tint`, `kind`, `metallic`,
+`smoothness`) and the paths of its three files, relative to `library/`.
+A plain row has empty paths. `rgb` and `tint` are linear, and a tint above 1
+is applied unclamped.
 
 Source: Poly Haven, CC0, through `https://api.polyhaven.com`. For each set
 the tool takes the `Diffuse`, `nor_gl` and `arm` maps (`arm` is occlusion,
 roughness, metallic in R, G, B) and repacks the mask: R = metallic,
 G = occlusion, A = 1 minus roughness. One resolution per run: 1k by default,
-2k with `--size 2k`. At 2 m per repeat, 1k is 2 mm per pixel.
+2k with `--size 2k`. At 2 m per repeat, 1k is 2 mm per pixel. The albedo is
+copied as served; the tint stays in `materials.json`. With `--offline` the
+tool sends no request and stops at the first missing file. `--list <word>`
+searches the cached catalogue.
 
-Downloads are cached in `work/_textures/`, where `src/textures.py` already
-keeps its files. The fetching code in `src/textures.py` moves into the tool
-and the module goes.
+The two fences, `hek_gaas` and `hek_spijlen`, are drawn by the tool: an RGBA
+albedo in the row's colour with the pattern in alpha, a flat normal, and a
+tile of whole repeats, so it has no seam.
+
+Downloads are cached in `work/_textures/`. The fetcher,
+`fetch_texture(slug, cache, map_name=..., resolution=...)` and
+`catalogue(cache)`, stays in `src/textures.py`. The wall-photo code beside
+it goes with `src/facade.py` (package B).
 
 The library is shared by all areas. An area's output holds no textures
 except `aerial.png`.
@@ -619,8 +634,10 @@ age and use. Roofs with roof materials. No painted tiles.
 
 **Owns.** `src/buildings.py`, `src/usage.py`, a new package `src/facades/`,
 `blender/scene/buildings.py`, their tests. Deletes `src/facade.py`,
-`src/facade_uv.py` and the facade PNGs in the output, and gives the
-orchestrator the list of `facade` config keys that only painted tiles needed.
+`src/facade_uv.py`, the facade PNGs in the output, and the wall-photo code
+in `src/textures.py` (`wall_base`, `load_wall_bases`, `texture_size_m` and
+their helpers, with `TestPhotoTextures`), and gives the orchestrator the
+list of `facade` config keys that only painted tiles needed.
 
 **B1. Walls as facets, roofs as roofs.**
 1. In `_extract_feature`, keep each wall surface as a polygon. Group the
@@ -976,6 +993,7 @@ Report at each gate with numbers and pictures. Keep going between gates.
 | 2026-12-09 | P0.5 tests split | c9f131f | `tests/test_pipeline.py` (11,097 lines) is 40 test files and `tests/helpers.py`, one file per module (`test_<module>.py`, `test_checks_<module>.py`, `test_scene_<module>.py`, `test_live_services.py`); `src/barriers.py` has three because its tests pass 800 lines, and `test_barriers_collision.py` (833) is one class of 820 lines. `tests/test_pipeline.py` now holds only the tests of `pipeline.py`. `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .`: 544, OK, 4 skipped, 8.1 s; the sorted test ids are the same 544 as before; every file passes on its own; without the variable the 4 live tests run and pass here. Python 3.12 with NumPy 1.26.4: 544, OK, 5 skipped (no bpy). Lines after Phase 0 without P0.4: Python outside tests 30,343 (30,983 at P0.1), tests 11,476 (12,247), README 2,161 (2,272). Under `unshare -n` the loopback is down, so the one UI test that talks to 127.0.0.1 fails there; the builds do not need it |
 | 2026-12-09 | P0.6 CI | 3781d30 | `.github/workflows/tests.yml`, on every push and pull request: `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .` from `map_pipeline/` in two jobs. Python 3.13 with NumPy 2 (installs bpy 5.2.5 and the X and GL libraries it links to): 544, OK, 4 skipped, 69 s for the job. NumPy 1 has no wheels for Python 3.13, so its job runs Python 3.12 with NumPy 1.26.4, where bpy does not exist and the Blender tests skip themselves: 544, OK, 5 skipped, 35 s. First run green (run 48201301333). The push of the workflow file was accepted. Actions pinned to `actions/checkout@v7` and `actions/setup-python@v7` (Node 24) |
 | 2026-12-09 | P1.1 material table | 615211d | `src/materials.py`: 58 rows, Appendix A plus `Ponton`; 32 rows have a set. The new rows take flat colour and roughness from the means of their set's 1k albedo and `arm`; the modellers' seven keep theirs. The Blender stage makes every flat material through one function, `flat_material(name)`, and stops on a name outside the table; `make_plain_material`, the colours in `src/layered.py`, `HARBOUR_OBJECTS` and `RAILING_MATERIAL` are gone, and the survey kerb's own grey is `Beton`. Material names in the config are checked against the table. `metadata.json` has `contract: 1` and `materials_used` (centrum 30, woonwijk 25, bedrijven 16, nieuwbouw 24); the new check `materials_in_table` warns about the legacy names (18, 16, 7, 14). Tests: 562, OK, 4 skipped, 9.6 s. Offline golden builds under `unshare -n`: same objects, triangles and buildings, and every material's colour, roughness, metallic and alpha the same as before, dumped from both `.blend` files. Python outside tests +268 −79; `src/config.py` and `pipeline.py` grew by 5 and 1 lines. Found: some sets average far from their names (`leafy_grass` brown, `herringbone_brick_02` beige for a grey paver, `box_profile_metal_sheet` red); P1.2 looks at each |
+| 2026-12-09 | P1.2 library tool | 3a44859 | `tools/build_library.py` writes `map_pipeline/library/` (not in git) from the table: `materials.json` (contract 1, resolution, 58 rows with the paths of their files), per set an albedo, an OpenGL normal and a mask repacked from `arm`, and `ATTRIBUTION.txt`. At 1k: 35 sets (2 drawn), 107 files, 140.7 MB. First run 47.8 s, 63 files fetched (41 MB); rerun offline under `unshare -n` 24 s, the same 107 files byte for byte. The fetcher in `src/textures.py` takes any map at one resolution, with no other standing in, and checks the md5 Poly Haven lists. Picks: `Beplanting` and `Haag` `forest_leaves_03` tinted green, `Dak_Sedum` `aerial_grass_rock` tinted green, `Schutting` `wooden_planks`, `Geluidsscherm` `concrete_slab_wall_02`, `Hout` `old_wood_floor`; `Staal`, `Meerpaal`, `Ponton` plain. Replaced after flat test renders: `Gevel_Damwand` `corrugated_iron_03` and `Roldeur` `painted_metal_shutter` (the red `box_profile_metal_sheet` out), `Klinkers_Grijs` `herringbone_pavement_03` tinted grey (the beige `herringbone_brick_02` out), `Beton_Geel` `concrete_pavement_02` (30 cm tiles), `Dak_Leien` `grey_roof_tiles_02` (`roof_slates_03` has a flashing band every 3 m). The worker had given `Hout` the means of its set, which changed centrum's jetties; the orchestrator put the harbour's colour back. Tests: 583, OK, 4 skipped, 8.1 s. Offline golden builds equal P1.1 in validation, summary and the look of every material, with the same mesh objects and triangles: centrum 23 s, woonwijk 20 s, bedrijven 9 s, nieuwbouw 17 s |
 
 ---
 
@@ -983,12 +1001,15 @@ Report at each gate with numbers and pictures. Keep going between gates.
 
 Flat colours of the first seven rows are the modellers' (in `src/layered.py`
 until P1.1). The other rows with a set take the mean of its 1k albedo and of
-its `arm` roughness; `src/materials.py` holds the numbers. A tint may exceed
+its `arm` roughness, except `Hout`, which keeps the harbour's colour;
+`src/materials.py` holds the numbers. A tint may exceed
 1: `Fietspad` multiplies grey asphalt by (3.36, 0.73, 0.56) to give the
 modellers' red, and the importer sets such a colour by script, unclamped.
 Poly Haven ids and sizes were read from the catalogue on 2026-12-08 and the
-previews were looked at. "pick" means: choose with `build_library.py --list`.
-"plain" means no texture: colour, metallic and smoothness only.
+previews were looked at. The gaps of the first version were picked in P1.2
+with `build_library.py --list`, which also replaced five sets (see the
+progress log). "plain" means no texture: colour, metallic and smoothness
+only.
 
 ### Ground
 
@@ -998,15 +1019,15 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Bakstenen` | clinker roads | `herringbone_brick_03` | 1.98 |
 | `Fietspad` | cycle paths | `clean_asphalt`, tinted red | 2.1 |
 | `Verharding` | other closed paving | `asphalt_04` | 4.04 |
-| `Beton_Geel` | walkways, 30 cm tiles | `concrete_pavement` | 1.8 |
+| `Beton_Geel` | walkways, 30 cm tiles | `concrete_pavement_02` | 1.8 |
 | `Beton` | kerbs, concrete parts | `brushed_concrete` | 2.5 |
-| `Gras` | grass | `leafy_grass` | 2.0 |
-| `Klinkers_Grijs` | concrete paving stones | `herringbone_brick_02` | 1.84 |
+| `Gras` | grass | `leafy_grass`, tinted green | 2.0 |
+| `Klinkers_Grijs` | concrete paving stones | `herringbone_pavement_03`, tinted grey | 2.4 |
 | `Grind` | half paved, gravel | `gravel_ground_01` | 3.0 |
 | `Aarde` | unpaved, fields | `farm_soil` | 2.0 |
 | `Bosgrond` | forest floor | `forrest_ground_01` | 2.0 |
 | `Zand` | sand | `coast_sand_01` | 15.0 |
-| `Beplanting` | planting beds | pick | |
+| `Beplanting` | planting beds | `forest_leaves_03`, tinted green | 2.3 |
 | `Water` | water | plain, kind `water` | |
 | `Markering_Wit` | road markings (Phase 4) | plain | |
 
@@ -1022,7 +1043,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Gevel_Baksteen_Oud` | old orange mix | `brick_wall_07` | 1.7 |
 | `Gevel_Stuc` | plaster | `white_plaster_02` | 1.0 |
 | `Gevel_Beton` | concrete panels | `concrete_slab_wall` | 2.3 |
-| `Gevel_Damwand` | profiled steel cladding | `box_profile_metal_sheet` | 2.0 |
+| `Gevel_Damwand` | profiled steel cladding | `corrugated_iron_03` | 2.0 |
 | `Gevel_Natuursteen` | stone | `sandstone_blocks_04` | 3.0 |
 | `Plint` | plinth band | `brick_wall_10`, darker | 1.9 |
 | `Landmark` | buildings waiting for a hand-made model | plain | |
@@ -1036,7 +1057,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Kozijn_Hout` | dark stained wood frames | plain |
 | `Glas` | glass | plain, kind `glass` |
 | `Deur_Groen`, `Deur_Zwart`, `Deur_Hout` | door leaves | plain |
-| `Roldeur` | roller doors | `box_profile_metal_sheet`, 2.0 m |
+| `Roldeur` | roller doors | `painted_metal_shutter`, 2.0 m |
 | `Hardsteen` | sills, steps, old plinths | plain |
 | `Lijst_Wit` | cornices, fascias | plain |
 | `Zink` | gutters, roof trim | plain |
@@ -1047,10 +1068,10 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 |---|---|---|---|
 | `Dak_Pannen_Oranje` | clay pantiles | `clay_roof_tiles_02` | 2.5 |
 | `Dak_Pannen_Antraciet` | dark tiles | `grey_roof_01` | 8.0 |
-| `Dak_Leien` | slates | `roof_slates_03` | 3.0 |
+| `Dak_Leien` | slates | `grey_roof_tiles_02` | 1.5 |
 | `Dak_Bitumen` | flat roofs | `bitumen` | 20.0 |
 | `Dak_Grind` | gravel on flat roofs | `gravel_ground_01`, lighter | 3.0 |
-| `Dak_Sedum` | green roofs | pick | |
+| `Dak_Sedum` | green roofs | `aerial_grass_rock`, tinted green | 15.0 |
 | `Dak_Staal` | steel roofs | `corrugated_iron_02` | 2.7 |
 | `Dak_Riet` | thatch | `riet_01` | 2.5 |
 
@@ -1059,12 +1080,13 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | Name | Used for | Library set |
 |---|---|---|
 | `Tuinmuur` | garden walls | `brick_wall_001`, 3.0 m |
-| `Schutting` | wooden fences | pick |
-| `Haag` | hedges | pick |
+| `Schutting` | wooden fences | `wooden_planks`, 2.0 m |
+| `Haag` | hedges | `forest_leaves_03`, tinted green, 2.3 m |
 | `Hek_Gaas` | mesh fences | drawn by the tool, kind `cutout` |
 | `Hek_Spijlen` | railings | drawn by the tool, kind `cutout` |
-| `Geluidsscherm` | noise barriers | pick |
-| `Hout`, `Staal`, `Meerpaal`, `Ponton` | as today; `Ponton` (pontoons) was added in P1.1 | plain or pick |
+| `Geluidsscherm` | noise barriers | `concrete_slab_wall_02`, 2.1 m |
+| `Hout` | jetties, fenders | `old_wood_floor`, 3.0 m |
+| `Staal`, `Meerpaal`, `Ponton` | as today; `Ponton` (pontoons) was added in P1.1 | plain |
 | `Boomstam`, `Blad` | tree stand-ins | plain |
 
 ## Appendix B. Facade style table
