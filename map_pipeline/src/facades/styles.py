@@ -77,8 +77,13 @@ DEFAULT_ERA = "modern"
 
 
 def era_of(build_year: int | None, archetype: int) -> str:
-    """The era a building builds in: its archetype's own, else by build year."""
-    if archetype in ARCHETYPE_ERAS:
+    """The era a building builds in: its archetype's own, else by build year.
+
+    A shed from before the war builds in its era: steel cladding is
+    post-war, and a 1911 workshop in Utrecht's centre is brick.
+    """
+    old_shed = archetype == ARCH_INDUSTRIAL and build_year and build_year <= STYLES["interbellum"].until
+    if archetype in ARCHETYPE_ERAS and not old_shed:
         return ARCHETYPE_ERAS[archetype]
     if not build_year:
         return DEFAULT_ERA

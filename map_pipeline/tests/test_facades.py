@@ -55,6 +55,7 @@ class TestStyles(unittest.TestCase):
             self.assertEqual(era_of(year, ARCH_HOUSE), era, year)
         self.assertEqual(era_of(1650, ARCH_MONUMENTAL), "monumental")
         self.assertEqual(era_of(1990, ARCH_INDUSTRIAL), "industrial")
+        self.assertEqual(era_of(1911, ARCH_INDUSTRIAL), "historic")
         self.assertEqual(era_of(2014, ARCH_STRUCTURE), "structure")
 
 
