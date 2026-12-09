@@ -1183,7 +1183,6 @@ class FacadeMeasureTests(unittest.TestCase):
         self.assertLess(wall_gain((250, 248, 245), 1.0), 1.0)
 
     def test_photo_gain_against_the_aerial(self) -> None:
-        from src.camera import project_camera  # noqa: F401
         from src.geo import BBox
         from src.photo_colour import AerialColours, photo_gain
 

@@ -19,17 +19,6 @@ RUN_NETWORK = not os.environ.get("TERREINLAB_OFFLINE")
 HAVE_BPY = importlib.util.find_spec("bpy") is not None
 
 
-def cross2d(a: np.ndarray, b: np.ndarray):
-    """Z component of the cross product of 2-D vectors.
-
-    NumPy 2.0 deprecated passing 2-D vectors to np.cross and will remove it,
-    so the determinant is spelled out rather than relying on that path.
-    """
-    a = np.asarray(a)
-    b = np.asarray(b)
-    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
-
-
 def _block(x0, y0, x1, y1, z0, z1):
     """A 3DBAG-shaped box: four walls and a roof, faces outward, no floor."""
     from src.buildings import triangulate_surface

@@ -327,7 +327,6 @@ class TestTraffic(unittest.TestCase):
     def test_stage_builds_from_fixtures_and_survives_outages(self):
         from unittest import mock
 
-        from src import traffic as module
         from src.signs import Sign, SignSet
         from src.traffic import build_traffic, write_traffic_list
         from src.checks import CheckReport, check_traffic
