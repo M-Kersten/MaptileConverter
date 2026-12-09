@@ -132,6 +132,29 @@ class PavingTests(unittest.TestCase):
         self.assertTrue(source.startswith("typical"))
         self.assertLessEqual(max(tiles), 185)
 
+    def test_a_street_half_in_shadow_keeps_its_sunlit_colour(self):
+        """The aerial is as flown: over a narrow street most of the paving can
+        lie in the flight's shadow, and its median is the shadow's colour."""
+        from PIL import Image
+
+        from src.paving import aerial_colours
+
+        sun, shade = np.array([150, 118, 100]), np.array([60, 48, 42])
+        rng = np.random.default_rng(3)
+        pixels = np.empty((100, 100, 3))
+        pixels[:, :55] = shade  # 55% of the street in shadow
+        pixels[:, 55:] = sun
+        pixels += rng.uniform(-6, 6, pixels.shape)
+        pixels[:, 80:83] = 245  # a white line down the sunlit side
+        street = SimpleNamespace(rings=[_ring(1001, 2001, 1024, 2024)], level=0, material="Bakstenen")
+        with tempfile.TemporaryDirectory() as tmp:
+            aerial = Path(tmp) / "aerial.png"
+            Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8)).save(aerial)
+            # 25 cm a pixel, the top-left corner at (1000, 2025).
+            aerial.with_suffix(".pgw").write_text("0.25\n0\n0\n-0.25\n1000\n2025\n")
+            colours = aerial_colours([street], aerial, aerial.with_suffix(".pgw"))
+        np.testing.assert_allclose(colours["Bakstenen"], sun, atol=6)
+
     def test_a_texture_is_coloured_and_sized_from_its_photograph(self):
         from PIL import Image
 

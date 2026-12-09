@@ -82,7 +82,7 @@ class PavingTexture:
 def aerial_colours(
     areas, aerial_path: Path, world_path: Path, *, max_samples: int = 20000, seed: int = 0
 ) -> dict[str, tuple[int, int, int]]:
-    """The median aerial colour under each material's surfaces, sRGB.
+    """The median sunlit aerial colour under each material's surfaces, sRGB.
 
     Sampled at random points inside the BGT polygons, the outer half metre left
     out: a polygon's edge is where the kerb, the gutter and the next surface
@@ -129,10 +129,11 @@ def aerial_colours(
         if ok.sum() < 50:
             continue
         samples = pixels[rows[ok], cols[ok]].astype(np.float64)
-        # Leave out what is no paving: the flight's shadows, white markings,
-        # a parked car's roof.
+        # The sunlit half: the aerial is as flown, and a narrow street can lie
+        # more than half in the flight's shadow, whose median is no paving's
+        # colour. The top tenth goes too: white markings, a parked car's roof.
         brightness = samples.mean(axis=1)
-        low, high = np.percentile(brightness, [15, 85])
+        low, high = np.percentile(brightness, [50, 90])
         keep = (brightness >= low) & (brightness <= high)
         out[material] = tuple(int(round(v)) for v in np.median(samples[keep], axis=0))
     return out
