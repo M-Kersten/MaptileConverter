@@ -280,9 +280,11 @@ debug logging, `--skip-reimport-check` drops the FBX round-trip check.
 downloaded into `work/` (every response is kept in `work/<area>/_downloads/`);
 it stops and names the file when one is missing.
 
+The tests, one file per module in `tests/`, run from this folder:
+
 ```bash
-python tests/test_pipeline.py            # includes live checks against PDOK/3DBAG
-python tests/test_pipeline.py --offline  # pure logic only
+python -m unittest discover -s tests -t .                       # includes live checks against PDOK/3DBAG
+TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .  # pure logic only
 ```
 
 **Run the tests against both NumPy majors before trusting a change.** NumPy 2
@@ -294,7 +296,7 @@ major says nothing about the other:
 ```bash
 python -m venv .np2 --system-site-packages
 .np2/bin/pip install --upgrade "numpy>=2"
-.np2/bin/python -W error::DeprecationWarning -m unittest discover -s tests
+.np2/bin/python -W error::DeprecationWarning -m unittest discover -s tests -t .
 ```
 
 `-W error::DeprecationWarning` is the part that earns its keep: it catches what

@@ -1,0 +1,83 @@
+"""Tests for the live services: PDOK and 3DBAG, over the network."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from src.geo import BBox
+from tests.helpers import RUN_NETWORK
+
+
+@unittest.skipUnless(RUN_NETWORK, "network tests disabled with TERREINLAB_OFFLINE=1")
+class TestLiveServices(unittest.TestCase):
+    """Checks against the real services, for the assumptions that can drift."""
+
+    def test_wms_layer_title_resolves_to_name(self):
+        from src.config import DEFAULTS
+        from src.imagery import resolve_layer_name
+
+        name, title = resolve_layer_name(
+            DEFAULTS["aerial"]["wms_url"], "Luchtfoto Actueel Ortho 8cm RGB"
+        )
+        self.assertEqual(name, "Actueel_orthoHR")
+        self.assertEqual(title, "Luchtfoto Actueel Ortho 8cm RGB")
+
+    def test_ahn_still_offers_the_expected_coverages(self):
+        from src.config import DEFAULTS
+        from src.elevation import discover_coverages
+
+        coverages = discover_coverages(DEFAULTS["terrain"]["wcs_url"])
+        self.assertIn("dtm_05m", coverages)
+        self.assertIn("dsm_05m", coverages)
+
+    def test_wmts_fallback_produces_a_usable_image(self):
+        """The fallback only runs when WMS fails, so exercise it directly."""
+        from PIL import Image
+
+        from src.config import DEFAULTS
+        from src.imagery import fetch_aerial_wmts
+
+        bbox = BBox(136200, 455200, 136500, 455500)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "wmts.png"
+            fetch_aerial_wmts(
+                bbox,
+                out,
+                layer_name="Actueel_orthoHR",
+                size_px=512,
+                wmts_url=DEFAULTS["aerial"]["wmts_url"],
+            )
+            with Image.open(out) as image:
+                self.assertEqual(image.size, (512, 512))
+                self.assertGreater(np.asarray(image.convert("RGB")).std(), 5.0)
+
+    def test_3dbag_pages_decode_with_their_own_transform(self):
+        """Each page carries its own quantisation grid, and it does differ."""
+        from src.buildings import iter_api_pages
+        from src.config import DEFAULTS
+
+        cfg = DEFAULTS["buildings"]
+        translates = []
+        for index, page in enumerate(
+            iter_api_pages(
+                BBox(136000, 455000, 136100, 455100),
+                api_url=cfg["api_url"],
+                page_limit=2,
+                max_pages=4,
+            )
+        ):
+            translates.append(tuple(page["metadata"]["transform"]["translate"]))
+            if index >= 2:
+                break
+
+        self.assertGreater(len(translates), 1)
+        self.assertGreater(
+            len(set(translates)),
+            1,
+            "pages shared a transform; merging raw pages would be safe, but the "
+            "pipeline no longer assumes that",
+        )
