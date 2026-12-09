@@ -299,14 +299,14 @@ class TestFacadeLooks(unittest.TestCase):
 
         reached = []
 
-        def fake_fetch(slug, work_dir, *, timeout_s=60.0):
+        def fake_fetch(slug, *args):
             reached.append(slug)
             raise TextureUnavailable("stopped before the network")
 
-        import src.textures as textures_module
+        from src import polyhaven
 
-        real = textures_module.fetch_texture
-        textures_module.fetch_texture = fake_fetch
+        real = polyhaven.fetch_map
+        polyhaven.fetch_map = fake_fetch
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 for look in looks_for_style(STYLES[0], 4):
@@ -324,7 +324,7 @@ class TestFacadeLooks(unittest.TestCase):
                         f"era's brick",
                     )
         finally:
-            textures_module.fetch_texture = real
+            polyhaven.fetch_map = real
 
     def test_a_look_borrows_its_era_brick(self):
         from src.facade import STYLES, looks_for_style

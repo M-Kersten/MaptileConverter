@@ -2,6 +2,8 @@
 # aerial rasters alone are tens of megabytes.
 map_pipeline/work/
 map_pipeline/output/
+# The material library, written by map_pipeline/tools/build_library.py.
+map_pipeline/library/
 
 __pycache__/
 *.py[cod]

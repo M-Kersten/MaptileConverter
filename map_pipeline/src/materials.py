@@ -11,8 +11,12 @@ that makes or looks up a material, or in a module-level table
 
 Fields of a row:
 
-* `rgb`, `roughness`: the flat look in Blender. Linear RGB.
-* `texture`: the library set (a Poly Haven id), or None for a plain material.
+* `rgb`, `roughness`: the flat look in Blender. Linear RGB. A textured row
+  has its set's mean albedo times the tint, and its mean roughness, as
+  `tools/build_library.py --print-colours` gives them; the modellers' seven
+  and the harbour's `Hout` keep their own.
+* `texture`: the library set (a Poly Haven id, or a pattern that
+  `tools/build_library.py` draws), or None for a plain material.
 * `size_m`: the real size of one repeat of that set; Unity tiles `1 / size_m`.
 * `tint`: multiplies the texture in Unity, linear. Above 1 lightens.
 * `kind`: `opaque`, `cutout` (mesh fences, railings: half see-through in
@@ -63,26 +67,26 @@ ROWS: tuple[Material, ...] = (
     # 2500 mm square, from api.polyhaven.com/info/brushed_concrete.
     _row("Beton", (0.8, 0.8, 0.8), 0.5, "brushed_concrete", 2.5),
     _row("Gras", (0.0697, 0.1031, 0.0007), 1.0, "leafy_grass", 2.0),
-    _row("Klinkers_Grijs", (0.18, 0.18, 0.17), 0.8, "herringbone_brick_02", 1.84),
-    _row("Grind", (0.25, 0.22, 0.18), 0.9, "gravel_ground_01", 3.0),
-    _row("Aarde", (0.1, 0.065, 0.04), 0.95, "farm_soil", 2.0),
-    _row("Bosgrond", (0.06, 0.045, 0.025), 0.95, "forrest_ground_01", 2.0),
-    _row("Zand", (0.45, 0.37, 0.24), 0.9, "coast_sand_01", 15.0),
-    _row("Beplanting", (0.04, 0.07, 0.02), 0.9),
+    _row("Klinkers_Grijs", (0.232, 0.176, 0.111), 0.94, "herringbone_brick_02", 1.84),
+    _row("Grind", (0.298, 0.236, 0.151), 0.87, "gravel_ground_01", 3.0),
+    _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0),
+    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0),
+    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0),
+    _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0),
     _row("Water", (0.018, 0.045, 0.05), 0.08, kind="water"),
     _row("Markering_Wit", (0.8, 0.8, 0.78), 0.6),
     # ---- walls
-    _row("Gevel_Baksteen_Rood", (0.25, 0.06, 0.035), 0.85, "brick_wall_09", 2.01),
-    _row("Gevel_Baksteen_Bruin", (0.17, 0.07, 0.04), 0.85, "brick_wall_001", 3.0),
-    _row("Gevel_Baksteen_Paars", (0.08, 0.035, 0.03), 0.85, "brick_wall_10", 1.9),
-    _row("Gevel_Baksteen_Geel", (0.45, 0.3, 0.12), 0.85, "brick_wall_12", 1.9),
-    _row("Gevel_Baksteen_Grijs", (0.3, 0.27, 0.22), 0.85, "brick_wall_003", 4.0),
-    _row("Gevel_Baksteen_Oud", (0.33, 0.12, 0.05), 0.85, "brick_wall_07", 1.7),
-    _row("Gevel_Stuc", (0.7, 0.68, 0.62), 0.9, "white_plaster_02", 1.0),
-    _row("Gevel_Beton", (0.4, 0.39, 0.37), 0.85, "concrete_slab_wall", 2.3),
-    _row("Gevel_Damwand", (0.25, 0.27, 0.28), 0.5, "box_profile_metal_sheet", 2.0),
-    _row("Gevel_Natuursteen", (0.45, 0.4, 0.32), 0.85, "sandstone_blocks_04", 3.0),
-    _row("Plint", (0.05, 0.025, 0.02), 0.85, "brick_wall_10", 1.9, tint=_DARKER),
+    _row("Gevel_Baksteen_Rood", (0.358, 0.235, 0.167), 0.93, "brick_wall_09", 2.01),
+    _row("Gevel_Baksteen_Bruin", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 3.0),
+    _row("Gevel_Baksteen_Paars", (0.068, 0.041, 0.031), 0.79, "brick_wall_10", 1.9),
+    _row("Gevel_Baksteen_Geel", (0.283, 0.143, 0.053), 0.94, "brick_wall_12", 1.9),
+    _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 4.0),
+    _row("Gevel_Baksteen_Oud", (0.337, 0.183, 0.087), 0.69, "brick_wall_07", 1.7),
+    _row("Gevel_Stuc", (0.272, 0.246, 0.199), 0.91, "white_plaster_02", 1.0),
+    _row("Gevel_Beton", (0.404, 0.368, 0.33), 0.87, "concrete_slab_wall", 2.3),
+    _row("Gevel_Damwand", (0.152, 0.182, 0.182), 0.76, "corrugated_iron_03", 2.0),
+    _row("Gevel_Natuursteen", (0.563, 0.378, 0.217), 0.88, "sandstone_blocks_04", 3.0),
+    _row("Plint", (0.041, 0.025, 0.019), 0.79, "brick_wall_10", 1.9, tint=_DARKER),
     _row("Landmark", (0.5, 0.5, 0.5), 0.8),
     # ---- openings and trim
     _row("Kozijn_Wit", (0.8, 0.8, 0.78), 0.4),
@@ -92,27 +96,30 @@ ROWS: tuple[Material, ...] = (
     _row("Deur_Groen", (0.02, 0.08, 0.04), 0.4),
     _row("Deur_Zwart", (0.02, 0.02, 0.02), 0.4),
     _row("Deur_Hout", (0.15, 0.07, 0.03), 0.6),
-    _row("Roldeur", (0.3, 0.32, 0.33), 0.5, "box_profile_metal_sheet", 2.0),
+    _row("Roldeur", (0.152, 0.182, 0.182), 0.76, "corrugated_iron_03", 2.0),
     _row("Hardsteen", (0.12, 0.12, 0.13), 0.6),
     _row("Lijst_Wit", (0.8, 0.8, 0.78), 0.5),
     _row("Zink", (0.35, 0.37, 0.38), 0.45, metallic=1.0),
     # ---- roofs
-    _row("Dak_Pannen_Oranje", (0.35, 0.1, 0.04), 0.8, "clay_roof_tiles_02", 2.5),
-    _row("Dak_Pannen_Antraciet", (0.04, 0.04, 0.045), 0.7, "grey_roof_01", 8.0),
-    _row("Dak_Leien", (0.06, 0.065, 0.075), 0.6, "roof_slates_03", 3.0),
-    _row("Dak_Bitumen", (0.05, 0.05, 0.05), 0.9, "bitumen", 20.0),
-    _row("Dak_Grind", (0.35, 0.33, 0.3), 0.9, "gravel_ground_01", 3.0, tint=_LIGHTER),
-    _row("Dak_Sedum", (0.12, 0.13, 0.04), 0.9),
-    _row("Dak_Staal", (0.3, 0.32, 0.33), 0.5, "corrugated_iron_02", 2.7),
-    _row("Dak_Riet", (0.25, 0.18, 0.09), 0.95, "riet_01", 2.5),
+    _row("Dak_Pannen_Oranje", (0.311, 0.086, 0.027), 0.92, "clay_roof_tiles_02", 2.5),
+    _row("Dak_Pannen_Antraciet", (0.109, 0.106, 0.097), 0.86, "grey_roof_01", 8.0),
+    _row("Dak_Leien", (0.17, 0.163, 0.144), 0.5, "roof_slates_03", 3.0),
+    _row("Dak_Bitumen", (0.043, 0.038, 0.035), 0.94, "bitumen", 20.0),
+    _row("Dak_Grind", (0.387, 0.307, 0.196), 0.87, "gravel_ground_01", 3.0, tint=_LIGHTER),
+    _row("Dak_Sedum", (0.099, 0.097, 0.014), 0.94, "concrete_moss", 3.0),
+    _row("Dak_Staal", (0.1, 0.098, 0.083), 0.52, "corrugated_iron_02", 2.7),
+    _row("Dak_Riet", (0.132, 0.118, 0.101), 0.85, "riet_01", 2.5),
     # ---- barriers, structures, stand-ins
-    _row("Tuinmuur", (0.17, 0.07, 0.04), 0.85, "brick_wall_001", 3.0),
-    _row("Schutting", (0.12, 0.08, 0.05), 0.8),
-    _row("Haag", (0.03, 0.07, 0.02), 0.9),
-    _row("Hek_Gaas", (0.02, 0.06, 0.03), 0.5, kind="cutout"),
-    _row("Hek_Spijlen", (0.02, 0.02, 0.025), 0.5, kind="cutout"),
-    _row("Geluidsscherm", (0.15, 0.12, 0.08), 0.85),
-    _row("Hout", (0.16, 0.1, 0.055), 0.8),
+    _row("Tuinmuur", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 3.0),
+    _row("Schutting", (0.082, 0.058, 0.044), 0.74, "weathered_planks", 2.0),
+    # Poly Haven has no hedge: fallen leaves of hedge size, tinted green.
+    _row("Haag", (0.035, 0.07, 0.02), 0.79, "forest_leaves_03", 2.3,
+         tint=(0.49, 1.5, 1.06)),
+    # The two cutout patterns are drawn by the library tool.
+    _row("Hek_Gaas", (0.028, 0.06, 0.04), 0.5, "drawn_chain_link", 1.0, kind="cutout"),
+    _row("Hek_Spijlen", (0.021, 0.022, 0.026), 0.5, "drawn_railing", 0.96, kind="cutout"),
+    _row("Geluidsscherm", (0.174, 0.15, 0.108), 0.51, "concrete", 4.0),
+    _row("Hout", (0.16, 0.1, 0.055), 0.8, "weathered_brown_planks", 1.8),
     _row("Staal", (0.2, 0.22, 0.24), 0.4),
     _row("Meerpaal", (0.06, 0.05, 0.04), 0.7),
     _row("Ponton", (0.12, 0.12, 0.13), 0.6),

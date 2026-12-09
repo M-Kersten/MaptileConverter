@@ -1,34 +1,29 @@
-"""Photographed wall surfaces, fetched once and cached.
+"""Photographed wall surfaces under the painted facade tiles of `src/facade.py`.
+
+Package B of docs/PLAN.md deletes this module together with `src/facade.py`.
+The photographs come from Poly Haven through `src/polyhaven.py`, which keeps
+them in `work/_textures/` beside the library tool's downloads.
 
 The generated facade gets its *layout* right — bay spacing, storey lines,
 window proportions — but its wall is value noise, and at street level value
 noise reads as noise rather than as brick. A photograph of real brickwork,
 sampled at its true size, fixes the part the layout cannot.
 
-Poly Haven is the source because its textures are CC0: no attribution
-required, no licence to propagate into whatever the model ends up in, and no
-API key to manage. Each asset publishes the real-world size it covers, which
-is what makes it possible to sample bricks at 210 mm rather than at whatever
-size happens to fill the tile — scale is the first thing the eye catches.
-
-Nothing here is required. The download happens once per area, the result is
-cached under the work directory, and a run with no network falls back to the
-procedural wall, so the pipeline stays repeatable offline.
+Nothing here is required. The download happens once, the result is cached,
+and a run with no network falls back to the procedural wall.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 
 import numpy as np
 
-from .http_util import get_with_retry, short_error
+from . import polyhaven
+from .http_util import short_error
 
 LOG = logging.getLogger(__name__)
-
-API = "https://api.polyhaven.com"
 
 # One surface per facade style, chosen to match what the style is describing.
 # Dutch cities are overwhelmingly brick, which is why most of these are.
@@ -52,110 +47,10 @@ WALL_TEXTURES: dict[str, str] = {
 # 1k is more than enough under a 512 px tile, and keeps the download to about a
 # megabyte per style rather than fifty.
 RESOLUTION = "1k"
-FORMAT = "jpg"
-
-LICENCE = "Poly Haven textures are CC0. https://polyhaven.com/license"
 
 
 class TextureUnavailable(RuntimeError):
     """No photograph could be had, so the caller should draw its own wall."""
-
-
-def _cache_dir(work_dir: Path) -> Path:
-    # Above the per-area directory: the same brick serves every area, and
-    # re-downloading it per run would be rude to a service giving it away.
-    return work_dir.parent / "_textures"
-
-
-def _diffuse_entry(files: dict) -> dict:
-    """Find the albedo map, whatever this asset happens to call it.
-
-    Poly Haven is not consistent: most assets expose ``Diffuse``, some only
-    ``diff_png``, a few use ``albedo``.
-    """
-    for key in ("Diffuse", "diffuse", "diff", "diff_png", "albedo", "Albedo"):
-        entry = files.get(key)
-        if isinstance(entry, dict) and entry:
-            return entry
-    raise TextureUnavailable("asset publishes no diffuse map")
-
-
-def _pick_file(entry: dict) -> str:
-    resolutions = [RESOLUTION] + [r for r in entry if r != RESOLUTION]
-    for resolution in resolutions:
-        formats = entry.get(resolution) or {}
-        for fmt in (FORMAT, "png", "jpg"):
-            spec = formats.get(fmt)
-            if isinstance(spec, dict) and spec.get("url"):
-                return str(spec["url"])
-    raise TextureUnavailable("asset publishes no downloadable diffuse map")
-
-
-def fetch_texture(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> Path:
-    """Download one texture's albedo, or return the copy already on disk."""
-    cache = _cache_dir(work_dir)
-    cache.mkdir(parents=True, exist_ok=True)
-
-    for existing in cache.glob(f"{slug}_{RESOLUTION}.*"):
-        return existing
-
-    meta_path = cache / f"{slug}.json"
-    if meta_path.is_file():
-        files = json.loads(meta_path.read_text(encoding="utf-8"))
-    else:
-        response = get_with_retry(
-            f"{API}/files/{slug}",
-            timeout=timeout_s,
-            max_retries=2,
-            description=f"texture metadata for {slug}",
-        )
-        files = response.json()
-        meta_path.write_text(json.dumps(files), encoding="utf-8")
-
-    url = _pick_file(_diffuse_entry(files))
-    suffix = Path(url).suffix or ".jpg"
-    path = cache / f"{slug}_{RESOLUTION}{suffix}"
-
-    response = get_with_retry(
-        url,
-        timeout=timeout_s,
-        max_retries=2,
-        expect_binary=True,
-        description=f"texture {slug}",
-    )
-    path.write_bytes(response.content)
-    LOG.info("cached %s (%.1f MB)", path.name, len(response.content) / 1e6)
-    return path
-
-
-def texture_size_m(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> tuple[float, float]:
-    """How much wall the photograph covers, in metres.
-
-    Without this the bricks come out at whatever size fills the tile, which is
-    the difference between a wall and a photograph of a wall.
-    """
-    cache = _cache_dir(work_dir)
-    cache.mkdir(parents=True, exist_ok=True)
-    index_path = cache / "assets.json"
-
-    if index_path.is_file():
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-    else:
-        response = get_with_retry(
-            f"{API}/assets?t=textures",
-            timeout=timeout_s,
-            max_retries=2,
-            description="texture index",
-        )
-        index = response.json()
-        index_path.write_text(json.dumps(index), encoding="utf-8")
-
-    dimensions = (index.get(slug) or {}).get("dimensions")
-    if not dimensions or len(dimensions) < 2:
-        # A sane default beats failing: most wall textures are a couple of
-        # metres square.
-        return 2.0, 2.0
-    return float(dimensions[0]) / 1000.0, float(dimensions[1]) / 1000.0
 
 
 def _tile_to(pixels: np.ndarray, size_px: int, repeats_x: float, repeats_y: float) -> np.ndarray:
@@ -196,7 +91,6 @@ def wall_base(
     tile_width_m: float,
     tile_height_m: float,
     tint_strength: float = 0.6,
-    timeout_s: float = 60.0,
 ) -> np.ndarray:
     """A photographed wall for one style, tiled and tinted to fit its tile.
 
@@ -212,8 +106,12 @@ def wall_base(
 
     from PIL import Image
 
-    path = fetch_texture(slug, work_dir, timeout_s=timeout_s)
-    photo_w, photo_h = texture_size_m(slug, work_dir, timeout_s=timeout_s)
+    # Above the per-area directory: the same brick serves every area.
+    cache = work_dir.parent / "_textures"
+    path = polyhaven.fetch_map(slug, "Diffuse", RESOLUTION, cache)
+    # A sane default beats failing: most wall textures are a couple of metres.
+    info = polyhaven.catalogue(cache).get(slug) or {}
+    photo_w, photo_h = polyhaven.dimensions_m(info) or (2.0, 2.0)
 
     with Image.open(path) as image:
         pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
@@ -234,7 +132,6 @@ def load_wall_bases(
     *,
     tile_heights: list[float],
     tint_strength: float = 0.6,
-    timeout_s: float = 60.0,
 ) -> dict[int, np.ndarray]:
     """Fetch what is available, and say plainly what is not.
 
@@ -254,7 +151,6 @@ def load_wall_bases(
                 tile_width_m=style.tile_width_m,
                 tile_height_m=tile_heights[index],
                 tint_strength=tint_strength,
-                timeout_s=timeout_s,
             )
         except TextureUnavailable as exc:
             missed.append(f"{style.name} ({exc})")
@@ -275,12 +171,9 @@ def load_wall_bases(
 
 
 __all__ = [
-    "LICENCE",
     "RESOLUTION",
-    "TextureUnavailable",
     "WALL_TEXTURES",
-    "fetch_texture",
+    "TextureUnavailable",
     "load_wall_bases",
-    "texture_size_m",
     "wall_base",
 ]

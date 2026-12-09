@@ -239,8 +239,8 @@ Rules:
 
 ```
 library/
-  materials.json            the table, as data
-  textures/<set>_albedo.jpg
+  materials.json            the table, as data, with each set's three file names
+  textures/<set>_albedo.jpg   a png with alpha for the two drawn cutouts
   textures/<set>_normal.png   OpenGL convention, as Unity wants it
   textures/<set>_mask.png     R metallic, G occlusion, B free, A smoothness
   ATTRIBUTION.txt
@@ -250,11 +250,13 @@ Source: Poly Haven, CC0, through `https://api.polyhaven.com`. For each set
 the tool takes the `Diffuse`, `nor_gl` and `arm` maps (`arm` is occlusion,
 roughness, metallic in R, G, B) and repacks the mask: R = metallic,
 G = occlusion, A = 1 minus roughness. One resolution per run: 1k by default,
-2k with `--size 2k`. At 2 m per repeat, 1k is 2 mm per pixel.
+2k with `--size 2k`. At 2 m per repeat, 1k is 2 mm per pixel. The two
+cutout patterns, `drawn_chain_link` and `drawn_railing`, are drawn by the
+tool.
 
-Downloads are cached in `work/_textures/`, where `src/textures.py` already
-keeps its files. The fetching code in `src/textures.py` moves into the tool
-and the module goes.
+Downloads are cached in `work/_textures/` by `src/polyhaven.py`, the one
+fetching module. The tool uses it, and so do the painted walls that
+`src/textures.py` keeps until package B deletes it with `src/facade.py`.
 
 The library is shared by all areas. An area's output holds no textures
 except `aerial.png`.
@@ -759,7 +761,9 @@ with PBR materials, prefabs where they exist and a report of what is missing.
 2. **Material library.** Menu "TerreinLab > Build Material Library": reads
    `library/materials.json`, copies the textures into
    `Assets/TerreinLab/Library/`, sets their import options (normal map type,
-   linear for masks), and creates one URP Lit material per row: base map and
+   linear for masks, mip maps that preserve alpha coverage for the two
+   cutout albedos, whose wire covers about 12 percent of a tile and fades
+   out a few metres away without it), and creates one URP Lit material per row: base map and
    tint, normal map, the mask as metallic and occlusion map, tiling
    `1 / size_m`, alpha clipping for `cutout`, a dark smooth opaque material
    for `glass`. After setting properties, let Unity validate the keywords
@@ -966,8 +970,11 @@ Report at each gate with numbers and pictures. Keep going between gates.
 ## Appendix A. Material table v1
 
 Flat colours of the first seven rows are the ones in `src/layered.py` today.
+The other rows with a set take the set's mean colour and roughness
+(`build_library.py --print-colours`, P1.2); `Hout` keeps its own.
 Poly Haven ids and sizes were read from the catalogue on 2026-12-08 and the
-previews were looked at. "pick" means: choose with `build_library.py --list`.
+previews were looked at. The gaps were filled on 2026-12-09 with
+`build_library.py --list`, after looking at the previews.
 "plain" means no texture: colour, metallic and smoothness only.
 
 ### Ground
@@ -979,14 +986,14 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Fietspad` | cycle paths | `clean_asphalt`, tinted red | 2.1 |
 | `Verharding` | other closed paving | `asphalt_04` | 4.04 |
 | `Beton_Geel` | walkways, 30 cm tiles | `concrete_pavement` | 1.8 |
-| `Beton` | kerbs, concrete parts | `brushed_concrete` | read from catalogue |
+| `Beton` | kerbs, concrete parts | `brushed_concrete` | 2.5 |
 | `Gras` | grass | `leafy_grass` | 2.0 |
 | `Klinkers_Grijs` | concrete paving stones | `herringbone_brick_02` | 1.84 |
 | `Grind` | half paved, gravel | `gravel_ground_01` | 3.0 |
 | `Aarde` | unpaved, fields | `farm_soil` | 2.0 |
 | `Bosgrond` | forest floor | `forrest_ground_01` | 2.0 |
 | `Zand` | sand | `coast_sand_01` | 15.0 |
-| `Beplanting` | planting beds | pick | |
+| `Beplanting` | planting beds | `wood_chips`, bark mulch | 2.0 |
 | `Water` | water | plain, kind `water` | |
 | `Markering_Wit` | road markings (Phase 4) | plain | |
 
@@ -1002,7 +1009,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Gevel_Baksteen_Oud` | old orange mix | `brick_wall_07` | 1.7 |
 | `Gevel_Stuc` | plaster | `white_plaster_02` | 1.0 |
 | `Gevel_Beton` | concrete panels | `concrete_slab_wall` | 2.3 |
-| `Gevel_Damwand` | profiled steel cladding | `box_profile_metal_sheet` | 2.0 |
+| `Gevel_Damwand` | profiled steel cladding | `corrugated_iron_03` | 2.0 |
 | `Gevel_Natuursteen` | stone | `sandstone_blocks_04` | 3.0 |
 | `Plint` | plinth band | `brick_wall_10`, darker | 1.9 |
 | `Landmark` | buildings waiting for a hand-made model | plain | |
@@ -1016,7 +1023,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Kozijn_Hout` | dark stained wood frames | plain |
 | `Glas` | glass | plain, kind `glass` |
 | `Deur_Groen`, `Deur_Zwart`, `Deur_Hout` | door leaves | plain |
-| `Roldeur` | roller doors | `box_profile_metal_sheet` |
+| `Roldeur` | roller doors | `corrugated_iron_03` |
 | `Hardsteen` | sills, steps, old plinths | plain |
 | `Lijst_Wit` | cornices, fascias | plain |
 | `Zink` | gutters, roof trim | plain |
@@ -1030,23 +1037,24 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Dak_Leien` | slates | `roof_slates_03` | 3.0 |
 | `Dak_Bitumen` | flat roofs | `bitumen` | 20.0 |
 | `Dak_Grind` | gravel on flat roofs | `gravel_ground_01`, lighter | 3.0 |
-| `Dak_Sedum` | green roofs | pick | |
+| `Dak_Sedum` | green roofs | `concrete_moss`, a moss carpet | 3.0 |
 | `Dak_Staal` | steel roofs | `corrugated_iron_02` | 2.7 |
 | `Dak_Riet` | thatch | `riet_01` | 2.5 |
 
 ### Barriers, structures, stand-ins
 
-| Name | Used for | Library set |
-|---|---|---|
-| `Tuinmuur` | garden walls | `brick_wall_001` |
-| `Schutting` | wooden fences | pick |
-| `Haag` | hedges | pick |
-| `Hek_Gaas` | mesh fences | drawn by the tool, kind `cutout` |
-| `Hek_Spijlen` | railings | drawn by the tool, kind `cutout` |
-| `Geluidsscherm` | noise barriers | pick |
-| `Hout`, `Staal`, `Meerpaal` | as today | plain or pick |
-| `Ponton` | pontoons in harbours | plain |
-| `Boomstam`, `Blad` | tree stand-ins | plain |
+| Name | Used for | Library set | Size (m) |
+|---|---|---|---|
+| `Tuinmuur` | garden walls | `brick_wall_001` | 3.0 |
+| `Schutting` | wooden fences | `weathered_planks`, vertical boards of 0.22 m | 2.0 |
+| `Haag` | hedges | `forest_leaves_03`, tinted green: Poly Haven has no hedge | 2.3 |
+| `Hek_Gaas` | mesh fences | `drawn_chain_link`, drawn by the tool, kind `cutout`: green wire of 3 mm, 50 mm mesh | 1.0 |
+| `Hek_Spijlen` | railings | `drawn_railing`, drawn by the tool, kind `cutout`: round bars of 20 mm, 120 mm apart | 0.96 |
+| `Geluidsscherm` | noise barriers | `concrete`, ribbed concrete panels | 4.0 |
+| `Hout` | jetties, fenders | `weathered_brown_planks` | 1.8 |
+| `Staal`, `Meerpaal` | railings, mooring posts | plain | |
+| `Ponton` | pontoons in harbours | plain | |
+| `Boomstam`, `Blad` | tree stand-ins | plain | |
 
 ## Appendix B. Facade style table
 
