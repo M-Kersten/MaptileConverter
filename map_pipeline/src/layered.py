@@ -301,6 +301,11 @@ def classify(collection: str, properties: dict) -> tuple[int, str] | None:
         return TERRAIN, unpaved_material(physical, plus)
     if collection == "begroeidterreindeel":
         return GRASS, green_material(physical, plus)
+    if collection == "ondersteunendwaterdeel":
+        # The banks of ditches and canals ("oever, slootkant"), grown over; a
+        # mud flat ("slik") is bare.
+        kind = str(properties.get("type") or "").lower()
+        return (TERRAIN, "Aarde") if "slik" in kind else (GRASS, "Gras")
     if collection == "onbegroeidterreindeel":
         if not paved:
             return TERRAIN, unpaved_material(physical, plus)

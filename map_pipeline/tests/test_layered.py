@@ -140,6 +140,8 @@ class TestLayeredGround(unittest.TestCase):
             ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "groenvoorziening",
                                       "plus_fysiek_voorkomen": "planten"}, (GRASS, "Beplanting")),
             ("waterdeel", {"type": "watergang"}, None),
+            ("ondersteunendwaterdeel", {"type": "oever, slootkant"}, (GRASS, "Gras")),
+            ("ondersteunendwaterdeel", {"type": "slik"}, (TERRAIN, "Aarde")),
         ]
         for collection, properties, want in cases:
             with self.subTest(collection=collection, properties=properties):

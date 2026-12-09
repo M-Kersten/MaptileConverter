@@ -784,6 +784,8 @@ AREA_COLLECTIONS = (
     "ondersteunendwegdeel",
     "begroeidterreindeel",
     "onbegroeidterreindeel",
+    # The banks of the water.
+    "ondersteunendwaterdeel",
 )
 
 
