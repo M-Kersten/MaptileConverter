@@ -129,8 +129,8 @@ def aerial_colours(
         if ok.sum() < 50:
             continue
         samples = pixels[rows[ok], cols[ok]].astype(np.float64)
-        # Leave out what is no paving: shade the deshadowing missed, white
-        # markings, a parked car's roof.
+        # Leave out what is no paving: the flight's shadows, white markings,
+        # a parked car's roof.
         brightness = samples.mean(axis=1)
         low, high = np.percentile(brightness, [15, 85])
         keep = (brightness >= low) & (brightness <= high)

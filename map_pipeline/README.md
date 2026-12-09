@@ -564,14 +564,12 @@ Other knobs worth knowing:
 | `trees.enabled` | `true` | Fetch BGT trees and give them AHN heights. |
 | `trees.geometry` | `true` | Also bake low-poly tree meshes into the FBX. `trees.json` is written either way. |
 | `trees.crown_search_m` | `3.0` | Radius the canopy height is taken as a maximum over. |
-| `trees.ground_shade` | `0.35` | How far the aerial is darkened under each canopy. The photo is flown leaf-off, so without this the ground under a tree is lit as if the tree were not there. Ambient occlusion, not a sun shadow. `0` leaves the photo alone. |
 | `surfaces.water` | `true` | Replace the interpolated canal bulge with real water surfaces. |
 | `surfaces.road_geometry` | `true` | Build roads as their own surface, one object per street, instead of only as raster class. See [Roads](#roads). |
 | `surfaces.road_lift_m` | `0.03` | How far the carriageway sits above the surveyed ground. The terrain is then fitted under it, so this is a height, not a depth-fighting margin. |
 | `surfaces.kerb_m` | `0.10` | How far footways stand above the carriageway, with a vertical kerb face between. `0` lays everything flat. |
 | `surfaces.nwb_url` | PDOK NWB | Where the national road centrelines come from. Without them the roads draw their own centrelines and nothing else changes. |
 | `surfaces.land_cover` | `true` | Classify the ground and export the class map. |
-| `surfaces.detail_strength` | `0.22` | Per-class grain mixed into the aerial. 0 disables it. |
 | `surfaces.water_depth_m` | `1.2` | How far each bed is sunk below its own water level. |
 | `furniture.enabled` | `true` | Lampposts, bollards, sign posts, benches and the rest of the BGT's street furniture. |
 | `signs.enabled` | `true` | Traffic signs from the NDW register. See [Traffic signs](#traffic-signs). |
@@ -630,7 +628,6 @@ Other knobs worth knowing:
 | `buildings.roof_padding_px` | `4` | Photo kept round each roof inside its rectangle, so the first mipmaps do not blend it with the rectangle packed next to it. |
 | `terrain.grid_m` | `2.0` | Ground grid spacing; set by `detail`. See [Terrain](#terrain). |
 | `terrain.feature_edges` | `["water", "roads", "buildings"]` | Which outlines the terrain's edges follow, each with a row of quads alongside. `[]` gives the plain grid. |
-| `aerial.deshadow` | `1.0` | How much of the flown sun to take back out of the photo, 0 to 1. See [The flown sun](#the-flown-sun-and-taking-it-back-out). `0` leaves it as flown. |
 | `aerial.max_request_px` | `2000` | Tile size for the WMS mosaic; the service caps requests at 2500. |
 
 ### Roofs
@@ -661,10 +658,10 @@ roofs get a photo of their own, fetched only where they are (`src/roofs.py`):
   rectangle split between two requests joins without a seam and nothing is
   resampled. A window the WMS refuses is mosaicked from WMTS tiles; if neither
   answers, the roofs stay on the aerial and the run warns.
-* **Mapped and relit.** Each roof triangle's UV points into its rectangle
-  (`work/<area>/roofs.npz`, read by the Blender stage), and the relighting
-  stage takes the flown sun out of the pages exactly as it does out of the
-  ground (see [The flown sun](#the-flown-sun-and-taking-it-back-out)).
+* **Mapped.** Each roof triangle's UV points into its rectangle
+  (`work/<area>/roofs.npz`, read by the Blender stage). The pages are the
+  photo as the service sends it, the same flight as the aerial, so roofs and
+  ground match without any correction.
 
 Measured over a 500 m square of Utrecht centre round the Dom, at Standard, the
 same area built with `roof_cm: 0` against the default:
@@ -673,7 +670,6 @@ same area built with `roof_cm: 0` against the default:
 | --- | --- | --- |
 | roofs | on the 2000 px aerial, 25 cm/px | one 5504 x 5204 page, 10 cm/px |
 | fetched for the roofs | nothing | 27.2 Mpx in 16 requests, 3.6 s |
-| run time | 137 s | 18 s more: 5.9 s roof stage, 10 s relighting, 2 s checks |
 | output folder | 51 MB | 89 MB, of which `roofs_00.png` 38 MB |
 | detail on the roofs | 4.1 | 12.2 |
 
@@ -692,17 +688,16 @@ does not.
 **At a square kilometre the budget decides.** The square kilometre of the
 default `config.json`, which overlaps most of the 500 m square above, holds
 2,557 roofs: at 10 cm they would need more than the 48 Mpx Standard allows. They come out at 13.6 cm/px instead, on
-one 7164 x 6700 page: 54 Mpx fetched in 23 requests in 8.4 s, 30 s added to the
-fetch and relighting stages of a 400 s run, and a 71 MB page beside a 30 MB
-aerial. The log and `roof_resolution_as_asked` both say so. That is still
+one 7164 x 6700 page: 54 Mpx fetched in 23 requests in 8.4 s, and a 71 MB page
+beside a 30 MB aerial. The log and `roof_resolution_as_asked` both say so. That is still
 nearly twice as sharp as the ground in each direction; for 10 cm over a square
 kilometre of city centre, raise `roof_max_mpx` and expect a second page.
 
 Two things were weighed and left out. Rectangles turned to each building would
 pack tighter where the streets run every way, but every roof pixel would then
 be resampled off the service's grid, which costs some of the sharpness this is
-for. And the pages are PNG like every other texture here: the photo has been
-relit, so a JPEG would be a second lossy generation. As JPEG at quality 92 the
+for. And the pages are PNG like every other texture here: the service sends
+JPEG, so a JPEG page would be a second lossy generation. As JPEG at quality 92 the
 page above would be 7.6 MB rather than 38; on the graphics card the two are the
 same size.
 
@@ -1504,8 +1499,7 @@ grid costs faces in the open fields, which `square_m: 8` gives back (41,692
 faces, a little further from the survey, and fewer of them quads). The modellers' own terrain has about 2,100
 faces and is within 0.98 m on 95%. There are 4 layer objects; the walkways'
 3,929 faces become 25,619 with their kerbs. The ground takes 23 seconds to
-build; the whole run about 3½ minutes, most of it relighting the aerial, and
-it passes all 65 checks.
+build; the whole run about 3½ minutes, and it passes all 65 checks.
 
 Over the Hoek van Holland square the modellers commented on, the ground is
 82,348 faces, 79% quads (63% before), turned 36° to the streets; 34,542 of
@@ -1750,18 +1744,9 @@ so trimming it costs nothing.
 
 **Land cover** comes from three more BGT collections: `wegdeel`, plus vegetated
 and unvegetated terrain, with `ondersteunendwaterdeel` for quays. Over the demo
-area that classifies about 46% of the ground into eleven classes. It leaves in
-two forms:
-
-- `landcover.png` and `landcover.json` — a class map registered to the same
-  bbox as `aerial.png`, for driving materials or walkable/drivable logic
-  in Unity.
-- A light per-class grain mixed into the aerial itself. An ortho is flown at
-  8 cm and delivered as JPEG, so close up it is mushy no matter what resolution
-  it is resampled to — there is simply no detail left to resolve. Adding grain
-  matched to what each surface actually is puts high-frequency texture back
-  where the photo has none. `surfaces.detail_strength` controls it; 0 turns it
-  off.
+area that classifies about 46% of the ground into eleven classes. It leaves as
+`landcover.png` and `landcover.json`, a class map registered to the same bbox
+as `aerial.png`, for driving materials or walkable/drivable logic in Unity.
 
 ## Roads
 
@@ -1883,7 +1868,7 @@ what it is made of, and a Dutch street is unrecognisable without both: the
 carriageway is brick as often as asphalt, the cycle path beside it is red, and
 the footpath is grey tiles. `wegdeel.functie` and `plus_fysiek_voorkomen`
 separate carriageway, brick street, cycle path, footpath, parking bay and tram
-lane, each with its own tint and grain. Over Utrecht centre brick carriageway
+lane. Over Utrecht centre brick carriageway
 (6.8%) actually outnumbers asphalt (5.5%), and footpath is the largest class at
 17% because the old centre is mostly pedestrianised. Road parts overlap at
 junctions and kerbs, so they are painted in an explicit order — broad surfaces
@@ -3420,127 +3405,6 @@ Summer foliage would read +0.6. Dutch national orthos are flown deliberately
 rather than hidden under canopy — which makes them excellent for everything else
 this pipeline does and useless for finding trees by colour. A quarter of an index
 point between a tree and a road is not a detector. Height is the signal.
-
-### The flown sun, and taking it back out
-
-A Dutch ortho is shot on one morning. Over Bronbeek the pipeline fits that
-morning at **140 degrees azimuth, 25 degrees up** — a mid-morning late-winter
-flight at 52 degrees north — and 29% of the photo sits below a luminance of
-85. Those shadows are painted onto every roof and every square metre of
-ground, at one time of one day. An engine lighting the model at any other hour
-then has two suns disagreeing, and for a drone sim the hour is the user's to
-set. `aerial.deshadow` takes the flown one out.
-
-**The shadow is computed from the thing that casts it.** That is the whole
-reason this can be trusted. A detector working from pixels alone cannot tell a
-dark roof from a dark roof's shadow, and will brighten slate, asphalt and
-water. This pipeline already knows where the buildings and the trees are in
-three dimensions, so it marches a ray toward the sun across a height raster
-built from the terrain, the 3DBAG roofs and the detected canopies. Heights are
-absolute NAP rather than above-ground, so a hillside shades its own far slope —
-Arnhem is on a moraine and Bronbeek is on the side of it.
-
-**The sun is fitted, not looked up.** The WMS publishes no capture time, so a
-few hundred trial shadows are cast across a grid of sun positions and the one
-whose shadows best explain the dark pixels wins. Two resolutions: the sweep is
-pooled to 4 m because recovering a *direction* needs no more, and the
-refinement runs at 1 m because pooling by maximum fattens every caster, which
-lengthens its shadow, which the fit answers by choosing a sun 2.5 to 4.5
-degrees too high. The best four coarse candidates are refined rather than the
-best one — a low sun over regular streets merges its shadows into a sheet and
-flattens the score surface into basins a local refinement cannot climb out of,
-and on a test grid of terraces at 14 degrees it settled 20 degrees off.
-
-The fit is worth trusting over intuition here. A crude correlation of dark
-against bright pixels on this same photo says the sun is in the south-west;
-looking at the Bronbeek building, its shadow plainly falls north-west, so the
-sun is south-east and the fit is right. The correlation was reading the tree
-canopy, not the buildings. Adding 11,921 detected trees to the height raster
-moves the fitted sun not at all — 140/25 either way — which is the better
-check.
-
-**The gain is measured off the photo, per land-cover class, per channel.** How
-much darker a shadow is depends on what is under it: grass in shade against
-grass in sun is a fair comparison, grass in shade against asphalt in sun is
-not, and one global gain is exactly that comparison. Per *channel* because a
-shadow is lit by sky alone, so it loses more red than blue, and three separate
-gains undo the cast without anyone naming a colour temperature.
-
-Two guards:
-
-* **Capped at 3x.** Deep shade holds no detail to recover, so past that the
-  gain amplifies sensor noise and JPEG blocks.
-* **The photo has a veto.** A pixel is only brightened to the extent it
-  actually looks shadowed, measured against its own class's lit and shadowed
-  medians. Where the geometry and the photo disagree — a tree the detector
-  missed, a building 3DBAG has a metre out of place, a car parked since the
-  flight — nothing gets stained. Tested with roofs painted *darker* than the
-  shadows around them: they move by under 15%.
-
-Measured over Bronbeek with buildings and trees, 41.6 s:
-
-| | before | after |
-|---|---|---|
-| shadowed ground, luminance | 96.0 | **115.4** (sunlit: 123.4) |
-| below luminance 85 | 29.4% | **15.3%** |
-| contrast, p90 − p10 | 97.4 | 80.7 |
-
-It is a mitigation, not a cure, and the limit is information rather than
-effort. `aerial.deshadow: 0` leaves the photo as flown.
-
-**The roofs get the ground's correction, not a fit of their own.** The roof
-atlas (see [Roofs](#roofs)) is the same flight cut into rectangles, with no
-ground round its roofs to measure a shadow against. So nothing is fitted on it:
-the sun, the cast shadow and the gains per class and channel are the ones
-fitted on the ground, read at each roof pixel's own RD position, with the same
-veto from the photo. The shadow is feathered at its own 0.5 m scale and read
-bilinearly, which comes to the same metre or so of ramp the ground gets. Over
-Utrecht centre a roof's mean luminance in the atlas and the same roof's in the
-aerial differ by 0.3 levels at the median and 2.1 at the 90th percentile, over
-338 roofs and terraces. Fetching the whole area at the roofs' resolution and
-relighting that instead would have cost the ground the same pixels again,
-which is what the atlas is there to avoid.
-
-The atlas does not get the ground's other two passes. The grain is per ground
-surface, and a roof has none. The canopy occlusion is drawn under trees, which
-in a street mostly stand lower than the roof next to them, so on a roof it
-would darken the wrong side of the crown. One limit carries over: the shadow is
-known at 0.5 m, so at 10 cm a thin dark rim can stay along a hard shadow edge
-on a roof, as it can at 25 cm on the ground.
-
-### The leaf-off photo, under the leafy trees
-
-That same decision leaves the model disagreeing with itself. The ground under a
-tree is photographed in full sun through bare branches, and then a leafy canopy
-is stood over it, so the eye gets a tree that is not touching the ground. The
-missing term is **ambient occlusion**, and `trees.ground_shade` bakes it into
-the aerial: the photo is darkened under each canopy, to 65% of its brightness
-by default.
-
-**Occlusion, not a sun shadow, and the distinction is the whole design.** AO is
-how much sky a patch of ground can see, so it is right at any hour and *adds*
-to a real-time shadow. Baking a sun shadow at one angle would give every scene
-lit from another angle two shadows pointing different ways, which is worse than
-none — and for a drone sim the time of day is the user's to set.
-
-Three details:
-
-* **It comes from the trees that are drawn**, not from the canopy height model
-  they were found in, so the mark on the ground and the thing above it cannot
-  disagree. Same reasoning as draping on the terrain mesh rather than the grid.
-* **Overlapping crowns take the strongest cover, not the sum.** A copse is one
-  canopy with one sky above it; adding four crowns at 0.35 each would take the
-  ground past black.
-* **The falloff is a smoothstep over 0.7 of the crown radius.** Picked by
-  looking at it: at 0.35 the mark is a disk, and a disk on grass reads as paint
-  rather than shade; at 1.1 an avenue merges into one band and the trees above
-  stop lining up with anything. Smoothstep rather than a linear ramp because a
-  linear falloff has the same slope right up to where it stops, leaving a
-  visible ring.
-
-Measured over the Gelderland square kilometre — 13,043 trees — it takes 3.3 s
-at 4096 px and 11.2 s at 8192 px, and shades 77% of the photo, which is what a
-wooded kilometre looks like. `trees.ground_shade: 0` leaves the aerial alone.
 
 **Difference against the filled ground, not the raw download.** The bare-earth
 DTM arrives **51% measured** over this square, and its holes are exactly under

@@ -90,14 +90,14 @@ TILE_CACHE_LOCK = threading.Lock()
 STAGE_COSTS: dict[str, dict[str, float]] = {
     #                      constant  per km2  per megapixel
     "terrain":            {"c": 1.0, "a": 8.0,  "m": 0.0},
-    # The ground's photo, plus the roofs' own (the "roof textures" stage and
-    # its share of the relighting). Kept on this line because estimate_seconds
-    # only counts the stages it lists as enabled, and the roofs are the same
-    # PDOK imagery. Measured over the Utrecht Dom quarter square kilometre at
-    # Standard: 16 s for a 28.6 Mpx roof page, 6 s to fetch and write it and
-    # 10 s to relight it, most of both writing PNG; over the square kilometre
-    # of config.json, capped at 48 Mpx, 30 s. Draft has no roof page, so this
-    # overestimates Draft by a few per cent.
+    # The ground's photo, plus the roofs' own (the "roof textures" stage).
+    # Kept on this line because estimate_seconds only counts the stages it
+    # lists as enabled, and the roofs are the same PDOK imagery. Measured over
+    # the Utrecht Dom quarter square kilometre at Standard: 16 s for a 28.6 Mpx
+    # roof page; over the square kilometre of config.json, capped at 48 Mpx,
+    # 30 s. Both runs also took the shadows out of the page, which is gone, so
+    # this errs long. Draft has no roof page, so this overestimates Draft by a
+    # few per cent.
     "aerial":             {"c": 4.0, "a": 12.0, "m": 1.5},
     "surfaces":           {"c": 1.0, "a": 30.0, "m": 2.5},
     "usage":              {"c": 0.5, "a": 5.0,  "m": 0.0},
@@ -293,8 +293,8 @@ def stage_history(max_age: float = 300.0) -> dict:
     """How long each stage took in the runs this machine finished, and where
     in a run it falls (0 first, 1 last); and how long a whole run took.
 
-    The stages differ in cost by a factor of hundreds -- relighting the aerial
-    takes minutes, the railways a second -- so counting steps makes a bar
+    The stages differ in cost by a factor of hundreds -- the street photos
+    take minutes, the railways a second -- so counting steps makes a bar
     that races and then stalls. Durations carry over between runs where
     positions do not: which stages run, and their order, change with the
     layers chosen and with the pipeline itself. Medians, so one odd run does
@@ -799,8 +799,6 @@ _OVERRIDES = {
     "facade_ground_floor": ("facade", "ground_floor", bool),
     "facade_photo_textures": ("facade", "photo_textures", bool),
     "clip_mode": ("buildings", "clip_mode", str),
-    "deshadow": ("aerial", "deshadow", float),
-    "tree_ground_shade": ("trees", "ground_shade", float),
     "car_occupancy": ("vehicles", "car_occupancy", float),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
     "collision_thickness_m": ("barriers", "collision_thickness_m", float),
