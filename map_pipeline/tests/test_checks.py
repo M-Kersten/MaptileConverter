@@ -61,6 +61,44 @@ class TestCentringCheck(unittest.TestCase):
         self.assertLess(_centring_tolerance(1120.0, 1000.0), 62.0)
 
 
+class TestPlacementsCheck(unittest.TestCase):
+    """The manifest reads as contract 4.5 and the model has its stand-ins."""
+
+    @staticmethod
+    def _checked(items, objects):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from src.checks.export import check_placements
+        from src.checks.report import CheckReport
+
+        report = CheckReport()
+        with tempfile.TemporaryDirectory() as tmp:
+            if items is not None:
+                (Path(tmp) / "placements.json").write_text(json.dumps({
+                    "version": 1, "origin_rd": [1.0, 2.0], "ground_z_offset_nap": 0.5,
+                    "items": items,
+                }))
+            check_placements(report, Path(tmp), objects)
+        return {check.name: check.passed for check in report.checks}
+
+    def test_counts_and_kinds_are_held_to_the_model(self):
+        def entry(key, id_):
+            return {"key": key, "id": id_, "x": 1.0, "y": 0.0, "z": 2.0, "yaw": 0.0,
+                    "h": 0.0, "w": 0.0, "species": ""}
+
+        items = [entry("tree.deciduous.s", "t000001"), entry("tree.deciduous.m", "t000002"),
+                 entry("furniture.bench", "f000001")]
+        drawn = ["Trees", "Tree_00001", "Tree_d00001", "Street furniture", "Furniture_bench"]
+        self.assertEqual(set(self._checked(items, drawn).values()), {True})
+        self.assertFalse(self._checked(items, drawn[:2] + drawn[3:])["placements_match_the_trees"])
+        self.assertTrue(self._checked(items, drawn[3:])["placements_match_the_trees"])
+        self.assertFalse(self._checked(items, drawn[:4])["placements_match_the_furniture"])
+        self.assertFalse(self._checked([dict(items[0], key="tree.palm.s")], drawn)["placements_valid"])
+        self.assertEqual(self._checked(None, drawn), {"placements_valid": False})
+
+
 class TestBarrierHeightCheck(unittest.TestCase):
     """Walls stand on the ground; awnings and canopies hang over it."""
 

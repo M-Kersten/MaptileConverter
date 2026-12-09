@@ -2,16 +2,19 @@
 
 None of this is structurally important, and that is rather the point. A street
 with nothing on it reads as a model; the same street with lampposts along the
-kerb and benches by the water reads as a place. They are cheap primitives
-sharing one atlas, so a couple of thousand objects cost one draw call.
+kerb and benches by the water reads as a place.
 
-The BGT registers far more of this than the pipeline used to draw. Over one
-square kilometre of Utrecht centre it has 1058 lampposts, 918 bollards and 148
-benches -- which were kept -- alongside 50 playgrounds, 41 waste collection
+The BGT gives a position and a type for each piece and nothing else: no size,
+no heading. Each type maps to a kind (`WANTED`), and each kind is a key of the
+placement manifest, `furniture.<kind>` (`src/placements.py`), which also
+gives it a heading. The model carries a simple stand-in per kind
+(`blender/scene/placed.py`) until Unity has a prefab for it.
+
+Over one square kilometre of Utrecht centre the BGT has 1058 lampposts, 918
+bollards and 148 benches, alongside 50 playgrounds, 41 waste collection
 points, 40 tram catenary masts, 8 art objects, 6 advertising columns, 51
 electrical cabinets, 3 bus shelters, a memorial monument, a picnic table and
-exactly one flagpole, all of which were fetched and thrown away. They are the
-difference between a street and a street someone maintains.
+exactly one flagpole.
 """
 
 from __future__ import annotations
@@ -22,99 +25,75 @@ from pathlib import Path
 
 import numpy as np
 
-from .atlases import furniture_atlas_uv, generate_furniture_texture
 from .bgt import fetch_current
 from .geo import BBox
 
 LOG = logging.getLogger(__name__)
 
-KIND_LAMP = 0
-KIND_BOLLARD = 1
-KIND_BENCH = 2
-KIND_SIGN = 3
-KIND_FLAGPOLE = 4
-KIND_SHELTER = 5
-KIND_COLUMN = 6
-KIND_ART = 7
-KIND_MONUMENT = 8
-KIND_PLAYGROUND = 9
-KIND_PICNIC = 10
-KIND_CABINET = 11
-KIND_WASTE = 12
-KIND_CATENARY = 13
-
-KIND_NAMES = {
-    KIND_LAMP: "lamppost",
-    KIND_BOLLARD: "bollard",
-    KIND_BENCH: "bench",
-    KIND_SIGN: "sign",
-    KIND_FLAGPOLE: "flagpole",
-    KIND_SHELTER: "bus shelter",
-    KIND_COLUMN: "ad column",
-    KIND_ART: "art object",
-    KIND_MONUMENT: "monument",
-    KIND_PLAYGROUND: "playground",
-    KIND_PICNIC: "picnic table",
-    KIND_CABINET: "cabinet",
-    KIND_WASTE: "waste point",
-    KIND_CATENARY: "catenary mast",
-}
-
-# Which BGT collection and plus_type becomes which kind.
+# Which BGT collection and plus_type becomes which kind. The kinds are the
+# furniture keys of `placements.FURNITURE_KINDS`.
 #
 # "niet-bgt" appears throughout the BGT and means the surveyor recorded an
 # object the standard has no type for. It is deliberately not mapped: drawing
 # something specific for "unknown" is how a model ends up with 70 identical
 # sheds in it.
-WANTED: dict[str, dict[str, int]] = {
+WANTED: dict[str, dict[str, str]] = {
     "paal": {
-        "lichtmast": KIND_LAMP,
-        "afsluitpaal": KIND_BOLLARD,
-        "poller": KIND_BOLLARD,
-        "verkeersbordpaal": KIND_SIGN,
-        "verkeersregelinstallatiepaal": KIND_SIGN,
-        "vlaggenmast": KIND_FLAGPOLE,
+        "lichtmast": "lamppost",
+        "afsluitpaal": "bollard",
+        "poller": "bollard",
+        "verkeersbordpaal": "sign",
+        "verkeersregelinstallatiepaal": "sign",
+        "vlaggenmast": "flagpole",
     },
     "straatmeubilair": {
-        "bank": KIND_BENCH,
-        "abri": KIND_SHELTER,
-        "reclamezuil": KIND_COLUMN,
-        "kunstobject": KIND_ART,
-        "herdenkingsmonument": KIND_MONUMENT,
-        "speelvoorziening": KIND_PLAYGROUND,
-        "speeltoestel": KIND_PLAYGROUND,
-        "picknicktafel": KIND_PICNIC,
-        "zitelement": KIND_BENCH,
+        "bank": "bench",
+        "zitelement": "bench",
+        "abri": "bus_shelter",
+        "reclamezuil": "ad_column",
+        "kunstobject": "art_object",
+        "herdenkingsmonument": "monument",
+        "speelvoorziening": "playground",
+        "speeltoestel": "playground",
+        "picknicktafel": "picnic_table",
     },
-    "kast": {"elektrakast": KIND_CABINET},
+    "kast": {"elektrakast": "cabinet"},
     "bak": {
-        "afval apart plaats": KIND_WASTE,
-        "afvalbak": KIND_WASTE,
+        "afval apart plaats": "waste_point",
+        "afvalbak": "waste_point",
     },
     "mast": {
-        "bovenleidingmast": KIND_CATENARY,
-        "hoogspanningsmast": KIND_CATENARY,
+        "bovenleidingmast": "catenary_mast",
+        "hoogspanningsmast": "pylon",
     },
 }
 
-# Kept for callers that used the old names.
-LAMP_TYPES = {"lichtmast"}
-BOLLARD_TYPES = {"afsluitpaal", "poller"}
-SIGN_TYPES = {"verkeersbordpaal", "verkeersregelinstallatiepaal"}
-BENCH_TYPES = {"bank"}
+# The height of each kind, in metres: the BGT gives none, so it is the kind's
+# usual one, and the height its stand-in is drawn to.
+HEIGHTS_M = {
+    "lamppost": 5.0, "bollard": 0.9, "bench": 0.85, "waste_point": 1.1,
+    "cabinet": 1.26, "playground": 2.27, "catenary_mast": 7.5, "pylon": 40.0,
+    "bus_shelter": 2.51, "ad_column": 2.98, "art_object": 2.6, "monument": 2.7,
+    "sign": 2.2, "flagpole": 7.1, "picnic_table": 0.775,
+}
 
 
 @dataclass
 class FurnitureSet:
-    """Positions and kinds, ready for the Blender stage to instance."""
+    """Positions, kinds and BGT ids of the street furniture, in RD."""
 
     xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     ground_z_nap: np.ndarray = field(default_factory=lambda: np.zeros(0))
-    kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
-    counts: dict[str, int] = field(default_factory=dict)
+    kind: list[str] = field(default_factory=list)
+    # The BGT's own id of each piece (`lokaal_id`), empty where it has none.
+    source_id: list[str] = field(default_factory=list)
 
     def __len__(self) -> int:
         return int(len(self.xy))
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {kind: self.kind.count(kind) for kind in HEIGHTS_M if kind in self.kind}
 
     def stats(self) -> dict:
         return {"count": len(self), **self.counts}
@@ -128,9 +107,9 @@ def build_furniture(
     terrain,
 ) -> FurnitureSet:
     """Fetch poles and street furniture, and put them on the terrain."""
-    result = FurnitureSet()
     points: list[tuple[float, float]] = []
-    kinds: list[int] = []
+    kinds: list[str] = []
+    ids: list[str] = []
 
     fetch_kwargs = {
         "page_limit": int(furniture_cfg["page_limit"]),
@@ -141,7 +120,7 @@ def build_furniture(
 
     for collection, mapping in WANTED.items():
         try:
-            features, stats = fetch_current(
+            features, _ = fetch_current(
                 collection, bbox, class_field="plus_type", **fetch_kwargs
             )
         except Exception as exc:  # noqa: BLE001 - one empty collection is not fatal
@@ -151,87 +130,42 @@ def build_furniture(
             LOG.warning("could not read BGT %s: %s", collection, exc)
             continue
         for feature in features:
-            plus_type = str((feature.get("properties") or {}).get("plus_type") or "")
-            kind = mapping.get(plus_type)
-            if kind is None:
-                continue
+            properties = feature.get("properties") or {}
+            kind = mapping.get(str(properties.get("plus_type") or ""))
             geometry = feature.get("geometry") or {}
-            if geometry.get("type") != "Point":
+            if kind is None or geometry.get("type") != "Point":
                 continue
             x, y = geometry["coordinates"][:2]
             if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
                 continue
             points.append((float(x), float(y)))
             kinds.append(kind)
+            ids.append(str(properties.get("lokaal_id") or ""))
 
     if not points:
         LOG.info("no street furniture found")
-        return result
+        return FurnitureSet()
 
-    result.xy = np.asarray(points, dtype=np.float64)
-    result.kind = np.asarray(kinds, dtype=np.int32)
-    result.ground_z_nap = np.asarray(
-        terrain.surface(result.xy[:, 0], result.xy[:, 1]), dtype=np.float64
+    xy = np.asarray(points, dtype=np.float64)
+    result = FurnitureSet(
+        xy=xy,
+        ground_z_nap=np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64),
+        kind=kinds,
+        source_id=ids,
     )
-    result.counts = {
-        KIND_NAMES[k]: int((result.kind == k).sum()) for k in KIND_NAMES
-    }
     LOG.info(
         "street furniture: %s",
-        ", ".join(f"{v} {k}" for k, v in result.counts.items() if v),
+        ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in result.counts.items()),
     )
-
-    save_furniture(result, work_dir / "furniture.npz")
     return result
 
 
-def save_furniture(furniture: FurnitureSet, path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(
-        path,
-        xy=furniture.xy,
-        ground_z_nap=furniture.ground_z_nap,
-        kind=furniture.kind,
-    )
-    LOG.info("wrote %s (%d objects)", path, len(furniture))
-    return path
-
-
 def furniture_scene(furniture: FurnitureSet, work_dir: Path, furniture_cfg: dict) -> dict:
-    """The `furniture` section of `scene.json`: the stand-ins, their sizes
-    and the atlas; empty when the area has none."""
-    if not len(furniture):
-        return {}
-    texture = generate_furniture_texture(work_dir)
-    return {
-        "file": "furniture.npz",
-        "texture": texture.name,
-        "lamp_height_m": float(furniture_cfg.get("lamp_height_m", 5.0)),
-        "bollard_height_m": float(furniture_cfg.get("bollard_height_m", 0.9)),
-        "bench_length_m": float(furniture_cfg.get("bench_length_m", 1.8)),
-        "atlas_uv": furniture_atlas_uv(),
-    }
+    """The `furniture` section of `scene.json`: the manifest the stand-ins
+    are built from (contract 4.5), or empty when the area has none."""
+    from .placements import FILE_NAME
+
+    return {"placements": FILE_NAME} if len(furniture) else {}
 
 
-__all__ = [
-    "KIND_ART",
-    "KIND_BENCH",
-    "KIND_BOLLARD",
-    "KIND_CABINET",
-    "KIND_CATENARY",
-    "KIND_COLUMN",
-    "KIND_FLAGPOLE",
-    "KIND_LAMP",
-    "KIND_MONUMENT",
-    "KIND_NAMES",
-    "KIND_PICNIC",
-    "KIND_PLAYGROUND",
-    "KIND_SHELTER",
-    "KIND_SIGN",
-    "KIND_WASTE",
-    "WANTED",
-    "FurnitureSet",
-    "build_furniture",
-    "furniture_scene",
-    "save_furniture",
-]
+__all__ = ["HEIGHTS_M", "WANTED", "FurnitureSet", "build_furniture", "furniture_scene"]

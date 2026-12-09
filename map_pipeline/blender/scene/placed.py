@@ -1,15 +1,21 @@
-"""What stands on the ground: trees and street furniture."""
+"""What stands on the ground: the stand-ins for trees and street furniture.
+
+Each is a simple shape on table materials, until Unity has a prefab for its
+key of the placement manifest (`src/placements.py`, contract 4.5). A tree
+stands where the manifest puts it and is turned as its yaw says; the
+furniture is built from the manifest itself.
+"""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import bpy
 import numpy as np
 
 from scene.common import build_mesh_object, log
-from scene.export import place_texture
-from scene.materials import make_textured_material
+from scene.materials import table_material
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +147,7 @@ def _lobed_crown(shape, faces, lobes, crown_r, crown_h, squash, spin):
 # angle. Two crown types by size, four trunk proportions, four shapes each.
 TREE_TRUNK_FRACTIONS = (0.25, 0.35, 0.45, 0.55)
 TREE_SHAPES_PER_KIND = 4
+TREE_MATERIALS = {"trunk": "Boomstam", "crown": "Blad"}
 
 
 def _tree_instance(x: float, y: float, height: float, trunk_h: float) -> dict:
@@ -168,7 +175,9 @@ def _shape_lean(shape: int) -> float:
 
 
 def _unit_tree(lobes: int, trunk_fraction: float, shape: int):
-    """One tree at unit size, as (vertices, faces, uvs) with its foot at 0.
+    """One tree at unit size, as (vertices, faces, uvs, material) with its
+    foot at 0: a UV per corner, the unit shape seen from the side, and per
+    face 0 for the trunk and 1 for the crown, as in `TREE_MATERIALS`.
 
     One unit tall and one unit of crown radius, so an instance scaled to
     (crown radius, crown radius x squash, height) is that tree. The same
@@ -194,7 +203,6 @@ def _unit_tree(lobes: int, trunk_fraction: float, shape: int):
     feet = np.column_stack([
         trunk_r * 1.5 * cos_a, trunk_r * 1.5 * sin_a, np.full(trunk_sides, -0.01),
     ])
-    vertices = [np.vstack([feet, mids, tops])]
     faces = []
     for side in range(trunk_sides):
         nxt = (side + 1) % trunk_sides
@@ -203,15 +211,15 @@ def _unit_tree(lobes: int, trunk_fraction: float, shape: int):
             b = upper_ring * trunk_sides
             faces.append([a + side, a + nxt, b + nxt])
             faces.append([a + side, b + nxt, b + side])
-    uvs = [np.tile([0.25, 0.5], (len(faces) * 3, 1))]
+    trunk_faces = len(faces)
     shape_verts, shape_faces = _octahedron_canopy(1)
     crown, crown_faces = _lobed_crown(shape_verts, shape_faces, lobes, 1.0, crown_h, 1.0, spin)
     crown = crown + np.array([lean, 0.0, trunk_h + crown_h * 0.5])
     offset = trunk_sides * 3
-    vertices.append(crown)
+    vertices = np.vstack([feet, mids, tops, crown])
     faces = np.vstack([np.asarray(faces), crown_faces + offset])
-    uvs.append(np.tile([0.75, 0.5], (len(crown_faces) * 3, 1)))
-    return np.vstack(vertices), faces, np.vstack(uvs)
+    material = (np.arange(len(faces)) >= trunk_faces).astype(np.int64)
+    return vertices, faces, vertices[faces.reshape(-1)][:, [0, 2]], material
 
 
 def _tree_group_mesh(members, fields, origin, rng=None):
@@ -230,7 +238,7 @@ def _tree_group_mesh(members, fields, origin, rng=None):
         height = float(heights[index])
         crown_r = float(crowns[index])
         params = _tree_instance(xy[index, 0], xy[index, 1], height, float(trunks[index]))
-        vertices, faces, uvs = _unit_tree(
+        vertices, faces, uvs, _ = _unit_tree(
             params["lobes"], TREE_TRUNK_FRACTIONS[params["trunk"]], params["shape"]
         )
         scaled = vertices * np.array([crown_r, crown_r * params["squash"], height])
@@ -273,12 +281,6 @@ def build_trees(scene: dict, work_dir: Path, out_dir: Path):
     and a bad patch can be deleted together without touching a surveyed tree.
     """
     section = scene.get("trees", {})
-    texture = section.get("texture")
-    if not texture or not (work_dir / texture).is_file():
-        return []
-    tree_material = make_textured_material(
-        "M_tree", place_texture(work_dir, out_dir, texture), roughness=0.85
-    )
     tree_file = section.get("file")
     if not tree_file or not (work_dir / tree_file).is_file():
         return []
@@ -298,13 +300,14 @@ def build_trees(scene: dict, work_dir: Path, out_dir: Path):
     )
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
+    materials = [table_material(name) for name in TREE_MATERIALS.values()]
 
     shapes: dict[tuple, object] = {}
 
     def shape_for(lobes: int, trunk: int, kind: int):
         key = (lobes, trunk, kind)
         if key not in shapes:
-            vertices, faces, uvs = _unit_tree(lobes, TREE_TRUNK_FRACTIONS[trunk], kind)
+            vertices, faces, uvs, material = _unit_tree(lobes, TREE_TRUNK_FRACTIONS[trunk], kind)
             n_triangles = len(faces)
             holder = build_mesh_object(
                 f"TreeShape_{lobes}{trunk}{kind}",
@@ -313,8 +316,8 @@ def build_trees(scene: dict, work_dir: Path, out_dir: Path):
                 np.arange(0, n_triangles * 3, 3),
                 np.full(n_triangles, 3),
                 uvs,
-                np.zeros(n_triangles),
-                [tree_material],
+                material,
+                materials,
                 shade_smooth=False,
             )
             # Only the mesh is wanted; the object that came with it goes.
@@ -389,205 +392,128 @@ def _box(cx, cy, cz, sx, sy, sz, spin=0.0):
     return corners, faces
 
 
-def _furniture_pieces(kind, x, y, base, spin, uv, cfg):
-    """The boxes one piece of street furniture is made of.
 
-    A proxy, not a model: three or four boxes that read correctly at the
-    distance anyone will see them from. What matters is the silhouette -- a
-    flagpole is tall and thin with something at the top, a bus shelter is a
-    roof on posts -- because that is all the eye gets at street scale, and
-    anything more would be a thousand objects nobody asked to be detailed.
-    """
-    metal, wood = uv["metal"], uv["wood"]
-    stone, glass, paint = uv["stone"], uv["glass"], uv["paint"]
-    lamp_h = float(cfg.get("lamp_height_m", 5.0))
-    bollard_h = float(cfg.get("bollard_height_m", 0.9))
-    bench_l = float(cfg.get("bench_length_m", 1.8))
+# What the furniture stand-ins are made of: a part to its table material.
+FURNITURE_MATERIALS = {
+    "metal": "Staal", "wood": "Hout", "stone": "Hardsteen", "glass": "Glas",
+    "concrete": "Beton",
+}
 
-    if kind == 0:  # lamppost: column plus a short arm
-        return [
-            (_box(x, y, base + lamp_h / 2, 0.14, 0.14, lamp_h, spin), metal),
-            (_box(x, y, base + lamp_h + 0.08, 0.7, 0.24, 0.16, spin), metal),
-        ]
-    if kind == 1:  # bollard
-        return [
-            (_box(x, y, base + bollard_h / 2, 0.16, 0.16, bollard_h, spin), metal),
-        ]
-    if kind == 2:  # bench: seat on two legs
-        return [
-            (_box(x, y, base + 0.45, bench_l, 0.5, 0.08, spin), wood),
-            (_box(x, y, base + 0.22, bench_l * 0.8, 0.1, 0.44, spin), metal),
-        ]
-    if kind == 3:  # sign post
-        return [
-            (_box(x, y, base + 1.1, 0.09, 0.09, 2.2, spin), metal),
-            (_box(x, y, base + 2.1, 0.5, 0.05, 0.4, spin), metal),
-        ]
-    if kind == 4:  # flagpole: tall, thin, and a flag hanging off the top
-        pole = float(cfg.get("flagpole_height_m", 7.0))
-        return [
-            (_box(x, y, base + pole / 2, 0.12, 0.12, pole, spin), metal),
-            (_box(x, y, base + pole - 0.9, 0.06, 0.06, 0.3, spin), metal),
-            # Hung against the pole rather than flying: a flag modelled flat
-            # and horizontal reads as a mistake on a still day.
-            (_box(x + 0.5 * np.cos(spin), y + 0.5 * np.sin(spin),
-                  base + pole - 1.1, 1.0, 0.04, 0.7, spin), glass),
-        ]
-    if kind == 5:  # bus shelter: roof on four posts, one glazed side
-        return [
-            (_box(x, y, base + 2.45, 3.6, 1.6, 0.12, spin), metal),
-            (_box(x, y, base + 1.2, 3.4, 0.06, 2.4, spin), glass),
-            (_box(x, y, base + 0.5, 2.4, 0.4, 0.08, spin), wood),
-        ]
-    if kind == 6:  # advertising column: a drum on a plinth
-        return [
-            (_box(x, y, base + 0.1, 1.3, 1.3, 0.2, spin), stone),
-            (_box(x, y, base + 1.5, 1.2, 1.2, 2.6, spin), glass),
-            (_box(x, y, base + 2.9, 1.34, 1.34, 0.16, spin), metal),
-        ]
-    if kind == 7:  # art object: a plinth and something on it
-        return [
-            (_box(x, y, base + 0.2, 1.6, 1.6, 0.4, spin), stone),
-            (_box(x, y, base + 1.5, 0.7, 0.7, 2.2, spin + 0.6), stone),
-        ]
-    if kind == 8:  # memorial: a wider plinth, a slab, and a step
-        return [
-            (_box(x, y, base + 0.15, 3.0, 2.2, 0.3, spin), stone),
-            (_box(x, y, base + 0.5, 2.2, 1.4, 0.4, spin), stone),
-            (_box(x, y, base + 1.7, 1.4, 0.5, 2.0, spin), stone),
-        ]
-    if kind == 9:  # playground: a frame with a crossbar and a slide
-        return [
-            (_box(x - 1.4 * np.cos(spin), y - 1.4 * np.sin(spin),
-                  base + 1.1, 0.12, 0.12, 2.2, spin), paint),
-            (_box(x + 1.4 * np.cos(spin), y + 1.4 * np.sin(spin),
-                  base + 1.1, 0.12, 0.12, 2.2, spin), paint),
-            (_box(x, y, base + 2.2, 3.0, 0.14, 0.14, spin), paint),
-            (_box(x + 1.0 * np.sin(spin), y - 1.0 * np.cos(spin),
-                  base + 0.6, 1.2, 0.7, 0.1, spin), paint),
-        ]
-    if kind == 10:  # picnic table: top and two benches
-        return [
-            (_box(x, y, base + 0.74, 1.8, 0.8, 0.07, spin), wood),
-            (_box(x + 0.72 * np.sin(spin), y - 0.72 * np.cos(spin),
-                  base + 0.45, 1.8, 0.3, 0.06, spin), wood),
-            (_box(x - 0.72 * np.sin(spin), y + 0.72 * np.cos(spin),
-                  base + 0.45, 1.8, 0.3, 0.06, spin), wood),
-            (_box(x, y, base + 0.35, 0.2, 0.7, 0.7, spin), metal),
-        ]
-    if kind == 11:  # electrical cabinet: a box with a lid
-        return [
-            (_box(x, y, base + 0.6, 0.9, 0.45, 1.2, spin), paint),
-            (_box(x, y, base + 1.23, 0.96, 0.5, 0.06, spin), metal),
-        ]
-    if kind == 12:  # waste collection point: a below-ground container's head
-        return [
-            (_box(x, y, base + 0.05, 1.5, 1.5, 0.1, spin), stone),
-            (_box(x, y, base + 0.6, 0.8, 0.8, 1.0, spin), metal),
-        ]
-    if kind == 13:  # catenary mast: a tapered post with a bracket arm
-        mast = float(cfg.get("catenary_height_m", 7.5))
-        return [
-            (_box(x, y, base + mast / 2, 0.24, 0.24, mast, spin), paint),
-            (_box(x + 0.8 * np.cos(spin), y + 0.8 * np.sin(spin),
-                  base + mast - 0.4, 1.6, 0.1, 0.1, spin), paint),
-        ]
-    # Anything unmapped would be a guess. Drawing nothing is the honest answer.
-    return []
+# Each kind's stand-in as boxes (centre x, y, z, size x, y, z, part), in
+# metres, standing on z = 0 with its front to +Y, which is turned to face the
+# road. The first box is centred on the spot, and the top is the kind's
+# height in `src/furniture.py`. A proxy, not a model: what matters is the
+# silhouette -- a lamppost reaches over the road, a flagpole is tall and thin
+# with something at the top, a bus shelter is a roof on a glass back wall --
+# because that is all the eye gets at street scale.
+FURNITURE_STANDINS = {
+    "lamppost": ((0, 0, 2.5, 0.14, 0.14, 5.0, "metal"),
+                 (0, 0.45, 4.92, 0.16, 0.9, 0.16, "metal")),
+    "bollard": ((0, 0, 0.45, 0.16, 0.16, 0.9, "metal"),),
+    "bench": ((0, 0, 0.45, 1.8, 0.5, 0.08, "wood"),
+              (0, -0.22, 0.67, 1.8, 0.06, 0.36, "wood"),
+              (0, 0, 0.21, 1.44, 0.1, 0.42, "metal")),
+    "waste_point": ((0, 0, 0.05, 1.5, 1.5, 0.1, "concrete"),
+                    (0, 0, 0.6, 0.8, 0.8, 1.0, "metal")),
+    "cabinet": ((0, 0, 0.6, 0.9, 0.45, 1.2, "metal"),
+                (0, 0, 1.23, 0.96, 0.5, 0.06, "metal")),
+    "playground": ((0, 0, 2.2, 3.0, 0.14, 0.14, "wood"),
+                   (-1.4, 0, 1.1, 0.12, 0.12, 2.2, "wood"),
+                   (1.4, 0, 1.1, 0.12, 0.12, 2.2, "wood"),
+                   (0, -1.0, 0.3, 1.2, 0.7, 0.6, "metal")),
+    "catenary_mast": ((0, 0, 3.75, 0.24, 0.24, 7.5, "metal"),
+                      (0, 0.8, 7.1, 0.1, 1.6, 0.1, "metal")),
+    "pylon": ((0, 0, 20.0, 1.2, 1.2, 40.0, "metal"),
+              (0, 0, 30.0, 14.0, 0.8, 0.8, "metal"),
+              (0, 0, 36.0, 10.0, 0.8, 0.8, "metal")),
+    "bus_shelter": ((0, 0, 2.45, 3.6, 1.6, 0.12, "metal"),
+                    (0, -0.75, 1.2, 3.4, 0.06, 2.4, "glass"),
+                    (0, -0.5, 0.5, 2.4, 0.4, 0.08, "wood")),
+    "ad_column": ((0, 0, 0.1, 1.3, 1.3, 0.2, "stone"),
+                  (0, 0, 1.5, 1.2, 1.2, 2.6, "glass"),
+                  (0, 0, 2.9, 1.34, 1.34, 0.16, "metal")),
+    "art_object": ((0, 0, 0.2, 1.6, 1.6, 0.4, "stone"),
+                   (0, 0, 1.5, 0.7, 0.7, 2.2, "stone")),
+    "monument": ((0, 0, 0.15, 3.0, 2.2, 0.3, "stone"),
+                 (0, 0, 0.5, 2.2, 1.4, 0.4, "stone"),
+                 (0, 0, 1.7, 1.4, 0.5, 2.0, "stone")),
+    "sign": ((0, 0, 1.1, 0.09, 0.09, 2.2, "metal"),),
+    "flagpole": ((0, 0, 3.5, 0.12, 0.12, 7.0, "metal"),
+                 (0, 0, 7.02, 0.2, 0.2, 0.16, "metal")),
+    "picnic_table": ((0, 0, 0.74, 1.8, 0.8, 0.07, "wood"),
+                     (0, 0.72, 0.45, 1.8, 0.3, 0.06, "wood"),
+                     (0, -0.72, 0.45, 1.8, 0.3, 0.06, "wood"),
+                     (0, 0, 0.35, 0.2, 0.7, 0.7, "metal")),
+}
+
+# The two axes each triangle of `_box` lies along, for UVs in metres.
+_BOX_UV_AXES = np.array([[0, 1]] * 4 + [[0, 2]] * 2 + [[1, 2]] * 2 + [[0, 2]] * 2 + [[1, 2]] * 2)
+
+
+def _furniture_standin(kind: str):
+    """One kind's stand-in, as (vertices, faces, uvs, material per face,
+    parts): UVs in metres along the faces, materials indexing `parts`."""
+    parts: list[str] = []
+    vertices, faces, uvs, material = [], [], [], []
+    for *box, part in FURNITURE_STANDINS[kind]:
+        corners, box_faces = _box(*box)
+        if part not in parts:
+            parts.append(part)
+        faces.append(box_faces + 8 * len(vertices))
+        vertices.append(corners)
+        uvs.append(np.take_along_axis(
+            corners[box_faces], np.repeat(_BOX_UV_AXES[:, None], 3, axis=1), axis=2
+        ).reshape(-1, 2))
+        material.append(np.full(len(box_faces), parts.index(part)))
+    return np.vstack(vertices), np.vstack(faces), np.vstack(uvs), np.concatenate(material), parts
 
 
 def build_furniture(scene: dict, work_dir: Path, out_dir: Path):
-    """Street furniture as small groups of boxes, one shape per BGT type.
+    """Street furniture: one mesh per kind, `Furniture_<kind>`, under a
+    `Street furniture` parent (contract 4.4), built from the placement
+    manifest beside the model.
 
-    Every piece shares one material and one atlas, so a couple of thousand
-    objects cost one draw call rather than a couple of thousand.
+    Each piece is its kind's stand-in, turned to its yaw and set down at its
+    spot as the manifest has them, so the model holds exactly the pieces the
+    manifest lists and Unity can hide a kind as a whole once it has a prefab
+    for it.
     """
-    section = scene.get("furniture", {})
-    texture = section.get("texture")
-    if not texture or not (work_dir / texture).is_file():
-        return None
-    # One material for the furniture and the barriers: the atlas covers a
-    # brick wall and a wooden bench alike.
-    material = make_textured_material(
-        "M_furniture", place_texture(work_dir, out_dir, texture), roughness=0.55
-    )
-    furniture_file = section.get("file")
-    if not furniture_file or not (work_dir / furniture_file).is_file():
-        return None
+    manifest = scene.get("furniture", {}).get("placements")
+    if not manifest or not (out_dir / manifest).is_file():
+        return []
+    by_kind: dict[str, list[dict]] = {}
+    for entry in json.loads((out_dir / manifest).read_text(encoding="utf-8"))["items"]:
+        family, _, kind = entry["key"].partition(".")
+        if family == "furniture":
+            by_kind.setdefault(kind, []).append(entry)
+    if not by_kind:
+        return []
 
-    data = np.load(work_dir / furniture_file)
-    xy = data["xy"]
-    if len(xy) == 0:
-        return None
-
-    ground = data["ground_z_nap"]
-    kinds = data["kind"]
-    origin_x, origin_y = scene["origin_rd"]
-    z_offset = float(scene["ground_z_offset_nap"])
-    cfg = scene.get("furniture", {})
-
-    # Where each material sits in the atlas, from the scene file rather than
-    # duplicated here. Falls back to the old two-patch split so an older
-    # scene.json still renders.
-    table = cfg.get("atlas_uv") or {}
-    uv = {
-        name: np.asarray(table.get(name, default), dtype=np.float64)
-        for name, default in (
-            # V from the bottom of the image: the first row is written at
-            # the top. See `furniture_uv`.
-            ("metal", (0.125, 0.75)), ("wood", (0.375, 0.75)),
-            ("brick", (0.625, 0.75)), ("concrete", (0.875, 0.75)),
-            ("hedge", (0.125, 0.25)), ("paint", (0.375, 0.25)),
-            ("stone", (0.625, 0.25)), ("glass", (0.875, 0.25)),
+    parent = bpy.data.objects.new("Street furniture", None)
+    bpy.context.scene.collection.objects.link(parent)
+    objects = [parent]
+    for kind, entries in sorted(by_kind.items()):
+        vertices, faces, uvs, material, parts = _furniture_standin(kind)
+        count, triangles = len(entries), len(entries) * len(faces)
+        yaw = np.radians([entry["yaw"] for entry in entries])[:, None]
+        cos, sin = np.cos(yaw), np.sin(yaw)
+        # Clockwise from north: local +X goes to (cos, -sin), +Y to (sin, cos).
+        x, y, z = vertices.T
+        placed = np.stack(
+            [x * cos + y * sin, y * cos - x * sin, np.broadcast_to(z, (count, len(z)))], axis=-1
+        ) + np.array([[[entry["x"], entry["z"], entry["y"]]] for entry in entries])
+        obj = build_mesh_object(
+            f"Furniture_{kind}",
+            placed.reshape(-1, 3),
+            (faces[None] + len(vertices) * np.arange(count)[:, None, None]).reshape(-1),
+            np.arange(0, triangles * 3, 3),
+            np.full(triangles, 3),
+            np.tile(uvs, (count, 1)),
+            np.tile(material, count),
+            [table_material(FURNITURE_MATERIALS[part]) for part in parts],
+            shade_smooth=False,
         )
-    }
-
-    vertices: list[np.ndarray] = []
-    faces: list[np.ndarray] = []
-    uvs: list[np.ndarray] = []
-    offset = 0
-    rng = np.random.default_rng(808)
-    drawn = 0
-
-    for index in range(len(xy)):
-        x = float(xy[index, 0]) - origin_x
-        y = float(xy[index, 1]) - origin_y
-        base = float(ground[index]) - z_offset
-        kind = int(kinds[index])
-        spin = float(rng.random()) * np.pi
-
-        pieces = _furniture_pieces(kind, x, y, base, spin, uv, cfg)
-        if pieces:
-            drawn += 1
-
-        for (piece_verts, piece_faces), uv_patch in pieces:
-            vertices.append(piece_verts)
-            faces.append(piece_faces + offset)
-            uvs.append(np.tile(uv_patch, (len(piece_faces) * 3, 1)))
-            offset += len(piece_verts)
-
-    if not vertices:
-        log("street furniture: nothing of a drawable type")
-        return None
-
-    all_vertices = np.vstack(vertices)
-    all_faces = np.vstack(faces)
-    all_uvs = np.vstack(uvs)
-    n_triangles = len(all_faces)
-
-    obj = build_mesh_object(
-        "StreetFurniture",
-        all_vertices,
-        all_faces.reshape(-1),
-        np.arange(0, n_triangles * 3, 3),
-        np.full(n_triangles, 3),
-        all_uvs,
-        np.zeros(n_triangles),
-        [material],
-        shade_smooth=False,
-    )
-    log(
-        f"street furniture: {drawn} of {len(xy)} objects drawn, "
-        f"{n_triangles} triangles"
-    )
-    return obj
+        obj.parent = parent
+        objects.append(obj)
+    log("street furniture: " + ", ".join(f"{len(e)} {k}" for k, e in sorted(by_kind.items())))
+    return objects

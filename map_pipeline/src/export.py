@@ -68,7 +68,8 @@ def build_metadata(
 
     `materials_used` is every material in the model, as the Blender stage
     reported it; `review_spots` the eye-level camera spots of the placements
-    stage, `{x, y, z, yaw}` in Unity coordinates.
+    stage, `{x, y, z, yaw}` in Unity coordinates. `facade_cfg` is read by
+    nothing here any more.
     """
     bbox = geo.bbox
     wgs = rd_bbox_to_wgs84(bbox)
@@ -110,32 +111,10 @@ def build_metadata(
                 **trees.stats(),
                 "source": "BGT vegetatieobject_punt",
                 "heights_from": "AHN DSM minus DTM, local maximum at each point",
-                "spawn_list": "trees.json",
             }
             if trees is not None and len(trees)
             else {"count": 0}
         ),
-        "materials": {
-            "M_aerial": (
-                "aerial ortho, top-down planar UV; used on terrain and roofs"
-            ),
-            "M_facade": (
-                "generated facade, UV in metres: "
-                f"{facade_cfg['tile_width_m']} m per tile across, "
-                f"one storey up (nominal {facade_cfg['floor_height_m']} m)"
-            ),
-            **(
-                {
-                    "M_facade_ground": (
-                        "ground storey, one tile over "
-                        f"{facade_cfg['ground_floor_height_m']} m"
-                    )
-                }
-                if facade_cfg.get("ground_floor")
-                else {}
-            ),
-            **({"M_tree": "bark and foliage atlas"} if trees and len(trees) else {}),
-        },
         "unity_import": {
             "local_to_rd": "rd_x = local_x + origin_rd[0], rd_y = local_z + origin_rd[1]",
             "local_to_nap": "nap = local_y + ground_z_offset_nap",

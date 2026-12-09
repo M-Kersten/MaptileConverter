@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
-from tests.helpers import _scene_source
+from src.furniture import HEIGHTS_M
+from src.materials import material
+from src.placements import FURNITURE_KINDS
+from tests.helpers import _process_namespace, _scene_source
 
 
 class TestTreeShape(unittest.TestCase):
@@ -215,3 +222,102 @@ class TestTreeShape(unittest.TestCase):
                     f"a {height:.0f} m crown is {foot:.1f} m across at the "
                     f"foot and {middle:.1f} m in the middle, which is a cone",
                 )
+
+    def test_the_trunk_is_bark_and_the_crown_leaves(self):
+        """Two table materials instead of the atlas: per face, 0 for the trunk
+        and 1 for the crown, in the order of `TREE_MATERIALS`."""
+        namespace = _process_namespace({
+            "_octahedron_canopy", "_tree_dice", "_lobed_crown", "_shape_lean", "_unit_tree",
+            "TREE_MATERIALS",
+        })
+        self.assertEqual(list(namespace["TREE_MATERIALS"].values()), ["Boomstam", "Blad"])
+        for name in namespace["TREE_MATERIALS"].values():
+            material(name)
+        for lobes in (1, 2):
+            vertices, faces, uvs, which = namespace["_unit_tree"](lobes, 0.35, 2)
+            self.assertEqual((len(which), len(uvs)), (len(faces), 3 * len(faces)))
+            trunk_top = vertices[faces[which == 0]][:, :, 2].max()
+            self.assertEqual(sorted(set(which.tolist())), [0, 1])
+            self.assertLess(trunk_top, 0.35 + 0.15 * 0.65 + 1e-9, "a crown face wears bark")
+            self.assertLess(np.abs(vertices[faces[which == 0]][:, :, :2]).max(), 0.25)
+
+
+class TestFurnitureStandIns(unittest.TestCase):
+    """One mesh per kind, built from the manifest, on table materials."""
+
+    NAMES = {"_box", "_furniture_standin", "build_furniture", "FURNITURE_STANDINS",
+             "FURNITURE_MATERIALS", "_BOX_UV_AXES"}
+
+    def test_every_kind_has_a_stand_in_as_tall_as_the_kind(self):
+        namespace = _process_namespace(self.NAMES)
+        self.assertEqual(set(namespace["FURNITURE_STANDINS"]), set(FURNITURE_KINDS))
+        for name in namespace["FURNITURE_MATERIALS"].values():
+            material(name)
+        for kind in FURNITURE_KINDS:
+            vertices, faces, uvs, which, parts = namespace["_furniture_standin"](kind)
+            with self.subTest(kind=kind):
+                self.assertAlmostEqual(float(vertices[:, 2].min()), 0.0, places=9)
+                self.assertAlmostEqual(float(vertices[:, 2].max()), HEIGHTS_M[kind], places=9)
+                # The first box stands on the spot, so a piece is where the
+                # manifest says.
+                self.assertTrue(np.allclose(vertices[:8, :2].mean(axis=0), 0.0))
+                self.assertEqual((len(uvs), len(which)), (3 * len(faces), len(faces)))
+                self.assertEqual(sorted(set(which.tolist())), list(range(len(parts))))
+        # UVs in metres: the seat of a bench is 1.8 by 0.5 m on its top.
+        vertices, faces, uvs, *_ = namespace["_furniture_standin"]("bench")
+        top = uvs[6:12]
+        self.assertTrue(np.allclose(top.max(axis=0) - top.min(axis=0), (1.8, 0.5)))
+
+    def test_each_piece_stands_where_the_manifest_says_facing_its_yaw(self):
+        made, linked = [], []
+
+        def build_mesh_object(name, vertices, loops, starts, totals, uvs, mats, materials, **_):
+            obj = SimpleNamespace(name=name, vertices=vertices, loops=loops, uvs=uvs,
+                                  mats=mats, materials=materials, parent=None)
+            made.append(obj)
+            return obj
+
+        bpy = SimpleNamespace(
+            data=SimpleNamespace(objects=SimpleNamespace(new=lambda name, data: SimpleNamespace(name=name))),
+            context=SimpleNamespace(scene=SimpleNamespace(collection=SimpleNamespace(
+                objects=SimpleNamespace(link=linked.append)))),
+        )
+        namespace = _process_namespace(self.NAMES, {
+            "json": json, "bpy": bpy, "build_mesh_object": build_mesh_object,
+            "table_material": lambda name: name,
+        })
+        items = [
+            {"key": "furniture.lamppost", "id": "f000001", "x": 10.0, "y": 1.5, "z": -20.0, "yaw": 0.0},
+            {"key": "furniture.lamppost", "id": "f000002", "x": -30.0, "y": 0.5, "z": 40.0, "yaw": 90.0},
+            {"key": "furniture.bench", "id": "f000003", "x": 5.0, "y": 0.0, "z": 5.0, "yaw": 225.0},
+            {"key": "tree.deciduous.m", "id": "t000001", "x": 0.0, "y": 0.0, "z": 0.0, "yaw": 0.0},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "placements.json").write_text(json.dumps({"items": items}))
+            objects = namespace["build_furniture"]({"furniture": {"placements": "placements.json"}},
+                                                   Path(tmp), Path(tmp))
+        self.assertEqual([o.name for o in objects],
+                         ["Street furniture", "Furniture_bench", "Furniture_lamppost"])
+        self.assertEqual(linked, objects[:1])
+        self.assertTrue(all(o.parent is objects[0] for o in objects[1:]))
+        lamps = objects[2]
+        self.assertEqual(lamps.materials, ["Staal"])
+        self.assertEqual(sorted(objects[1].materials), ["Hout", "Staal"])
+        self.assertEqual((len(lamps.vertices), len(lamps.loops)), (2 * 16, 2 * 72))
+        for piece, (x, ground, z, arm) in enumerate(((10.0, 1.5, -20.0, (0, 1)), (-30.0, 0.5, 40.0, (1, 0)))):
+            corners = lamps.vertices[16 * piece:16 * (piece + 1)]
+            self.assertTrue(np.allclose(corners[:8, :2].mean(axis=0), (x, z)))
+            self.assertAlmostEqual(float(corners[:, 2].min()), ground)
+            reach = corners[8:, :2].mean(axis=0) - corners[:8, :2].mean(axis=0)
+            self.assertTrue(np.allclose(reach / np.linalg.norm(reach), arm), reach)
+        # Facing south-west: the back of the bench is to the north-east.
+        bench = objects[1].vertices
+        back = bench[8:16, :2].mean(axis=0) - bench[:8, :2].mean(axis=0)
+        self.assertTrue(np.allclose(back / np.linalg.norm(back), (np.sqrt(0.5), np.sqrt(0.5))))
+
+    def test_nothing_is_built_without_a_manifest(self):
+        namespace = _process_namespace(self.NAMES)
+        with tempfile.TemporaryDirectory() as tmp:
+            for section in ({}, {"placements": "placements.json"}):
+                self.assertEqual(namespace["build_furniture"]({"furniture": section}, Path(tmp), Path(tmp)), [])
+

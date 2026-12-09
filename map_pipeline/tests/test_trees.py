@@ -67,12 +67,46 @@ class TestTrees(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(trees_module, "iter_bgt_pages", lambda *a, **k: [page]), \
+                mock.patch.object(trees_module, "fetch_current", lambda *a, **k: ([], None)), \
                 mock.patch.object(trees_module, "_load_ndsm",
                                   lambda *a, **k: (np.full((100, 100), 9.0), (0, 0, 100, 100))):
             result = trees_module.build_trees(
                 BBox(0.0, 0.0, 100.0, 100.0), Path(tmp), trees_cfg=cfg, terrain=terrain,
             )
         self.assertEqual(len(result), 2)
+
+    def test_a_tree_in_a_coniferous_forest_is_a_conifer(self):
+        """All of them in a pine wood, half of them in a mixed one, the same
+        half every run, and none outside a forest."""
+        from unittest import mock
+
+        from src import trees as trees_module
+        from src.trees import Tree
+
+        def forest(kind, x0):
+            ring = [[x0, 0.0], [x0 + 100, 0.0], [x0 + 100, 100.0], [x0, 100.0], [x0, 0.0]]
+            return {"properties": {"fysiek_voorkomen": kind},
+                    "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+        features = [forest("naaldbos", 0.0), forest("gemengd bos", 100.0), forest("loofbos", 200.0)]
+        cfg = {"page_limit": 10, "timeout_s": 1, "max_retries": 0, "max_pages": 1}
+        rng = np.random.default_rng(3)
+
+        def forms():
+            trees = [Tree(float(x), float(y), 0.0, 9.0, 2.0, 3.0, measured=True)
+                     for x, y in zip(rng.uniform(0, 400, 600), rng.uniform(0, 100, 600))]
+            with mock.patch.object(trees_module, "fetch_current", lambda *a, **k: (features, None)):
+                trees_module._forest_forms(trees, None, cfg)
+            return trees
+
+        trees = forms()
+        conifer = np.array([t.form == "conifer" for t in trees])
+        x = np.array([t.x for t in trees])
+        self.assertTrue(conifer[x < 100].all())
+        self.assertFalse(conifer[x > 200].any())
+        self.assertTrue(0.35 < conifer[(x > 100) & (x < 200)].mean() < 0.65)
+        rng = np.random.default_rng(3)
+        self.assertEqual([t.form for t in forms()], [t.form for t in trees])
 
     def test_building_mask_covers_roofs(self):
         from src.buildings import Building, BuildingSet

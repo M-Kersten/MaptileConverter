@@ -54,6 +54,8 @@ class TestMetadata(unittest.TestCase):
         filled = _metadata(materials_used=["Asfalt", "M_aerial"], review_spots=[spot])
         self.assertEqual(filled["materials_used"], ["Asfalt", "M_aerial"])
         self.assertEqual(filled["review_spots"], [spot])
+        # The atlas descriptions went with the atlases: the names are the list.
+        self.assertNotIn("materials", filled)
 
 
 if __name__ == "__main__":

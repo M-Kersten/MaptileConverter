@@ -29,7 +29,11 @@ with its count. That report is the shopping list for an area.
 
 ## 2. What every prefab must meet
 
-- Metres. Y up. Forward is +Z.
+- Metres. Y up. Forward is +Z: the importer turns a prefab to the `yaw` of
+  its placement, the way its front faces. A tree is turned as its stand-in
+  is, so no two trees of one prefab stand alike. Street furniture faces the
+  nearest road: a lamppost's arm reaches over it, a bench, a cabinet or a
+  litter bin faces it, a bus shelter is open to it and runs along it.
 - Pivot on the ground, in the middle of the footprint (a tree: the foot of the trunk).
 - URP Lit materials, or the SpeedTree shader of URP for trees.
 - Real size. The importer scales a tree to its measured height and reports any scale outside 0.6 to 1.6, which means a size is missing. Other prefabs are not scaled.
@@ -68,7 +72,9 @@ today they are twelve shapes of 52 to 84 triangles.
 | Tallest | 33 m | 30 m | 30 m |
 
 Keys. Size follows the measured height; a height on a bound takes the
-larger size.
+larger size. A tree is a conifer inside a BGT coniferous forest (`naaldbos`),
+half of them are inside a mixed one (`gemengd bos`), every other tree is
+deciduous. None of the test areas has either kind of forest.
 
 | Key | Height | Own height of the prefab | Variants wanted |
 |---|---|---|---|
@@ -108,6 +114,8 @@ step first: a prefab per tree with the right name, LODs and pivot.
 ## 5. Street furniture
 
 BGT gives the position and the kind. Keys follow the kinds in `src/furniture.py`.
+A placement's height `h` is the usual height of its kind, which is also the
+height of its stand-in; the BGT gives none. Prefabs are not scaled.
 
 | Key | BGT source | Utrecht | Hazeldonk | Bronbeek | What to supply |
 |---|---|---|---|---|---|
@@ -118,7 +126,7 @@ BGT gives the position and the kind. Keys follow the kinds in `src/furniture.py`
 | `furniture.cabinet` | elektrakast | 31 | 0 | 0 | Two sizes of utility cabinet. |
 | `furniture.playground` | speeltoestel, speelvoorziening | 16 | 0 | 18 | Three generic pieces: swing, slide, climbing frame. |
 | `furniture.catenary_mast` | bovenleidingmast | 0 | 0 | 50 | A railway catenary mast. |
-| `furniture.pylon` | hoogspanningsmast | | | | A high-voltage pylon. Shares the kind of the catenary mast today; the plan splits it off. |
+| `furniture.pylon` | hoogspanningsmast | | | | A high-voltage pylon, 40 m. |
 | `furniture.bus_shelter` | abri | 5 | 0 | 3 | One glass shelter. |
 | `furniture.ad_column` | reclamezuil | 8 | 0 | 0 | One advertising column. |
 | `furniture.art_object` | kunstobject | 8 | 0 | 8 | Each one is unique. A plain plinth as the generic prefab. |
@@ -156,7 +164,9 @@ the area's `landmarks` list stays a plain block and is replaced in Unity by:
 landmark.<BAG id>.prefab        for example landmark.0344100000039864.prefab
 ```
 
-- Origin on the ground at the centre of the footprint.
+- Origin on the ground at the centre of the footprint: the middle of the
+  building's outline from east to west and from north to south, at the height
+  the building stands on. Its placement in `placements.json` is that point.
 - North is +Z. The model is built in place, it is not rotated on import.
 - Real size in metres.
 

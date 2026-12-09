@@ -15,7 +15,7 @@ each object is kept.
 from __future__ import annotations
 
 import logging
-import urllib.parse
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -23,7 +23,7 @@ from typing import Any, Iterator
 import numpy as np
 import requests
 
-from .atlases import generate_tree_texture
+from .bgt import fetch_current, polygon_rings
 from .elevation import NODATA_CUTOFF, fetch_dtm_geotiff
 from .geo import BBox
 from .http_util import ServiceError, get_with_retry
@@ -48,18 +48,8 @@ class Tree:
     # The detector is good, not perfect, so these stay separable all the way
     # to the FBX and a bad patch can be deleted as a group.
     detected: bool = False
-
-    def to_dict(self) -> dict:
-        return {
-            "x": round(self.x, 3),
-            "y": round(self.y, 3),
-            "ground_z_nap": round(self.ground_z_nap, 3),
-            "height_m": round(self.height_m, 2),
-            "crown_radius_m": round(self.crown_radius_m, 2),
-            "trunk_height_m": round(self.trunk_height_m, 2),
-            "height_measured": bool(self.measured),
-            "detected": bool(self.detected),
-        }
+    # `deciduous` or `conifer`, from the forest it stands in (`_forest_forms`).
+    form: str = "deciduous"
 
 
 @dataclass
@@ -181,7 +171,11 @@ def _load_ndsm(
         # up cell for cell.
         resolution = float(dataset.res[0])
 
-    dsm_path = work_dir / "ahn_dsm.tif"
+    # A file of its own: `ahn_dsm.tif` is the surface model over the terrain's
+    # bbox that the water levels and the decks are read from, and this one
+    # spans the DTM raster, which is larger. Written over it, the next build
+    # read its water levels off a different grid.
+    dsm_path = work_dir / "ahn_dsm_trees.tif"
     fetch_dtm_geotiff(
         BBox(*bounds),
         dsm_path,
@@ -279,7 +273,7 @@ def _rasterize_buildings(
             inside = (a >= -1e-9) & (b >= -1e-9) & (c >= -1e-9)
             mask[row0 : row1 + 1, col0 : col1 + 1] |= inside
 
-    LOG.info("masked %.1f%% of the canopy model as buildings", 100.0 * mask.mean())
+    LOG.info("%.1f%% of the raster is under a roof", 100.0 * mask.mean())
     return mask
 
 
@@ -795,6 +789,7 @@ def build_trees(
             result.trees, deck_at, min_height_m=min_h, default_height_m=default_h,
             crown_ratio=crown_ratio, trunk_ratio=trunk_ratio,
         )
+    _forest_forms(result.trees, bbox, trees_cfg)
 
     LOG.info("%s", _summary_line(result))
     save_trees(result, work_dir / "trees.npz")
@@ -860,6 +855,49 @@ def _on_decks(trees, deck_at, *, min_height_m, default_height_m, crown_ratio, tr
         kept.append(tree)
         moved += 1
     return kept, moved, dropped
+
+
+# The BGT forests (`fysiek_voorkomen` of a begroeidterreindeel) that hold
+# conifers, and the share of their trees that are.
+CONIFER_SHARE = {"naaldbos": 1.0, "gemengd bos": 0.5}
+
+
+def _forest_forms(trees, bbox, trees_cfg) -> None:
+    """Make conifers of the trees in a coniferous forest, and of half of those
+    in a mixed one. Which half is a coin from the position, so a tree keeps
+    its form from run to run. The surfaces stage has read the forests already,
+    so they come from its cache."""
+    if not trees:
+        return
+    import shapely
+
+    try:
+        features, _ = fetch_current(
+            "begroeidterreindeel", bbox, class_field="fysiek_voorkomen",
+            page_limit=int(trees_cfg["page_limit"]), timeout=float(trees_cfg["timeout_s"]),
+            max_retries=int(trees_cfg["max_retries"]), max_pages=int(trees_cfg["max_pages"]),
+        )
+    except Exception as exc:  # noqa: BLE001 - deciduous is the safe default
+        LOG.warning("could not read the BGT forests, so every tree is deciduous: %s", exc)
+        return
+    xs = np.array([t.x for t in trees])
+    ys = np.array([t.y for t in trees])
+    for kind, share in CONIFER_SHARE.items():
+        polygons = [
+            shapely.Polygon(group[0], group[1:])
+            for feature in features
+            if str((feature.get("properties") or {}).get("fysiek_voorkomen") or "").lower() == kind
+            for group in polygon_rings(feature.get("geometry"))
+        ]
+        if not polygons:
+            continue
+        forest = shapely.union_all(shapely.make_valid(np.asarray(polygons, dtype=object)))
+        for tree, inside in zip(trees, shapely.contains_xy(forest, xs, ys)):
+            if inside and zlib.crc32(f"{tree.x:.2f},{tree.y:.2f}".encode()) % 100 < 100 * share:
+                tree.form = "conifer"
+    conifers = sum(t.form == "conifer" for t in trees)
+    if conifers:
+        LOG.info("%d of %d trees stand in coniferous or mixed forest as conifers", conifers, len(trees))
 
 
 def _road_classes(names) -> set[int]:
@@ -1056,49 +1094,11 @@ def save_trees(trees: TreeSet, path: Path) -> Path:
 
 
 def tree_scene(trees: TreeSet, work_dir: Path, trees_cfg: dict) -> dict:
-    """The `trees` section of `scene.json`: the stand-ins and their atlas;
-    empty without trees, or with `trees.geometry` off."""
+    """The `trees` section of `scene.json`: the stand-ins; empty without
+    trees, or with `trees.geometry` off."""
     if not len(trees) or not bool(trees_cfg["geometry"]):
         return {}
-    texture = generate_tree_texture(work_dir, size_px=int(trees_cfg["texture_px"]))
-    return {"file": "trees.npz", "texture": texture.name}
-
-
-def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.json") -> Path:
-    """Write the spawn list Unity can instantiate prefabs from.
-
-    Positions are given in the model's local frame as well as in RD, so a prefab
-    can be dropped straight in without the caller redoing the origin shift.
-    """
-    import json
-
-    records = []
-    for tree in trees.trees:
-        local_x, local_y = geo.rd_to_local(tree.x, tree.y)
-        record = tree.to_dict()
-        record["local"] = {
-            "x": round(local_x, 3),
-            # Unity Z is RD northing; Y comes from the ground height.
-            "z": round(local_y, 3),
-        }
-        records.append(record)
-
-    payload = {
-        "count": len(records),
-        "crs": "EPSG:28992",
-        "note": (
-            "local.x / local.z are metres in the model frame; add "
-            "ground_z_nap minus metadata.ground_z_offset_nap for local Y"
-        ),
-        "source": "BGT vegetatieobject_punt, heights from AHN DSM minus DTM",
-        "trees": records,
-    }
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / filename
-    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
-    LOG.info("wrote %s", path)
-    return path
+    return {"file": "trees.npz"}
 
 
 __all__ = [
@@ -1109,5 +1109,4 @@ __all__ = [
     "iter_bgt_pages",
     "save_trees",
     "tree_scene",
-    "write_tree_list",
 ]

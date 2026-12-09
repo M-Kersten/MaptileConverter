@@ -281,55 +281,6 @@ class TestStreetDetail(unittest.TestCase):
             "the wall came out level across a two-metre rise",
         )
 
-    def test_every_furniture_kind_has_a_shape(self):
-        """A type that reaches the export with no proxy is an invisible object
-        that still costs a fetch. A type with no *name* is worse."""
-        import re
-
-        from src.furniture import KIND_NAMES, WANTED
-
-        source = _scene_source()
-        namespace = {"np": np}
-        for name in ("_box", "_furniture_pieces"):
-            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
-            self.assertIsNotNone(body, f"{name} moved")
-            exec(body.group(0), namespace)  # noqa: S102 - our own source, in a test
-
-        uv = {n: np.array([0.5, 0.5]) for n in
-              ("metal", "wood", "brick", "concrete", "hedge", "paint", "stone", "glass")}
-        for kind in sorted(KIND_NAMES):
-            pieces = namespace["_furniture_pieces"](kind, 0.0, 0.0, 0.0, 0.3, uv, {})
-            self.assertTrue(pieces, f"{KIND_NAMES[kind]} has no proxy shape")
-            corners = np.vstack([p[0][0] for p in pieces])
-            self.assertAlmostEqual(
-                float(corners[:, 2].min()), 0.0, places=6,
-                msg=f"{KIND_NAMES[kind]} does not stand on the ground",
-            )
-            self.assertLess(
-                float(corners[:, 2].max()), 12.0,
-                f"{KIND_NAMES[kind]} is {corners[:, 2].max():.0f} m tall",
-            )
-
-        # Every mapped BGT type lands on a kind that has a name.
-        for collection, mapping in WANTED.items():
-            for plus_type, kind in mapping.items():
-                self.assertIn(kind, KIND_NAMES, f"{collection}/{plus_type}")
-
-    def test_an_unmapped_type_draws_nothing(self):
-        """The BGT is full of "niet-bgt". Drawing something specific for
-        "unknown" is how a model ends up with seventy identical sheds."""
-        import re
-
-        source = _scene_source()
-        namespace = {"np": np}
-        for name in ("_box", "_furniture_pieces"):
-            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
-            exec(body.group(0), namespace)  # noqa: S102 - our own source, in a test
-
-        uv = {n: np.array([0.5, 0.5]) for n in
-              ("metal", "wood", "brick", "concrete", "hedge", "paint", "stone", "glass")}
-        self.assertEqual(namespace["_furniture_pieces"](99, 0, 0, 0, 0, uv, {}), [])
-
     def test_the_atlas_has_a_patch_for_every_material_in_use(self):
         """The Blender stage addresses the atlas by name through the scene file.
         A style naming a patch that is not there would take the fallback UV and
@@ -367,15 +318,6 @@ class TestStreetDetail(unittest.TestCase):
                 np.abs(pixel - np.asarray(colour)).sum(),
                 np.abs(pixel - np.asarray(nearest)).sum(), name,
             )
-
-    def test_blenders_fallback_atlas_table_matches(self):
-        """The Blender stage keeps its own copy of the table for an older scene file."""
-        from src.atlases import FURNITURE_PATCHES, furniture_uv
-
-        source = _scene_source()
-        for name, *_rest in FURNITURE_PATCHES:
-            u, v = furniture_uv(name)
-            self.assertIn(f'("{name}", ({u:g}, {v:g}))', source, name)
 
     def test_a_wall_on_a_bank_does_not_bury_itself(self):
         """A wall has width, and the mitre at a corner widens it further -- up

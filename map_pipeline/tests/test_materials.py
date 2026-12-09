@@ -17,7 +17,6 @@ PHOTO = "M_aerial"
 # start of a name built by an f-string.
 ATLASES = {
     "M_facade", "M_facade_*", "M_fence", "M_furniture", "M_rail", "M_structure",
-    "M_tree",
 }
 
 # Calls that make a material or look one up: the name is the first argument.

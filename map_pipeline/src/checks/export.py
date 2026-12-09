@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 
 from ..geo import BBox
@@ -76,6 +77,37 @@ def check_export(
             f"within the {allowed_x:.1f} x {allowed_y:.1f} m the overhang allows",
         )
         check_web_view(report, work_dir, summary.get("web_view"), blend_name)
+        check_placements(report, out_dir, summary.get("objects") or [])
+
+
+def check_placements(report: CheckReport, out_dir: Path, objects: list[str]) -> None:
+    """The manifest reads as contract 4.5, and the model has a stand-in for
+    every tree and every kind of street furniture it lists."""
+    from ..placements import FILE_NAME, problems
+
+    path = out_dir / FILE_NAME
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    found = problems(data) if data else [f"{FILE_NAME} is missing"]
+    report.add(
+        "placements_valid", not found,
+        "; ".join(found[:3]) if found else f"{len(data['items'])} items in {FILE_NAME}",
+    )
+    if found:
+        return
+    keys = Counter(entry["key"] for entry in data["items"])
+    trees = sum(n for key, n in keys.items() if key.startswith("tree."))
+    drawn = sum(1 for name in objects if name.startswith("Tree_"))
+    report.add(
+        "placements_match_the_trees", drawn in (0, trees),
+        f"{trees} trees listed, {drawn} drawn",
+    )
+    kinds = sorted(key.split(".", 1)[1] for key in keys if key.startswith("furniture."))
+    missing = [kind for kind in kinds if f"Furniture_{kind}" not in objects]
+    report.add(
+        "placements_match_the_furniture", not missing,
+        f"no stand-in for {', '.join(missing)}" if missing
+        else f"a stand-in for each of {len(kinds)} kinds of street furniture",
+    )
 
 
 def check_web_view(
