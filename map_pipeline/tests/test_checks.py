@@ -75,7 +75,7 @@ class TestBarrierHeightCheck(unittest.TestCase):
             vertices=vertices, uv=np.zeros((4, 2)),
             triangles=np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32),
             material=np.zeros(2, np.int32), kind=np.zeros(2, np.int32),
-            material_names=["brick"], kind_names=[kind_name], see_through=[],
+            material_names=["Tuinmuur"], kind_names=[kind_name],
         )
 
     def _verdict(self, barriers):
@@ -111,7 +111,7 @@ class TestBarrierHeightCheck(unittest.TestCase):
             vertices=vertices, uv=np.zeros((8, 2)),
             triangles=np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]], dtype=np.int32),
             material=np.zeros(4, np.int32), kind=np.zeros(4, np.int32),
-            material_names=["brick"], kind_names=["wall"], see_through=[],
+            material_names=["Tuinmuur"], kind_names=["wall"],
         )
         report = CheckReport()
         check_barriers(

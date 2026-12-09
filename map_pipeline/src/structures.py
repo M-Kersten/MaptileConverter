@@ -30,7 +30,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .atlases import generate_structure_texture
 from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .surfaces import clip_ring_to_bbox
@@ -659,12 +658,7 @@ def structure_scene(structures: StructureSet, work_dir: Path) -> dict:
     if not len(structures.tris):
         return {}
     save_structures(structures, work_dir / "structures.npz")
-    texture = generate_structure_texture(work_dir)
-    return {
-        "file": "structures.npz",
-        "texture": texture.name,
-        "kind_names": {str(k): v for k, v in KIND_NAMES.items()},
-    }
+    return {"file": "structures.npz", "kind_names": {str(k): v for k, v in KIND_NAMES.items()}}
 
 
 __all__ = [

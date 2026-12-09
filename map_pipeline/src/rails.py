@@ -12,9 +12,9 @@ differently: a railway sits on a raised ballast bed and a city tram is set flush
 into the street, and drawing a gravel bed down a shopping street would be worse
 than drawing nothing.
 
-Sleepers are in the ballast texture rather than in the geometry. There are
-38 km of track within a kilometre of Utrecht Centraal, which at a sleeper every
-600 mm is 63,000 of them; as a texture repeating along the track they are free.
+Sleepers are not geometry. There are 38 km of track within a kilometre of
+Utrecht Centraal, which at a sleeper every 600 mm is 63,000 of them; the bed
+wears the table's ballast material instead, with UVs in metres along the track.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .atlases import generate_rail_texture
 from .bgt import fetch_current
 from .geo import BBox
 
@@ -324,8 +323,9 @@ def _ribbon(
     left_3d = np.column_stack([left, z])
     right_3d = np.column_stack([right, z])
 
-    # Distance along the track, so a tiling texture keeps its scale through
-    # curves and the sleepers stay evenly spaced.
+    # Metres across and along the track (contract 4.3), so a tiling texture
+    # keeps its scale through curves.
+    width = 2.0 * half_width
     steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
     along = np.concatenate([[0.0], np.cumsum(steps)])
 
@@ -337,8 +337,8 @@ def _ribbon(
         triangles.append([a, b, d])
         triangles.append([a, d, c])
         v0, v1 = along[i], along[i + 1]
-        uvs.extend([[0.0, v0], [1.0, v0], [1.0, v1]])
-        uvs.extend([[0.0, v0], [1.0, v1], [0.0, v1]])
+        uvs.extend([[0.0, v0], [width, v0], [width, v1]])
+        uvs.extend([[0.0, v0], [width, v1], [0.0, v1]])
 
     return np.asarray(triangles), np.asarray(uvs)
 
@@ -592,15 +592,7 @@ def rail_scene(rails: RailSet, work_dir: Path) -> dict:
     if not (len(rails.ballast_tris) or len(rails.rail_tris)):
         return {}
     save_rails(rails, work_dir / "rails.npz")
-    texture = generate_rail_texture(work_dir)
-    return {
-        "file": "rails.npz",
-        "texture": texture.name,
-        "kind_names": {str(k): v for k, v in KIND_NAMES.items()},
-        # Metres of track one tile of the atlas covers, which is what puts
-        # the sleepers at roughly their real spacing.
-        "tile_length_m": 2.0,
-    }
+    return {"file": "rails.npz", "kind_names": {str(k): v for k, v in KIND_NAMES.items()}}
 
 
 __all__ = [

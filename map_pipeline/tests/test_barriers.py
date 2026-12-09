@@ -15,7 +15,7 @@ class TestBarrierHeightOverride(unittest.TestCase):
     """`barriers.heights` changes a height and nothing else.
 
     It used to change rather more. The override built a fresh BarrierStyle
-    positionally, so inserting `see_through` into the middle of the dataclass
+    positionally, so inserting a field into the middle of the dataclass
     shifted every later field along one: an overridden fence came out solid,
     and an overridden awning lost its 2.4 m lift *and* picked up the fence's
     cutout material, landing on the pavement as an alpha-clipped slab against
@@ -41,9 +41,8 @@ class TestBarrierHeightOverride(unittest.TestCase):
             "fence", ("scheiding_lijn", "hek"), LINE_STYLES, 2.5
         )
         self.assertEqual(got.height_m, 2.5)
-        self.assertIs(got.see_through, True, "a taller fence came out solid")
+        self.assertEqual(got.material, "Hek_Gaas", "a taller fence came out solid")
         self.assertEqual(got.lift_m, 0.0)
-        self.assertEqual(got.material, "paint")
 
     def test_a_thinner_awning_still_hangs_off_the_wall(self):
         from src.barriers import AREA_STYLES
@@ -55,9 +54,7 @@ class TestBarrierHeightOverride(unittest.TestCase):
         self.assertEqual(
             got.lift_m, 2.4, "an overridden awning fell to the ground"
         )
-        self.assertIs(
-            got.see_through, False, "an awning is not a fence"
-        )
+        self.assertEqual(got.material, "Staal", "an awning is not a fence")
 
     def test_the_override_is_the_only_thing_that_changes(self):
         """Whatever fields BarrierStyle grows next, they survive an override."""
@@ -330,18 +327,23 @@ class TestStreetDetail(unittest.TestCase):
               ("metal", "wood", "brick", "concrete", "hedge", "paint", "stone", "glass")}
         self.assertEqual(namespace["_furniture_pieces"](99, 0, 0, 0, 0, uv, {}), [])
 
-    def test_the_atlas_has_a_patch_for_every_material_in_use(self):
-        """The Blender stage addresses the atlas by name through the scene file.
-        A style naming a patch that is not there would take the fallback UV and
-        paint a hedge in dark metal."""
-        from src.barriers import AREA_STYLES, LINE_STYLES
-        from src.atlases import FURNITURE_PATCHES, furniture_uv
+    def test_every_kind_wears_a_material_of_the_table(self):
+        """One table material per kind (contract 4.1): the fences and the
+        railings are cutouts, mostly holes; a wall, a quay wall, a noise
+        barrier, a hedge or an awning is not."""
+        from src.barriers import AREA_STYLES, LINE_STYLES, RAISED_STYLES
+        from src.materials import material
 
-        available = {name for name, *_rest in FURNITURE_PATCHES}
-        for style in (*LINE_STYLES.values(), *AREA_STYLES.values()):
-            self.assertIn(style.material, available, style.name)
-            u, v = furniture_uv(style.material)
-            self.assertTrue(0.0 < u < 1.0 and 0.0 < v < 1.0)
+        styles = (*LINE_STYLES.values(), *AREA_STYLES.values(), *RAISED_STYLES.values())
+        by_name = {style.name: style for style in styles}
+        for style in styles:
+            with self.subTest(kind=style.name):
+                cutout = material(style.material).kind == "cutout"
+                self.assertEqual(cutout, style.name in ("fence", "railing"))
+        self.assertEqual(by_name["hedge"].material, "Haag")
+        self.assertEqual(by_name["wall"].material, "Tuinmuur")
+        self.assertEqual(by_name["noise_barrier"].material, "Geluidsscherm")
+        self.assertEqual(by_name["railing"].material, "Hek_Spijlen")
 
     def test_every_patch_name_reads_its_own_colour(self):
         """Read back through the UV the way Blender reads an image -- V up
@@ -671,11 +673,12 @@ class TestStreetDetail(unittest.TestCase):
         faces = _process_namespace({"_barrier_faces"})["_barrier_faces"]
         flat = lambda x, y: np.zeros(len(np.atleast_1d(x)))  # noqa: E731
         ring = np.array([[0.0, 0.0], [30.0, 0.0], [30.0, 0.6], [12.0, 0.62], [0.0, 0.6]])
-        vertices, triangles, _ = _extrude_rings(
+        vertices, triangles, uv = _extrude_rings(
             [ring], flat, AREA_STYLES[("scheiding_vlak", "muur")], step_m=0.0
         )
-        loops, sizes = faces(triangles)
+        loops, sizes, loop_uv = faces(triangles, uv)
         self.assertEqual(int(sizes.sum()), len(loops))
+        self.assertEqual(len(loop_uv), len(loops))
         self.assertTrue(np.all(sizes == 4), sizes.tolist())
         # Each quad flat and the right way round: its corners in order, with
         # the same normal as the two triangles it was made from.
@@ -770,71 +773,55 @@ class TestStreetDetail(unittest.TestCase):
             "the awning follows the slope instead of hanging level",
         )
 
-    def test_a_fence_is_mostly_holes(self):
-        """Drawn as a solid slab a railing is a hoarding, and a fence and a
-        hedge come out the same object."""
-        import tempfile
-
-        from PIL import Image
-
-        from src.atlases import generate_fence_texture
-
-        with tempfile.TemporaryDirectory() as folder:
-            path = generate_fence_texture(Path(folder), size_px=128)
-            image = Image.open(path)
-            self.assertEqual(image.mode, "RGBA", "the fence has no alpha at all")
-            alpha = np.asarray(image)[:, :, 3]
-
-        open_fraction = float((alpha <= 127).mean())
-        self.assertGreater(open_fraction, 0.4, "the fence is nearly solid")
-        self.assertLess(open_fraction, 0.85, "the fence is nearly nothing")
-        # Uprights: a row across the middle alternates between bar and gap
-        # several times, which a plain slab or a plain hole does not.
-        middle = alpha[int(len(alpha) * 0.3)] > 127
-        crossings = int(np.count_nonzero(np.diff(middle.astype(np.int8))))
-        self.assertGreaterEqual(
-            crossings, 6, f"only {crossings} bar edges across the tile",
-        )
-
-    def test_only_the_fences_are_see_through(self):
-        """A wall is not. Nor is a quay wall, a noise barrier or a hedge."""
-        from src.barriers import AREA_STYLES, LINE_STYLES
-
-        by_name = {
-            style.name: style
-            for style in (*LINE_STYLES.values(), *AREA_STYLES.values())
-        }
-        self.assertTrue(by_name["fence"].see_through)
-        for solid in ("wall", "quay_wall", "noise_barrier", "hedge", "awning"):
-            self.assertFalse(
-                by_name[solid].see_through, f"{solid} should not be see-through"
-            )
-
-    def test_the_fence_texture_tiles_along_the_run(self):
-        """Stretched instead of tiled, a four-hundred-metre fence gets eight
-        uprights. Up the height it must not tile: one fence is one texture, top
-        rail to bottom rail, or most fences simply have no top."""
-        from src.barriers import LINE_STYLES, _sweep_line
+    def test_the_uvs_are_metres_along_and_up(self):
+        """Contract 4.3: a four-hundred-metre fence gets four hundred metres of
+        mesh, not eight stretched panels; up the side it is metres from the
+        foot, so the pattern is its true size whatever the height."""
+        from src.barriers import EMBED_M, LINE_STYLES, _sweep_line
 
         style = LINE_STYLES[("scheiding_lijn", "hek")]
-        flat = lambda x, y: np.zeros(len(np.atleast_1d(x)))
+        flat = lambda x, y: np.zeros(len(np.atleast_1d(x)))  # noqa: E731
+        for length in (10.0, 200.0):
+            with self.subTest(length=length):
+                line = np.array([[0.0, 0.0], [length, 0.0]])
+                vertices, triangles, uv = _sweep_line(line, flat, style)
+                self.assertEqual(uv.shape, (len(triangles), 3, 2))
+                normal = np.cross(*(vertices[triangles[:, 1:]] - vertices[triangles[:, :1]])
+                                  .transpose(1, 0, 2))
+                side = np.abs(normal[:, 1]) > 0.5 * np.linalg.norm(normal, axis=1)
+                span = uv[side].max(axis=(0, 1)) - uv[side].min(axis=(0, 1))
+                np.testing.assert_allclose(span, [length, style.height_m + EMBED_M], rtol=0.01)
+                top = np.abs(normal[:, 2]) > 0.5 * np.linalg.norm(normal, axis=1)
+                span = uv[top].max(axis=(0, 1)) - uv[top].min(axis=(0, 1))
+                np.testing.assert_allclose(span, [length, style.thickness_m], rtol=0.01)
 
-        short = np.array([[0.0, 0.0], [10.0, 0.0]])
-        long = np.array([[0.0, 0.0], [200.0, 0.0]])
-        _, _, short_uv = _sweep_line(short, flat, style)
-        _, _, long_uv = _sweep_line(long, flat, style)
+    def test_a_square_spans_its_metres(self):
+        """A stoop of 10 by 10 m: 40 m of UV round its sides, as high as it
+        stands, and 10 by 10 across its top, within 1 percent."""
+        from src.barriers import AREA_STYLES, EMBED_M, _extrude_rings
 
-        self.assertAlmostEqual(float(short_uv[:, 0].max()), 10.0, delta=0.5)
-        self.assertAlmostEqual(float(long_uv[:, 0].max()), 200.0, delta=0.5)
-        for uv in (short_uv, long_uv):
-            self.assertAlmostEqual(float(uv[:, 1].min()), 0.0, places=6)
-            self.assertAlmostEqual(float(uv[:, 1].max()), 1.0, places=6)
+        style = AREA_STYLES[("gebouwinstallatie", "bordes")]
+        flat = lambda x, y: np.zeros(len(np.atleast_1d(x)))  # noqa: E731
+        ring = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]])
+        vertices, triangles, uv = _extrude_rings([ring], flat, style, step_m=0.0)
+        corners = vertices[triangles]
+        level = np.ptp(corners[:, :, 2], axis=1) < 1e-9
+        sides = uv[~level].reshape(-1, 2)
+        np.testing.assert_allclose(np.ptp(sides, axis=0), [40.0, style.height_m + EMBED_M],
+                                   rtol=0.01)
+        np.testing.assert_allclose(np.ptp(uv[level].reshape(-1, 2), axis=0), [10.0, 10.0],
+                                   rtol=0.01)
+        # Each side face is its true size: UV area equals face area.
+        def area(points):
+            return 0.5 * np.linalg.norm(np.cross(points[:, 1] - points[:, 0],
+                                                 points[:, 2] - points[:, 0]), axis=-1)
+        flat_uv = np.concatenate([uv, np.zeros((*uv.shape[:2], 1))], axis=-1)
+        np.testing.assert_allclose(area(flat_uv), area(corners), rtol=0.01)
 
     def test_the_settings_reach_the_config(self):
         from src.config import DEFAULTS
 
         self.assertTrue(DEFAULTS["barriers"]["enabled"])
-        self.assertEqual(DEFAULTS["barriers"]["fence_tile_m"], 2.5)
         self.assertEqual(DEFAULTS["barriers"]["drape_tolerance_m"], 0.05)
         self.assertEqual(DEFAULTS["furniture"]["flagpole_height_m"], 7.0)
 

@@ -44,7 +44,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .atlases import furniture_atlas_uv, generate_fence_texture, generate_furniture_texture
 from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .rails import clip_line_to_bbox, densify, offset_normals
@@ -298,15 +297,21 @@ def _draped_roof(rings, ground, surface_at, style):
             else:
                 for k in range(1, len(face) - 1):
                     triangles.append([face[0], face[k], face[k + 1]])
-    # The edge, all round: the outline's own points, which the fill kept.
+    # Lid and floor in metres from the outline's corner; the edge, all round
+    # the outline's own points, which the fill kept, in metres along it and up.
+    uvs = [(points - points.min(axis=0))[np.asarray(triangles, dtype=np.int64) % n]]
     for ring in _oriented([np.asarray(r, dtype=np.float64) for r in rings]):
         ids = [index.get(_key(p)) for p in ring]
         if any(i is None for i in ids):
             return None
+        u = 0.0
         for a, b in zip(ids, ids[1:] + ids[:1]):
             triangles.extend([[a, b, n + b], [a, n + b, n + a]])
-    local = np.vstack([points, points]) - points.min(axis=0)
-    return vertices, np.asarray(triangles, dtype=np.int64), local
+            step = float(np.linalg.norm(points[b] - points[a]))
+            h = style.height_m
+            uvs.append([[[u, 0], [u + step, 0], [u + step, h]], [[u, 0], [u + step, h], [u, h]]])
+            u += step
+    return vertices, np.asarray(triangles, dtype=np.int64), np.concatenate(uvs)
 
 
 def _without_repeats(ring: np.ndarray, within: float = 1e-3) -> np.ndarray:
@@ -689,17 +694,13 @@ def _span(base_z, style: BarrierStyle):
 
 @dataclass(frozen=True)
 class BarrierStyle:
-    """What one BGT type is drawn as."""
+    """What one BGT type is drawn as, in which material of the table: a
+    fence or a railing is a `cutout` one, mostly holes."""
 
     name: str
     height_m: float
     thickness_m: float
     material: str
-    # A fence is mostly holes. Drawn as a solid slab it reads as a hoarding,
-    # and a railing and a hedge come out the same object. See-through styles
-    # get their own alpha-clipped material and a texture that tiles along the
-    # run, so the uprights stay the same width whatever the fence's length.
-    see_through: bool = False
     # Awnings and canopies hang off a facade. Drawn from the ground they are a
     # solid block against the wall, which is worse than leaving them out.
     lift_m: float = 0.0
@@ -716,38 +717,40 @@ class BarrierStyle:
 # entry here whose height is nearly reliable -- a Dutch hedge is clipped to
 # about the height of the fence it hides.
 LINE_STYLES: dict[tuple[str, str], BarrierStyle] = {
-    ("scheiding_lijn", "hek"): BarrierStyle(
-        "fence", 1.8, 0.06, "paint", see_through=True
-    ),
-    ("scheiding_lijn", "muur"): BarrierStyle("wall", 2.0, 0.24, "brick"),
-    ("scheiding_lijn", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.40, "concrete"),
-    ("scheiding_lijn", "walbescherming"): BarrierStyle(
-        "bank_protection", 0.5, 0.30, "concrete"
-    ),
+    # The BGT does not say which kind of fence: see-through mesh is the least
+    # wrong where it is a wooden one, a solid fence the most where it is not.
+    ("scheiding_lijn", "hek"): BarrierStyle("fence", 1.8, 0.06, "Hek_Gaas"),
+    ("scheiding_lijn", "muur"): BarrierStyle("wall", 2.0, 0.24, "Tuinmuur"),
+    ("scheiding_lijn", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.40, "Beton"),
+    # Boarding along a ditch, as most are.
+    ("scheiding_lijn", "walbescherming"): BarrierStyle("bank_protection", 0.5, 0.30, "Hout"),
     ("scheiding_lijn", "geluidsscherm"): BarrierStyle(
-        "noise_barrier", 3.0, 0.16, "concrete"
+        "noise_barrier", 3.0, 0.16, "Geluidsscherm"
     ),
-    ("scheiding_lijn", "damwand"): BarrierStyle("sheet_pile", 0.8, 0.20, "concrete"),
-    ("vegetatieobject_lijn", "haag"): BarrierStyle("hedge", 1.5, 0.70, "hedge"),
+    ("scheiding_lijn", "damwand"): BarrierStyle("sheet_pile", 0.8, 0.20, "Gevel_Damwand"),
+    ("vegetatieobject_lijn", "haag"): BarrierStyle("hedge", 1.5, 0.70, "Haag"),
 }
+# A fence the BGT puts above the ground stands on a bridge or a quay deck:
+# a railing.
+RAISED_STYLES = {"fence": BarrierStyle("railing", 1.1, 0.06, "Hek_Spijlen")}
 
 # Areal types. A wall the BGT drew as a polygon is wider than half a metre, so
 # its own outline gives the thickness and only the height is assumed.
 AREA_STYLES: dict[tuple[str, str], BarrierStyle] = {
-    ("scheiding_vlak", "muur"): BarrierStyle("wall", 2.0, 0.0, "brick"),
-    ("scheiding_vlak", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.0, "concrete"),
-    ("gebouwinstallatie", "toegangstrap"): BarrierStyle("steps", 0.9, 0.0, "stone"),
-    ("gebouwinstallatie", "bordes"): BarrierStyle("stoop", 0.4, 0.0, "stone"),
-    ("gebouwinstallatie", "luifel"): BarrierStyle(
-        "awning", 0.12, 0.0, "metal", lift_m=2.4
-    ),
+    ("scheiding_vlak", "muur"): BarrierStyle("wall", 2.0, 0.0, "Tuinmuur"),
+    ("scheiding_vlak", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.0, "Beton"),
+    ("gebouwinstallatie", "toegangstrap"): BarrierStyle("steps", 0.9, 0.0, "Hardsteen"),
+    ("gebouwinstallatie", "bordes"): BarrierStyle("stoop", 0.4, 0.0, "Hardsteen"),
+    ("gebouwinstallatie", "luifel"): BarrierStyle("awning", 0.12, 0.0, "Staal", lift_m=2.4),
     ("overigbouwwerk", "overkapping"): BarrierStyle(
-        "canopy", 0.14, 0.0, "metal", lift_m=2.6, top_from_survey=True
+        "canopy", 0.14, 0.0, "Dak_Staal", lift_m=2.6, top_from_survey=True
     ),
-    ("overigbouwwerk", "lage trafo"): BarrierStyle("transformer", 2.4, 0.0, "brick"),
-    ("overigbouwwerk", "open loods"): BarrierStyle("shed", 2.8, 0.0, "metal"),
-    ("overigbouwwerk", "bunker"): BarrierStyle("bunker", 2.5, 0.0, "concrete"),
-    ("overigbouwwerk", "opslagtank"): BarrierStyle("tank", 4.0, 0.0, "metal"),
+    ("overigbouwwerk", "lage trafo"): BarrierStyle(
+        "transformer", 2.4, 0.0, "Gevel_Baksteen_Bruin"
+    ),
+    ("overigbouwwerk", "open loods"): BarrierStyle("shed", 2.8, 0.0, "Gevel_Damwand"),
+    ("overigbouwwerk", "bunker"): BarrierStyle("bunker", 2.5, 0.0, "Beton"),
+    ("overigbouwwerk", "opslagtank"): BarrierStyle("tank", 4.0, 0.0, "Staal"),
 }
 
 COLLECTIONS = sorted(
@@ -800,11 +803,11 @@ def apply_height_override(
     """`barriers.heights` changes a height, and deliberately nothing else.
 
     `replace`, rather than building a fresh BarrierStyle: this was written
-    positionally, and adding `see_through` to the middle of the dataclass then
-    shifted every later field along by one. An overridden fence came out solid,
-    and an overridden awning lost its 2.4 m lift *and* inherited the fence's
-    cutout material, so it sat on the pavement as an alpha-clipped slab against
-    the wall. Nothing failed, because the knob defaults to empty.
+    positionally, and adding a field to the middle of the dataclass then
+    shifted every later field along by one. An overridden awning lost its
+    2.4 m lift *and* inherited the fence's cutout material, so it sat on the
+    pavement as an alpha-clipped slab against the wall. Nothing failed,
+    because the knob defaults to empty.
 
     It is a named function rather than a closure in `build_barriers` so that a
     test can reach the real thing. Testing a local copy of this logic is how it
@@ -823,17 +826,17 @@ class BarrierSet:
     """Triangles with a material name each, ready for the Blender stage."""
 
     vertices: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
-    # Metres along the run and up from the base. The Blender stage divides by
-    # the tile size, so a fence keeps the same upright spacing at any length.
-    uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     triangles: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.int32))
-    # One per triangle: which atlas patch it wears, and which BGT type it is.
+    # Each triangle's corners' UVs, (T, 3, 2), in metres (contract 4.3): along
+    # the run or round the outline and up from the base on the sides, across
+    # the top and the ends.
+    uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 2)))
+    # One per triangle: which material of the table it wears, and which BGT
+    # type it is.
     material: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int32))
     kind: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int32))
     material_names: list[str] = field(default_factory=list)
     kind_names: list[str] = field(default_factory=list)
-    # Which kinds need the alpha-clipped fence material rather than the atlas.
-    see_through: list[str] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     # The same barriers, fattened to the thinnest a collider may be, and empty
     # when nothing needed it. No UVs and no materials: this geometry is never
@@ -862,7 +865,7 @@ class BarrierSet:
 
 
 def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
-    """One polyline into a closed prism, as ``(vertices, triangles)``.
+    """One polyline into a closed prism, as ``(vertices, triangles, uvs)``.
 
     The base follows the terrain and the top follows the base, so a wall up a
     slope stays the same height all the way along rather than levelling off or
@@ -906,25 +909,6 @@ def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
     ]
     vertices = np.vstack(rails)
 
-    # U in metres along the run, V normalised over the height.
-    #
-    # The two are not the same thing on purpose. Along the run the texture has
-    # to tile, so that a four-hundred-metre fence gets four hundred metres of
-    # uprights rather than eight stretched across it -- and the Blender stage
-    # divides U by the tile size to get there. Up the height it must not tile:
-    # one fence is one texture, top rail to bottom rail, or the top rail lands
-    # wherever the height happens to fall and most fences simply have no top.
-    steps = np.linalg.norm(np.diff(points, axis=0), axis=1)
-    along = np.concatenate([[0.0], np.cumsum(steps)])
-    top = np.ones(n)
-    bottom = np.zeros(n)
-    uvs = np.vstack([
-        np.column_stack([along, bottom]),
-        np.column_stack([along, top]),
-        np.column_stack([along, top]),
-        np.column_stack([along, bottom]),
-    ])
-
     triangles = []
     for r in range(4):
         a0 = r * n
@@ -946,8 +930,21 @@ def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
         q = [r * n + i for r in quad]
         triangles.append([q[0], q[1], q[2]])
         triangles.append([q[0], q[2], q[3]])
+    triangles = np.asarray(triangles, dtype=np.int64)
 
-    return vertices, np.asarray(triangles, dtype=np.int64), uvs
+    # UVs in metres: along the run and up from the foot on the two sides,
+    # along and across on the top and the bottom, across and up on the ends.
+    rail, index = np.divmod(triangles, n)
+    along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    up = (vertices[:, 2] - np.concatenate([low_left, low_left, low_right, low_right]))[triangles]
+    across = np.array([0.0, 0.0, 2.0 * half, 2.0 * half])[rail]
+    sides = 8 * (n - 1)
+    top_or_bottom = np.zeros(len(triangles), dtype=bool)
+    top_or_bottom[:sides] = np.isin(np.arange(sides) // (2 * (n - 1)), (1, 3))
+    end = np.arange(len(triangles)) >= sides
+    u = np.where(end[:, None], across, along[index])
+    v = np.where(top_or_bottom[:, None], across, up)
+    return vertices, triangles, np.stack([u, v], axis=-1)
 
 
 def _extrude_rings(
@@ -1032,15 +1029,24 @@ def _extrude_rings(
         np.column_stack([flat, high]),
     ])
 
-    triangles = []
+    triangles, uvs = [], []
     start = 0
     for ring in rings:
+        # The sides in metres round the outline and up from the foot.
         count = len(ring)
+        here = start + np.arange(count)
+        there = start + (np.arange(count) + 1) % count
         for i in range(count):
-            a = start + i
-            b = start + (i + 1) % count
-            triangles.append([a, b, n + b])
-            triangles.append([a, n + b, n + a])
+            triangles.append([here[i], there[i], n + there[i]])
+            triangles.append([here[i], n + there[i], n + here[i]])
+        step = np.linalg.norm(flat[there] - flat[here], axis=1)
+        u0 = np.concatenate([[0.0], np.cumsum(step)[:-1]])
+        u1, v0, v1 = u0 + step, (high - low)[here], (high - low)[there]
+        flat_v = np.zeros(count)
+        uvs.append(np.stack([
+            np.stack([u0, flat_v]), np.stack([u1, flat_v]), np.stack([u1, v1]),
+            np.stack([u0, flat_v]), np.stack([u1, v1]), np.stack([u0, v0]),
+        ]).transpose(2, 0, 1).reshape(-1, 3, 2))
         start += count
 
     if cap_faces is None:
@@ -1079,14 +1085,11 @@ def _extrude_rings(
         for face in cap_faces:
             triangles.extend(split(face[::-1], 0))
 
-    # Metres from the outline's own corner rather than RD eastings, which
-    # would be six-figure UVs for anything that ever reads them. The solid
-    # styles take a flat atlas patch instead, so these only matter if one of
-    # them is ever given a tiling texture of its own.
+    # The top and the floor in metres from the outline's own corner.
+    triangles = np.asarray(triangles, dtype=np.int64)
     local = flat - flat.min(axis=0)
-    uvs = np.vstack([local, local])
-
-    return vertices, np.asarray(triangles, dtype=np.int64), uvs
+    uvs.append(local[triangles[2 * n:] % n])
+    return vertices, triangles, np.concatenate(uvs)
 
 
 def build_barriers(
@@ -1154,8 +1157,11 @@ def build_barriers(
         deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(below.shape)
         return np.where(np.isfinite(deck), np.fmax(deck, below), below)
 
-    def styled(table, collection, plus_type):
-        style = apply_height_override(table.get((collection, plus_type)), heights)
+    def styled(table, collection, plus_type, raised):
+        style = table.get((collection, plus_type))
+        if raised and style is not None:
+            style = RAISED_STYLES.get(style.name, style)
+        style = apply_height_override(style, heights)
         return None if style is not None and style.name in skipped else style
 
     chunks: list[tuple[np.ndarray, np.ndarray, np.ndarray, BarrierStyle]] = []
@@ -1183,7 +1189,7 @@ def build_barriers(
             ground = on_deck if raised and deck_at is not None else terrain.surface
 
             if geometry_type in ("LineString", "MultiLineString"):
-                style = styled(LINE_STYLES, collection, plus_type)
+                style = styled(LINE_STYLES, collection, plus_type, raised)
                 if style is None:
                     continue
                 raw = (
@@ -1218,7 +1224,7 @@ def build_barriers(
                                     collision_chunks.append((c_verts, c_tris))
 
             elif geometry_type in ("Polygon", "MultiPolygon"):
-                style = styled(AREA_STYLES, collection, plus_type)
+                style = styled(AREA_STYLES, collection, plus_type, raised)
                 if style is None:
                     continue
                 for group in polygon_rings(geometry):
@@ -1317,15 +1323,12 @@ def build_barriers(
         LOG.debug("dropped %d zero-area barrier triangles", dropped)
 
     result.vertices = vertices
-    result.uv = uv
+    result.uv = uv[real]
     result.triangles = triangles[real].astype(np.int32)
     result.material = material_of[real]
     result.kind = kind_of[real]
     result.material_names = materials
     result.kind_names = kinds
-    result.see_through = sorted(
-        {style.name for _, _, _, style in chunks if style.see_through}
-    )
     result.counts = counts
 
     if collision_chunks:
@@ -1375,7 +1378,6 @@ def save_barriers(barriers: BarrierSet, path: Path) -> Path:
         # stage died on the first barrier with every other layer built.
         material_names=np.array(barriers.material_names, dtype=str),
         kind_names=np.array(barriers.kind_names, dtype=str),
-        see_through=np.array(barriers.see_through, dtype=str),
         collision_vertices=barriers.collision_vertices,
         collision_triangles=barriers.collision_triangles,
         collision_thickness_m=np.float64(barriers.collision_thickness_m),
@@ -1386,22 +1388,8 @@ def save_barriers(barriers: BarrierSet, path: Path) -> Path:
 
 def barrier_scene(barriers: BarrierSet, work_dir: Path, barriers_cfg: dict) -> dict:
     """The `barriers` section of `scene.json`; empty when there are none.
-
-    The see-through kinds wear a fence texture with real holes, alpha-clipped:
-    a fence is mostly holes, and the atlas has none. The rest wear a patch of
-    the furniture atlas.
-    """
-    if not len(barriers):
-        return {}
-    atlas = generate_furniture_texture(work_dir)
-    fence = generate_fence_texture(work_dir)
-    return {
-        "file": "barriers.npz",
-        "texture": fence.name,
-        "fence_tile_m": float(barriers_cfg.get("fence_tile_m", 2.5)),
-        "atlas": atlas.name,
-        "atlas_uv": furniture_atlas_uv(),
-    }
+    Each kind wears its material of the table, named in barriers.npz."""
+    return {"file": "barriers.npz"} if len(barriers) else {}
 
 
 __all__ = [
@@ -1409,6 +1397,7 @@ __all__ = [
     "COLLECTIONS",
     "DEFAULT_COLLISION_THICKNESS_M",
     "LINE_STYLES",
+    "RAISED_STYLES",
     "BarrierSet",
     "BarrierStyle",
     "apply_height_override",

@@ -95,7 +95,7 @@ class TestRailways(unittest.TestCase):
         quads = _process_namespace({"_rail_quads"})["_rail_quads"]
         line = np.array([[0.0, 0.0], [4.0, 0.0], [8.0, 1.0], [12.0, 3.0]])
         tris, uv = _ribbon(line, np.zeros(4), offset_normals(line), 0.0, 1.5)
-        corners, corner_uv, sizes = quads(tris, uv.reshape(-1, 3, 2))
+        corners, corner_uv, sizes, slots = quads(tris, uv.reshape(-1, 3, 2), np.zeros(len(tris)))
         self.assertEqual(sizes.tolist(), [4, 4, 4])
         self.assertEqual(len(corner_uv), len(corners))
         # Each quad is the two triangles' four corners, the right way up.
@@ -198,18 +198,19 @@ class TestRailways(unittest.TestCase):
         z = rails.ballast_tris[:, :, 2]
         self.assertGreater(z.max() - z.min(), 4.0)
 
-    def test_the_uv_runs_in_metres_so_sleepers_stay_evenly_spaced(self):
-        from src.rails import KIND_TRAIN, RailLine, RailSet, build_track_geometry
+    def test_the_uv_runs_in_metres_across_and_along(self):
+        """Contract 4.3: the bed's UV spans its width across and the track's
+        length along, so the ballast is its true size through curves."""
+        from src.rails import KIND_TRAIN, PROFILES, RailLine, RailSet, build_track_geometry
 
         line = np.array([[0.0, 0.0], [40.0, 0.0]])
         flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
         rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
         build_track_geometry(rails, flat)
-
-        # V is distance along the track, so it reaches the track's length.
-        self.assertAlmostEqual(rails.ballast_uv[:, 1].max(), 40.0, places=6)
-        self.assertAlmostEqual(rails.ballast_uv[:, 0].min(), 0.0, places=6)
-        self.assertAlmostEqual(rails.ballast_uv[:, 0].max(), 1.0, places=6)
+        width = 2.0 * PROFILES[KIND_TRAIN].ballast_half_width
+        np.testing.assert_allclose(np.ptp(rails.ballast_uv, axis=0), [width, 40.0], rtol=0.01)
+        np.testing.assert_allclose(np.ptp(rails.rail_uv[:, 0]),
+                                   2.0 * PROFILES[KIND_TRAIN].rail_half_width, rtol=0.01)
 
     def test_only_rail_functions_are_kept(self):
         from src.rails import RAIL_FUNCTIONS

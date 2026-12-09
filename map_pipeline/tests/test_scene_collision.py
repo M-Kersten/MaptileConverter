@@ -513,7 +513,7 @@ class TestCollisionLayer(unittest.TestCase):
             uv=np.zeros((3, 2)),
             material=np.zeros(1, np.int32),
             kind=np.zeros(1, np.int32),
-            material_names=["paint"],
+            material_names=["Hek_Gaas"],
             kind_names=["fence"],
             collision_vertices=verts[3:],
             collision_triangles=np.array([[0, 1, 2]], dtype=np.int32),
@@ -538,7 +538,7 @@ class TestCollisionLayer(unittest.TestCase):
             triangles=np.array([[0, 1, 2]], dtype=np.int32),
             uv=np.zeros((3, 2)),
             material=np.zeros(1, np.int32), kind=np.zeros(1, np.int32),
-            material_names=["paint"], kind_names=["fence"],
+            material_names=["Hek_Gaas"], kind_names=["fence"],
         )
         with tempfile.TemporaryDirectory() as tmp:
             data = np.load(

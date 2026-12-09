@@ -228,7 +228,8 @@ def _blender_mesh_calls():
     np.savez(folder / "barriers.npz", vertices=verts,
              triangles=np.arange(len(verts)).reshape(-1, 3).astype(np.int32),
              material=np.zeros(n, np.int32), kind=(np.arange(n) % 3).astype(np.int32),
-             material_names=np.array(["brick", "hedge", "metal"], dtype=str),
+             uv=rng.uniform(0, 1, (n, 3, 2)),
+             material_names=np.array(["Tuinmuur", "Haag", "Hek_Gaas"], dtype=str),
              kind_names=np.array(["wall", "hedge", "fence"], dtype=str),
              # The fattened physics proxy, in its own buffer: no UVs and no
              # materials, because it is never drawn.
@@ -366,17 +367,15 @@ class TestIntermediatesNeedNoPickle(unittest.TestCase):
         from src.barriers import BarrierSet, save_barriers
 
         barriers = BarrierSet(
-            vertices=np.zeros((3, 3)), uv=np.zeros((3, 2)),
+            vertices=np.zeros((3, 3)), uv=np.zeros((1, 3, 2)),
             triangles=np.array([[0, 1, 2]], dtype=np.int32),
             material=np.zeros(1, np.int32), kind=np.zeros(1, np.int32),
-            material_names=["brick", "paint"], kind_names=["muur", "hek"],
-            see_through=["hek"],
+            material_names=["Tuinmuur", "Hek_Gaas"], kind_names=["muur", "hek"],
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = save_barriers(barriers, Path(tmp) / "barriers.npz")
             data = np.load(path)  # allow_pickle defaults to False
             self.assertEqual([str(n) for n in data["kind_names"]], ["muur", "hek"])
-            self.assertEqual([str(n) for n in data["see_through"]], ["hek"])
             for key in data.files:
                 self.assertNotEqual(data[key].dtype, object, key)
 

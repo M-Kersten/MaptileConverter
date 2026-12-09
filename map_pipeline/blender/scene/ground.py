@@ -52,8 +52,8 @@ def build_water(scene: dict, work_dir: Path, material, name: str, file: str,
     corners = local.reshape(-1, 3)
     n_triangles = len(local)
 
-    # UV in metres so a tiling water texture keeps a constant wave scale.
-    uvs = np.column_stack([corners[:, 0] / 8.0, corners[:, 1] / 8.0])
+    # UV in metres (contract 4.3), as the ground's.
+    uvs = corners[:, :2]
 
     obj = build_mesh_object(
         name,
@@ -328,6 +328,8 @@ def load_curb_generator():
 
 
 KERB_GROUP = "TerreinLab_Kerbs"
+# A face of a walkway this close to level is its top, mapped from above.
+LEVEL_NZ = 0.9
 
 
 def _kerb_group(curb):
@@ -420,7 +422,34 @@ def _kerb_group(curb):
     move = nodes.new("GeometryNodeSetPosition")
     links.new(built, move.inputs["Geometry"])
     links.new(up.outputs[0], move.inputs["Offset"])
-    links.new(move.outputs[0], sink.inputs[0])
+
+    # The walkway in metres again, x and y as the rest of the ground
+    # (contract 4.3): the curb generator writes a thousandth of the position
+    # there, which tiles nothing at its size. The kerb keeps the generator's
+    # own UVs, in metres along it, except on a level face of it.
+    on_face = nodes.new("GeometryNodeFieldOnDomain")
+    on_face.domain, on_face.data_type = "FACE", "FLOAT_VECTOR"
+    links.new(nodes.new("GeometryNodeInputNormal").outputs["Normal"], on_face.inputs[0])
+    _, normal_z = level(on_face.outputs[0])
+    is_level = nodes.new("ShaderNodeMath")
+    is_level.operation = "GREATER_THAN"
+    links.new(normal_z, is_level.inputs[0])
+    is_level.inputs[1].default_value = LEVEL_NZ
+    kerb = nodes.new("GeometryNodeMaterialSelection")
+    curb_material = next((m for m, item in passed if item.name == "Curb Material"), None)
+    if curb_material is not None:
+        links.new(source.outputs[curb_material.identifier], kerb.inputs["Material"])
+    walkway_or_level = nodes.new("FunctionNodeBooleanMath")
+    walkway_or_level.operation = "IMPLY"  # a kerb face only where level
+    links.new(kerb.outputs[0], walkway_or_level.inputs[0])
+    links.new(is_level.outputs[0], walkway_or_level.inputs[1])
+    store = nodes.new("GeometryNodeStoreNamedAttribute")
+    store.data_type, store.domain = "FLOAT2", "CORNER"
+    store.inputs["Name"].default_value = "UVMap"
+    links.new(move.outputs[0], store.inputs["Geometry"])
+    links.new(walkway_or_level.outputs[0], store.inputs["Selection"])
+    links.new(level(nodes.new("GeometryNodeInputPosition").outputs[0])[0], store.inputs["Value"])
+    links.new(store.outputs[0], sink.inputs[0])
     return group
 
 
