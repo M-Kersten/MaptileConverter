@@ -198,7 +198,7 @@ def photo_walls(run) -> None:
     )
 
 
-def drawn_walls(run) -> None:
+def passage_lining(run) -> None:
     """Between the stages that read the area and the facade textures: the
     concrete the passages under buildings are lined in."""
     # The passages cut under buildings are lined in the bridges' and the
@@ -425,10 +425,10 @@ __all__ = [
     "apply_street_photos",
     "building_function",
     "credits",
-    "drawn_walls",
     "facade_textures",
     "from_3dbag",
     "metadata",
+    "passage_lining",
     "photo_walls",
     "roof_material_name",
     "roof_textures",

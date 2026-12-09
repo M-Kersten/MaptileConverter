@@ -899,9 +899,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         with Stage("station platforms (BGT)", next_step(), total):
             structures.station_platforms(run)
 
-    # The walls drawn where no street photo came, and the lining of the
-    # passages under buildings.
-    buildings.drawn_walls(run)
+    buildings.passage_lining(run)
 
     with Stage("facade textures", next_step(), total):
         buildings.facade_textures(run)

@@ -71,7 +71,6 @@ class TestUIServer(unittest.TestCase):
             "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 137000, "ymax": 456000},
             "size_px": 2048,
             "terrain_grid_m": 4.0,
-            "facade_variants": 4,
             "clip_mode": "intersect",
         }
         config = self.server.build_config(payload)
@@ -85,7 +84,6 @@ class TestUIServer(unittest.TestCase):
         self.assertEqual(loaded.bbox.width, 1000.0)
         self.assertEqual(loaded.aerial["size_px"], 2048)
         self.assertEqual(loaded.terrain["grid_m"], 4.0)
-        self.assertEqual(loaded.facade["variants"], 4)
         self.assertEqual(loaded.buildings["clip_mode"], "intersect")
     def test_defaults_apply_when_the_form_omits_fields(self):
         config = self.server.build_config(
@@ -122,45 +120,6 @@ class TestUIServer(unittest.TestCase):
         self.assertTrue(loaded.export["collision"])
         self.assertFalse(loaded.export["collision_tree_crowns"])
         self.assertEqual(loaded.barriers["collision_thickness_m"], 0.45)
-
-    def test_the_facade_variety_picker_reaches_the_config(self):
-        """The form asks how many buildings may share a wall, because that is
-        the question someone can answer; how many textures that costs depends
-        on what is in the area."""
-        payload = {
-            "name": "street",
-            "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 137000, "ymax": 456000},
-            "facade_variants": 5,
-            "facade_buildings_per_look": 40,
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "c.json"
-            path.write_text(json.dumps(self.server.build_config(payload)))
-            loaded = load_config(path)
-        self.assertEqual(loaded.facade["buildings_per_look"], 40)
-        self.assertEqual(loaded.facade["looks_per_era"], 12)
-        self.assertEqual(loaded.facade["variants"], 5)
-
-    def test_turning_the_variety_off_reaches_the_config(self):
-        """The one choice a budget-shaped control could silently overrule."""
-        config = self.server.build_config(
-            {
-                "name": "flat",
-                "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 137000, "ymax": 456000},
-                "facade_buildings_per_look": 0,
-            }
-        )
-        self.assertEqual(config["facade"]["looks_per_era"], 1)
-
-    def test_the_older_form_field_still_works(self):
-        config = self.server.build_config(
-            {
-                "name": "old",
-                "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 137000, "ymax": 456000},
-                "facade_looks_per_era": 3,
-            }
-        )
-        self.assertEqual(config["facade"]["looks_per_era"], 3)
 
     def test_collision_is_off_when_the_form_does_not_ask(self):
         config = self.server.build_config(
@@ -205,7 +164,6 @@ class TestUIServer(unittest.TestCase):
                 "size_px": 12288,
                 "terrain_grid_m": 1.0,
                 "facade_texture_px": 2048,
-                "facade_normal_map": False,
             }
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +174,6 @@ class TestUIServer(unittest.TestCase):
         self.assertEqual(loaded.aerial["size_px"], 12288)
         self.assertEqual(loaded.terrain["grid_m"], 1.0)
         self.assertEqual(loaded.facade["texture_px"], 2048)
-        self.assertFalse(loaded.facade["normal_map"])
 
     def test_estimate_grows_with_area_pixels_and_features(self):
         estimate = self.server.estimate_seconds

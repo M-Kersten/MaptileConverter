@@ -2905,8 +2905,6 @@ function renderExtras(area) {
       if (sp.pose_check) lines.push(`${sp.pose_check.verified} van ${sp.pose_check.checked} gecontroleerd en goed bevonden`);
       if (sp.facades) lines.push(`${sp.facades.walls_read} muren gelezen van ${sp.facades.buildings_read} gebouwen`);
       if (sp.photo_textures && sp.photo_textures.walls) lines.push(`${sp.photo_textures.walls} muren dragen hun eigen foto`);
-      const dw = area.metadata.drawn_walls;
-      if (dw) lines.push(`${dw.walls} gevels getekend: ${dw.measured || 0} zoals de foto's ze maten, ${dw["data+colour"] || 0} uit BAG en 3DBAG in de gemeten kleuren, ${dw.data || 0} uit BAG en 3DBAG`);
       if (sp.coverage) lines.push(`${Math.round(100 * sp.coverage.share_texture_ready)}% van de zichtbare gevels kan een foto dragen, ${Math.round(100 * sp.coverage.share_measurable)}% kan gemeten worden`);
     }
     parts.push(`<h2>Straatfoto's</h2><p class="lede">${lines.map(escapeHtml).join("<br>")}</p>`);

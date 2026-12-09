@@ -738,26 +738,6 @@ def restore_jobs() -> int:
     return requeued
 
 
-def _facade_variety(payload: dict) -> dict:
-    """Turn the form's buildings-per-wall budget into the facade settings.
-
-    The form asks the question the user can answer -- how many buildings may
-    share a wall -- rather than how many textures to generate, because the
-    second depends on what is actually in the area. 0 is the off switch.
-
-    `facade_looks_per_era` is still read for a caller written against the
-    older form.
-    """
-    budget = payload.get("facade_buildings_per_look")
-    if budget is None:
-        looks = int(payload.get("facade_looks_per_era", 12))
-        return {"looks_per_era": max(1, looks)}
-    budget = int(budget)
-    if budget <= 0:
-        return {"looks_per_era": 1}
-    return {"looks_per_era": 12, "buildings_per_look": budget}
-
-
 # Payload keys a caller may still set one by one, and where each goes. The
 # form sends a detail level instead; these are for scripts and older callers,
 # and win over the level when present.
@@ -765,9 +745,6 @@ _OVERRIDES = {
     "size_px": ("aerial", "size_px", int),
     "terrain_grid_m": ("terrain", "grid_m", float),
     "facade_texture_px": ("facade", "texture_px", int),
-    "facade_normal_map": ("facade", "normal_map", bool),
-    "facade_variants": ("facade", "variants", int),
-    "facade_ground_floor": ("facade", "ground_floor", bool),
     "facade_photo_textures": ("facade", "photo_textures", bool),
     "clip_mode": ("buildings", "clip_mode", str),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
@@ -804,8 +781,6 @@ def build_config(payload: dict) -> dict:
     for key, (section, field, kind) in _OVERRIDES.items():
         if key in payload and payload[key] is not None:
             config.setdefault(section, {})[field] = kind(payload[key])
-    if "facade_buildings_per_look" in payload or "facade_looks_per_era" in payload:
-        config.setdefault("facade", {}).update(_facade_variety(payload))
 
     # Optional sources come as a list of ids from the sources panel. Older
     # callers passing one flag per source still work.
