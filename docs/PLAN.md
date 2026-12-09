@@ -1,421 +1,219 @@
-# TerreinLab: plan for a high-quality Unity result
+# TerreinLab: plan for a high-quality Unity result, version 2
 
-Written 2026-12-08 on branch `ccr-071d37a0-g6swxq`. Companion file: `docs/ASSETS.md`.
+Written 2026-12-09. **This plan applies to branch `claude/sweet-ride-cunlqm`**
+(tip `919f63d` when written), not to the code on the branch this file sits
+on. Companion file: `docs/ASSETS.md`.
 
-This file is the plan and the state. An orchestrating agent reads it in full,
-runs the phases in order, hands each work package to a sub-agent and writes
-what happened into the progress log at the end. A new session resumes from
-that log. Nothing here has been built yet, apart from `map_pipeline/tools/review_render.py`.
+Version 1 was written against `45467c9` and did not know the 67 commits that
+`sweet-ride` holds after it. A first run of version 1 did Phase 0 and Phase 1
+on the old base; that work is listed in section 8 as a reference to port
+from. Nothing of it is merged.
+
+An orchestrating agent reads this file in full, runs the phases in order,
+hands steps to sub-agents and writes what happened into the progress log at
+the end. A new session resumes from that log.
 
 Contents
 
 1. Decisions
 2. The design in short
-3. Where the project stands
-4. Contract v1
+3. Where `sweet-ride` stands
+4. Contract v2
 5. Rules for every agent
 6. How work is checked
 7. Phases and work packages
-8. Orchestration
-9. Decisions and defaults
+8. The earlier run, to port from
+9. Orchestration
 10. Kick-off prompt
 11. Progress log
-Appendix A. Material table v1
-Appendix B. Facade style table
-Appendix C. Golden areas
+Appendix A. Golden areas
+Appendix B. Facade values where nothing was measured
 
 ---
 
 ## 1. Decisions
 
-Taken by the owner on 2026-12-08.
+Taken by the owner on 2026-12-08 and 2026-12-09. Settled: do not ask again.
 
-1. The Blender file keeps the clean flat style the modellers work in. Unity gets the high quality look.
+1. The Blender file keeps the clean, finished style the modellers work in. Unity gets the high quality look.
 2. Shadow removal from the aerial photo goes.
-3. Renders are not a product. NVIDIA FLIP is dropped.
-4. Assets that must come from outside are listed in `docs/ASSETS.md`.
-5. Materials get an upgrade.
-6. Facades get a facelift.
-7. The code gets simpler, not larger.
+3. Renders are not a product. No image metrics such as NVIDIA FLIP.
+4. Materials get an upgrade.
+5. Facades get a facelift.
+6. The code gets simpler, not larger.
+7. No cars and no boats. The feature leaves the pipeline.
+8. No skies. The Unity scene brings its own.
+9. Unity 6000.7 with URP. A Unity importer package is the way in.
+10. The survey style is retired, with the `ribcage` and `triangles` meshers and the preview render.
+11. The owner supplies the trees, from 2026-12-09.
+12. The work builds on `claude/sweet-ride-cunlqm`.
+13. The street photos stay: Mapillary, own photos, alignment, facade measurement, all of it.
 
-Added by the owner later that day, after reading the plan:
-
-8. No cars and no boats. The feature leaves the pipeline.
-9. No skies. The Unity project brings its own.
-10. Unity 6000.7 with URP.
-11. A Unity importer package is the way in.
-12. The survey style is retired.
-13. The owner supplies the trees, from 2026-12-09.
+Bicycles, traffic signs, road markings, solar panels, platforms and the rest
+of what `sweet-ride` added stay. Decision 7 is about cars and boats only.
 
 ## 2. The design in short
 
-**One geometry, two looks. Material names are the contract.**
+`sweet-ride` already has the route from pipeline to Unity, and it stays:
+textures beside the FBX, `materials.json` for what the FBX cannot carry, and
+the importer package that applies it to URP Lit. The plan does not build a
+second route. It finishes this one.
 
-The pipeline keeps writing one model. Every face carries a material with a
-name from one table (`Asfalt`, `Gevel_Baksteen_Rood`, `Dak_Pannen_Oranje`,
-`Glas`). In Blender that name is a flat colour, as the modellers have it
-today. In Unity the same name is a PBR material from a shared library, put on
-by an import script. The pipeline paints no textures any more. It writes
-geometry, material names, UVs in metres and a list of placements.
+What is left to do:
 
-Three things follow.
+- **One material table and one texture fetcher.** Today three modules fetch
+  Poly Haven sets in three ways (`src/textures.py` for walls,
+  `src/kit_materials.py` for furniture, `src/paving.py` for the ground).
+  They become one table and one fetcher. Every material in the model gets a
+  `materials.json` entry from that table.
+- **Ground** that still wears the aerial photo where BGT names the surface
+  (yards, planting, fields, forest floor, sand) gets table materials.
+- **Facades become geometry.** `sweet-ride` already computes a layout per
+  wall (storeys, bays, windows, door, shop front), from the street photos
+  where they read the wall and from the registers elsewhere. Today that
+  layout is painted onto atlas pages. It becomes real openings with depth,
+  frames, glass, sills and doors, on wall materials at true scale.
+- **Roofs**: pitched roofs get roof tile materials, coloured from the 8 cm
+  roof photo. Flat roofs keep the 8 cm photo, which shows what stands on them.
+- **Unity package**: compiled and tested on Unity 6000.7, the tree placer
+  takes the owner's trees, an import report, Mesh LOD, a screenshot command.
+- **Less code**: shadow removal, the survey style, two meshers, the preview
+  render, cars and boats go. The largest files are split.
 
-- **Ground and roofs** stop wearing the aerial photo at eye level. They get
-  tiling materials at true scale. The photo stays on the ground no layer
-  covers and decides which roof material a roof gets.
-- **Facades** become geometry: real openings with reveals, frames, glass,
-  sills and doors, laid out per wall from the building's age and use. The
-  painted window tiles go.
-- **Repeated objects** (trees, street furniture) are placements in one
-  manifest. The model carries simple stand-ins. Unity swaps a stand-in for a
-  prefab as soon as one exists for its key, and reports what is still missing.
+On decision 1: with `layered.paving` on (the default on `sweet-ride`) the
+`.blend` shows the photographed paving too. The flat colours of the
+modellers' file come back with `layered.paving: false`. One model serves
+both; there is no separate flat export.
 
-The Unity side is a small package of editor scripts in this repository. It
-sets the import options, builds the material library, spawns prefabs and
-saves screenshots from fixed spots. No hand-made `.mat`,
-`.prefab` or shader graph files.
+## 3. Where `sweet-ride` stands
 
-## 3. Where the project stands
+Measured on 2026-12-09 at `919f63d`.
 
-Measured on 2026-12-08 at commit `45467c9`.
+### Size
 
-### Code
+- Python outside tests: 66,159 lines. Tests: 22,024 (`tests/test_pipeline.py` alone 19,499, plus `test_street_photos.py`, `test_street_detail.py`, `test_facade_layout.py`). C# in the Unity package: 5,621. README: 4,178.
+- Largest files: `tests/test_pipeline.py` 19,499, `blender/process.py` 5,074, `ui/index.html` 4,578, `ui/server.py` 2,428, `src/structures.py` 2,372, `pipeline.py` 2,330, `src/validate.py` 2,161, `src/terrain_mesh.py` 1,970, `src/traffic.py` 1,809, `src/tunnels.py` 1,787, `src/buildings.py` 1,779, `src/barriers.py` 1,727, `src/facade.py` 1,661, `src/roads.py` 1,643.
+- Tests run with `.venv/bin/python tests/test_pipeline.py --offline` from `map_pipeline/`, and the three other test files the same way.
 
-`map_pipeline/` holds 48,939 lines. The large files:
+### What it does that this plan builds on
 
-| File | Lines | Note |
-|---|---|---|
-| `tests/test_pipeline.py` | 12,247 | 593 tests in 77 classes, one file |
-| `blender/process.py` | 3,468 | the whole scene build |
-| `README.md` | 2,272 | |
-| `src/terrain_mesh.py` | 1,924 | survey terrain; the layered mesher imports helpers from it |
-| `src/roads.py` | 1,489 | survey-style road meshes |
-| `src/validate.py` | 1,472 | |
-| `src/barriers.py` | 1,398 | |
-| `src/buildings.py` | 1,328 | 3DBAG reader, archetypes |
-| `pipeline.py` | 1,269 | the stage list |
-| `src/trees.py` | 1,239 | |
-| `src/surfaces.py` | 1,223 | BGT surfaces, land cover |
-| `src/layered_mesh.py` | 1,201 | the `quads` mesher |
-| `src/facade.py` | 1,200 | paints facade tiles |
-| `blender/maptile_tools.py` | 1,168 | the modellers' Blender add-on, shipped with each model |
-| `src/layered.py` | 1,018 | layers, flat materials, priority |
-| `src/relight.py` | 585 | shadow removal |
-| `src/ribcage_mesh.py` | 484 | alternative mesher |
-| `src/textures.py` | 286 | fetches wall photos from Poly Haven |
-| `blender/preview.py` | 189 | preview render |
-| `src/facade_uv.py` | 156 | fits painted bays to walls |
+- **Unity package** `map_pipeline/unity/com.terreinlab.importer` (declares Unity 2021.3): import settings, texture settings, `materials.json` onto URP Lit, GPU instancing, custom properties on `TerreinLabProperties`, RD and NAP conversion on `TerreinLabModel`, *Reimport models*, *Place trees* (SpeedTree `.st` assets only, chosen by a palette `TreePalette.asset` on setting, height and crown), *Scatter plants* (Megascans, GPU instanced).
+- **Materials**: `src/kit_materials.py` (`TEXTURE_SETS`, `SURFACES`, `M_kit_*`), `src/paving.py` (`PAVINGS` by layered material name), `src/textures.py` (wall photographs). `materials.json` is written by `blender/process.py`.
+- **Ground**: `layered.paving` puts photographed paving on every road, walkway and lawn, coloured from the street photos or the aerial.
+- **Buildings**: `src/kinds.py` (kind per building from OSM, TOP10NL, monuments, BAG), `src/facade_layout.py` (a layout per wall), `src/wall_atlas.py` (each exposed wall drawn for itself onto atlas pages, `facade.drawn_walls`), `src/facade_observed.py` and `src/facade_measure.py` (styles measured from photos), `src/doors.py` (doors as geometry on closed buildings), `src/roofs.py` (8 cm roof photo pages `roofs_*.png`), `src/landmarks.py`, `src/solar.py`.
+- **Trees**: `trees.json` with a setting per tree (street, park, water, forest, yard).
+- **Street detail**: traffic signs (NDW), lights, road markings, drain covers, street objects from OSM and Mapillary, terraces, bicycles, guardrails, platforms, tunnels, passages, werven, harbour kit.
 
-There is no Unity code, no CI and no licence file. The README says: "The
-pipeline stops there: no Unity layer and no WebGL build". It names no Unity
-version and no render pipeline.
+### What goes against the decisions
 
-### What a build produces
+- `src/relight.py` (728 lines) and its stage. `src/roofs.py` matches its pages to the relit ground (`relight.Relighting`), and `src/roads.py` calls `burn_triangles`.
+- Cars and boats: `src/vehicles.py` (555), car colours from the RDW register, the vehicle atlas and car surfaces in `src/kit_materials.py`, `vehicles` in the config (on by default for the survey style), `vehicles.json`. Files that mention vehicles: `blender/process.py`, `pipeline.py`, `ui/server.py`, `src/facade.py`, `src/traffic.py`, `src/config.py`, `src/export.py`, `src/validate.py`, `src/kit_materials.py`, `src/sources.py`, `src/signs.py`, `src/furniture.py`, `Editor/TerreinLabImportSettings.cs`.
+- The survey style and the `ribcage` and `triangles` meshers. Branch `claude/brave-keller-64ilbt` holds one commit (`bd6c5bd`, 2026-11-26) that makes `ribcage` the default layout. It was never merged into `sweet-ride` and goes with the retirement.
 
-`output/<area>/`: `model.blend`, `model.fbx`, `aerial.png`, facade PNGs with
-normal maps, atlas PNGs (`tree.png`, `fence.png`, `furniture.png`,
-`structure.png`, `rail.png`), `trees.json`, `vehicles.json` (when cars are
-on), `landcover.png` with `landcover.json`, `metadata.json`,
-`maptile_tools.py`, `ATTRIBUTION.txt`.
+### Other branches
 
-Three areas were built for the review:
+`claude/sweet-cori-v3ujcc` is a second run of plan version 1 on the old base
+(20 commits on 2026-12-09, up to P1.2). Like the first run, it is reference
+only.
 
-| | Utrecht centre 800 m | Hazeldonk 1 km | Arnhem Bronbeek 1 km |
-|---|---|---|---|
-| Style | layered | layered | survey |
-| Mesh objects | 4,775 | 3,106 | 12,145 |
-| Triangles | 731,093 | 335,580 | 1,431,216 |
-| Buildings | 2,044 | 50 | 1,245 |
-| Trees (registered) | 2,708 (908) | 3,038 (228) | 10,697 (589) |
-| Street furniture | 1,829 | 211 | 185 |
-| Cars | off | off | 955 |
-| Materials | 38 | 24 | 37 |
-
-Lights, cameras and LOD objects: none in any of them.
-
-### What is wrong with the look
-
-Found in the review, with pictures, at eye level (1.7 m):
-
-1. Ground is a flat colour or a blurred photo. No material has a scale.
-2. Facades are one painted tile repeated. There is no door on any house. Brick courses come out about 0.13 m high where real ones are 0.0625 m.
-3. Roofs wear the aerial photo, shadows included.
-4. Shadow removal leaves colour blocks and teal and pink casts. It ran at a fit of r = 0.16 on Hazeldonk.
-5. A wind turbine of 136 m is classed as a tower block of 45 storeys and gets windows. Distribution sheds get house windows.
-6. Trees are 12 shapes of 52 to 84 triangles.
-7. Nothing in the process looks at the result from the street.
-
-### Facts about the code that the plan leans on
-
-- `src/buildings.py` `_extract_feature` (line 414) reads the 3DBAG CityJSON
-  surfaces with their semantics. The wall polygons exist as rings there,
-  before `triangulate_surface` (line 289) turns them into triangles. The
-  facade work starts from those rings.
-- `classify_archetype` (line 750) sends anything tall with an unknown storey
-  count to `ARCH_APARTMENT`. That is the turbine bug.
-- `blender/process.py` `build_layered` (line 1245): the ground is one sheet in
-  pieces. Every ground face is in exactly one object. The terrain object
-  holds what no layer covers and wears `M_aerial`. The layer objects
-  (`<Prefix>_Wegen`, `_Snelweg`, `_Voetpaden`, `_Gras`) wear flat materials.
-  All of them carry one UV set, the planar photo UV.
-- `build_buildings` (line 1534) makes one object `Pand_<BAG id>` per building
-  with custom properties `bag_id` and `build_year`. Roofs use `M_aerial`.
-- `src/layered.py` holds the seven flat materials and the priority list that
-  maps BGT surfaces to them. The names come from the modellers' file:
-  `Asfalt`, `Bakstenen`, `Fietspad`, `Verharding`, `Beton_Geel`, `Beton`,
-  `Gras`. Others in use: `Hout`, `Staal`, `Meerpaal`, `Water`.
-- `src/furniture.py` reads BGT `paal`, `straatmeubilair`, `kast`, `bak` and
-  `mast` and merges everything into one mesh. There is no manifest for it.
-- `FBX_SETTINGS` (line 3024) exports meshes and empties with custom
-  properties, axis conversion left on the root objects. Unity takes it off
-  with "Bake Axis Conversion".
-- The FBX layers are parents: `Buildings`, `Trees`, `Street furniture`,
-  `Barriers`, `Structures`, `Rail`, and the ground objects.
-- Shadow removal is used from: `pipeline.py` lines 100 to 107 and the stage
-  at 876, `src/roads.py` 1428 and 1448 (`burn_triangles`), `src/trees.py`
-  1114 (`bake_canopy_shade`), `src/surfaces.py` 1083
-  (`blend_surface_detail`), `src/config.py` 96, 238 and 328, `ui/server.py`
-  350 and 351.
-- Module ties that make deleting the survey style more than removing files:
-  `src/layered_mesh.py` imports `_ccw`, `_fill`, `_key`, `_snap`,
-  `_quad_score`, `_parts` and `GRID_SIZE` from `src/terrain_mesh.py`.
-  `src/surfaces.py` line 604 imports `build_road_mesh` from `src/roads.py`,
-  and line 1104 imports `_value_noise` from `src/facade.py`.
-- The tests are `unittest`. `python tests/test_pipeline.py --offline` skips
-  the network tests. The README asks for a run on NumPy 1 and NumPy 2.
-- The Blender stage runs through the pip module `bpy` 5.2 on Python 3.13, or
-  through a Blender executable passed with `--blender`.
-
-### The machines
-
-- **Cloud container** (where this plan was written): 4 cores, 15 GB, no GPU,
-  no display, no Unity. PDOK, 3DBAG and Poly Haven are reachable. The
-  Workbench preview fails for lack of libEGL. Cycles on the CPU works.
-  `map_pipeline/.venv` is not in git: create it with Python 3.13 and
-  `pip install -r requirements.txt`.
-- **A machine with the Unity Editor** is needed for package D and for the
-  final check. Unity runs there in batch mode. See section 6. The owner
-  uses Unity 6000.7 with URP.
-
-## 4. Contract v1
-
-Phase 1 turned this section into code and tests (Gate 1, 2026-12-09). A
-change to the contract now goes through the orchestrator and is written here.
-
-Where the code stands at Gate 1:
-
-| Part | In code | Still to come |
-|---|---|---|
-| 4.1 Materials | `src/materials.py`, 58 rows; `blender/scene/materials.table_material`; `tests/test_materials.py` | the atlas materials `M_facade*`, `M_fence`, `M_furniture`, `M_rail`, `M_structure`, `M_tree` and their PNGs go with packages A, B and C |
-| 4.2 Library | `tools/build_library.py`, `src/polyhaven.py` | |
-| 4.3 UVs | the curb generator's kerbs | metres on the ground layers, barriers, water edges, bridges, rails (A), walls and roofs (B) |
-| 4.4 Model | `Pand_<BAG id>` with `bag_id`, `build_year` | `function`, `archetype` (B); `Furniture_<kind>` under `Street furniture` (C) |
-| 4.5 Placements | `src/placements.py`: key list, schema check, stable ids, trees | furniture, conifers, landmarks; `trees.json` goes (C) |
-| 4.6 Metadata | `contract`, `materials_used`, an empty `review_spots` | the six spots (C) |
-| 4.7 Unity | | package D |
+## 4. Contract v2
 
 ### 4.1 Materials
 
-One table in one place: `map_pipeline/src/materials.py`. Each entry has:
+One table, `map_pipeline/src/materials.py`, replaces `PAVINGS`,
+`TEXTURE_SETS` and `SURFACES` and the wall photographs of `src/textures.py`.
+One row per material:
 
 | Field | Meaning |
 |---|---|
-| `name` | the material name in Blender, in the FBX and in Unity |
-| `rgb`, `roughness` | the flat look in Blender (linear RGB) |
-| `texture` | library texture set, or none for a plain material |
-| `size_m` | real size of one repeat of that set |
-| `tint` | multiplies the texture in Unity |
+| `name` | the material name in Blender, the FBX and Unity |
+| `rgb`, `roughness` | the flat look (used with `layered.paving: false` and where no set loads) |
+| `texture` | Poly Haven slug, `drawn:<name>`, or none |
+| `size_m` | real size of one repeat |
+| `neutral` | the photograph is reduced to grain and `rgb` gives the hue |
+| `metallic`, `smoothness` | where the set has no map |
 | `kind` | `opaque`, `cutout`, `glass` or `water` |
-| `metallic`, `smoothness` | used when there is no mask map |
-
-The seven names from the modellers' file stay as they are, with their
-colours. New names follow their style: Dutch, capitals, underscores.
-Appendix A holds the first table.
 
 Rules:
 
-- Every face in the model has a material from the table. The exception is
-  `M_aerial`, the photo, which is one material per area.
-- The pipeline generates no texture images. The atlas PNGs and facade PNGs
-  disappear from the output.
-- A material is added by adding one row. Code never names a material that is
-  not in the table. A test checks both.
-- A `cutout` material (mesh fence, railing) shows in Blender as its flat
-  colour at half opacity. The pattern exists only in the library.
+- Names stay as they are where they exist (`Asfalt`, `Bakstenen`, `M_kit_metal`, ...). Renaming is not part of this plan.
+- Every material in the model has a row, or is one of the photo materials (`M_aerial`, `M_roof_*`, photo wall pages). A test checks it.
+- One fetcher, `src/polyhaven.py`: download once into `work/_textures/`, colour, OpenGL normal and a mask with metal in R and smoothness in A (`*_ms.png`, the layout the importer expects), at `export.pbr_texture_px`. A drawn fallback when offline.
+- `materials.json` keeps its present shape. Every row of the table used in the model is written to it.
 
-### 4.2 The library
+New rows the packages need, with Poly Haven sets checked on 2026-12-08
+(size of one repeat in metres):
 
-`map_pipeline/tools/build_library.py` writes `map_pipeline/library/`
-(not in git):
+| Use | Set | Size |
+|---|---|---|
+| Red brick | `brick_wall_09` | 2.01 |
+| Red-brown brick | `brick_wall_001` | 3.0 |
+| Purple-brown brick | `brick_wall_10` | 1.9 |
+| Yellow brick | `brick_wall_12` | 1.9 |
+| Grey modern brick | `brick_wall_003` | 4.0 |
+| Old orange brick | `brick_wall_07` | 1.7 |
+| Plaster | `white_plaster_02` | 1.0 |
+| Concrete panels | `concrete_slab_wall` | 2.3 |
+| Profiled steel cladding | `box_profile_metal_sheet` | 2.0 |
+| Stone | `sandstone_blocks_04` | 3.0 |
+| Clay pantiles | `clay_roof_tiles_02` | 2.5 |
+| Dark roof tiles | `grey_roof_01` | 8.0 |
+| Slates | `roof_slates_03` | 3.0 |
+| Thatch | `riet_01` | 2.5 |
+| Corrugated steel roof | `corrugated_iron_02` | 2.7 |
+| Bare soil, fields | `farm_soil` | 2.0 |
+| Forest floor | `forrest_ground_01` | 2.0 |
+| Sand | `coast_sand_01` | 15.0 |
+| Planting beds | `wood_chips` | read from the catalogue |
 
-```
-library/
-  materials.json            the table, as data, with each set's three file names
-  textures/<set>_albedo.jpg   a png with alpha for the two drawn cutouts
-  textures/<set>_normal.png   OpenGL convention, as Unity wants it
-  textures/<set>_mask.png     R metallic, G occlusion, B free, A smoothness
-  ATTRIBUTION.txt
-```
+### 4.2 UVs
 
-Source: Poly Haven, CC0, through `https://api.polyhaven.com`. For each set
-the tool takes the `Diffuse`, `nor_gl` and `arm` maps (`arm` is occlusion,
-roughness, metallic in R, G, B) and repacks the mask: R = metallic,
-G = occlusion, A = 1 minus roughness. One resolution per run: 1k by default,
-2k with `--size 2k`. At 2 m per repeat, 1k is 2 mm per pixel. The two
-cutout patterns, `drawn_chain_link` and `drawn_railing`, are drawn by the
-tool.
+As `sweet-ride` has them: metres on paving and kit materials. New geometry
+from this plan (walls, openings, roofs) gets UVs in metres too: walls along
+the wall and up, roofs along the eaves and up the slope.
 
-Downloads are cached in `work/_textures/` by `src/polyhaven.py`, the one
-fetching module. The tool uses it, and so do the painted walls that
-`src/textures.py` keeps until package B deletes it with `src/facade.py`.
+### 4.3 Files beside the FBX
 
-The library is shared by all areas. An area's output holds no textures
-except `aerial.png`.
+- `trees.json` stays, with its setting per tree. It is what *Place trees* reads.
+- `vehicles.json` goes.
+- `metadata.json` gains `review_spots`: six eye-level spots on public roads, `{x, y, z, yaw}` in Unity coordinates, used by the review render and the Unity screenshot command.
 
-### 4.3 UVs
+### 4.4 Unity
 
-Every mesh has one UV set. Its meaning follows the material of the face:
-
-| Face | UV |
-|---|---|
-| Ground with a tiling material | u = local x in metres, v = local y in metres |
-| Ground with `M_aerial` | the planar photo UV, as today |
-| Wall | u = metres along the wall, running on round the footprint; v = metres above the building's ground |
-| Roof | u = metres along the eaves, v = metres up the slope |
-| Window, door and trim parts | metres, any consistent way |
-
-A material's tiling in Unity is `1 / size_m`. The second UV channel stays
-empty, so Unity can generate lightmap UVs into it. `RoadUV` goes with the
-survey style.
-
-Known limit, accepted for v1: paving patterns follow the map grid, not the
-street. Section 7, Phase 4 has the follow-up.
-
-### 4.4 Model
-
-- `model.blend`: as today, flat colours, the modellers' tools inside.
-- `model.fbx`: the same geometry. Roots as today.
-- Buildings: one object per building, `Pand_<BAG id>`, custom properties
-  `bag_id`, `build_year`, `function`, `archetype`.
-- Stand-ins: trees as today (instances under `Trees`). Street furniture as
-  one mesh per kind, named `Furniture_<kind>`, under `Street furniture`.
-- `Collision_*` objects as today.
-
-### 4.5 Placements
-
-`output/<area>/placements.json` replaces `trees.json`. It holds trees,
-street furniture and landmarks. Coordinates are Unity's: x east, y up, z north, metres from the model origin.
-Flat fields only, so Unity's `JsonUtility` reads it without a library.
-
-```json
-{
-  "version": 1,
-  "origin_rd": [136700.0, 455800.0],
-  "ground_z_offset_nap": 2.4,
-  "items": [
-    {"key": "tree.deciduous.l", "id": "t000123", "x": 12.3, "y": 1.2, "z": -40.2,
-     "yaw": 0.0, "h": 14.2, "w": 8.0, "species": ""},
-    {"key": "furniture.lamppost", "id": "f000017", "x": 3.1, "y": 1.3, "z": 8.8,
-     "yaw": 270.0, "h": 8.0, "w": 0.0, "species": ""}
-  ]
-}
-```
-
-- `yaw` in degrees, clockwise seen from above, 0 = north (Unity's +Z).
-- `h` height, `w` crown diameter. Zero means unknown.
-- `id` is stable between runs of the same area.
-- Keys are listed in `docs/ASSETS.md`. The pipeline owns the list
-  (`src/placements.py`), and a test checks that the two agree.
-
-### 4.6 Metadata
-
-`metadata.json` keeps what it has, loses `aerial_relighting`, and gains:
-
-- `contract`: 1
-- `review_spots`: six eye-level camera spots on roads, `{x, y, z, yaw}` in
-  Unity coordinates. The same spots serve the Unity screenshots and the
-  development render, so pictures can be laid side by side.
-- `materials_used`: the material names in this model.
-
-### 4.7 Unity
-
-- Unity 6000.7 with URP: the owner's versions. Read the scripting
-  documentation of that version before writing a call.
-- Package `unity/com.terreinlab.importer`, editor scripts plus one small
-  runtime assembly.
-- Prefabs are found by file name: `Assets/TerreinLab/Prefabs/<key>.prefab`,
-  variants as `<key>_01.prefab`, `<key>_02.prefab`. Species first:
-  `tree.deciduous.l.tilia.prefab` wins over `tree.deciduous.l.prefab`. A tree
-  key with no prefab falls back to the nearest size of the same form that
-  has one, then to any tree.
-- A kind with a prefab loses its stand-in. A kind without one keeps it.
+- Unity 6000.7 with URP. The package's `package.json` says so.
+- Trees: the palette picks a species by setting, height and crown, as now. A species name resolves to a SpeedTree `.st` asset or to a prefab of that name, so the owner's trees work whatever form they come in. See `docs/ASSETS.md`.
 
 ## 5. Rules for every agent
 
-Simplicity is a requirement here, with the same weight as the feature.
+1. **Delete before you add.** Each step removes what it replaces in the same step. No old path kept "for now".
+2. **One way to do each thing.** One ground style, one mesher, one material table, one texture fetcher, one facade system.
+3. **Tables over branches.** Materials and facade values are data.
+4. **No new configuration key** unless a user would change it per area. A removed key goes into `RETIRED` in `src/config.py` with one line saying what replaced it.
+5. **No new file above 800 lines.** A step that owns a larger file leaves it smaller than it found it.
+6. **Tests check behaviour that can break.** A test that only repeats the code is not written.
+7. **Measure, then claim.** Reports give numbers from a run: tests, triangles, seconds, lines added and removed.
+8. **Look at the result.** A step that changes geometry or materials ends with review pictures before and after. The worker looks at them and says what is still wrong.
+9. **Stay in your files.** Each package lists what it owns. `pipeline.py`, `src/config.py` and the Blender main module are the orchestrator's.
+10. **Look things up.** For the Blender Python API and the Unity 6000.7 scripting API, read the documentation before writing a call.
+11. **Do not touch** `blender/assets/curb_generator.blend` or the behaviour of `blender/maptile_tools.py` without asking. They belong to the modellers.
+12. **The street photos stay.** A step may move or split their code, never drop a capability.
 
-1. **Delete before you add.** Each package removes the code it replaces in the same package. No old path kept "for now".
-2. **One way to do each thing.** One ground style, one mesher, one facade system, one material table, one manifest.
-3. **Tables over branches.** Materials, facade styles and placement keys are data. Code reads the table.
-4. **No new configuration key** unless a user would change it per area. Constants stay in the module that uses them.
-5. **No compatibility layer.** A removed key goes into `RETIRED` in `src/config.py` with one line telling the user what replaced it. Old output files are not written beside the new ones.
-6. **Functions over classes, and no new file above 800 lines.** A package that owns a larger file leaves it smaller than it found it.
-7. **Tests check behaviour that can break.** One test file per module. A test that only repeats the code is not written.
-8. **Measure, then claim.** A report gives numbers from a run: tests passed, triangles, seconds, lines added and removed. "Should work" is not a result.
-9. **Look at the result.** A package that changes geometry or materials ends with pictures from the review spots, before and after. The worker looks at them and says what is still wrong.
-10. **Stay in your files.** Each package lists what it owns. `pipeline.py`, `src/config.py` and `blender/scene/main.py` are the orchestrator's. A worker that needs a change there describes it in its report.
-11. **Look things up.** For the Blender Python API and the Unity scripting API, read the documentation of the installed version before writing a call. Both changed often and training data is behind.
-12. **Do not touch** `blender/assets/curb_generator.blend` and the behaviour of `blender/maptile_tools.py` without asking. They belong to the modellers.
-
-Targets for the whole plan:
-
-- Python outside tests ends smaller than it started, new features included.
-- `tests/` is split and stays under one third of the code.
-- The README drops from 2,272 lines to under 400. Detail moves to `docs/` only where someone needs it.
+Targets for the whole plan: Python outside tests ends below 66,159 lines,
+new work included. The README drops from 4,178 lines to under 1,500.
 
 ## 6. How work is checked
 
-Two tracks. The first runs anywhere. The second needs Unity.
+### 6.1 Anywhere
 
-### 6.1 Anywhere: tests, golden areas, review pictures
+- **Tests**, offline, from `map_pipeline/`. After the split in P0.5: `TERREINLAB_OFFLINE=1 .venv/bin/python -m unittest discover -s tests -t .`
+- **Golden areas**: four squares of 400 m, Appendix A. Rebuilt offline after P0.2.
+- **Numbers**: `blender_summary.json` and `metadata.json`.
+- **Pictures**: `tools/review_render.py` renders `model.blend` from eye height with Cycles on the CPU, about a minute a view on 4 cores. A development tool, not a product. Pictures go to `work/_review/`.
+- **Street photos** need a Mapillary token (`MAPILLARY_TOKEN`, or `map_pipeline/.env`). Without one the stage is skipped and the model builds. Golden builds without a token are the baseline. If a step changes photo code and no token is set, say so in the report and ask the owner for one.
 
-- **Tests**: until the split in Phase 0, from `map_pipeline/`:
-  `.venv/bin/python tests/test_pipeline.py --offline`. After it:
-  `TERREINLAB_OFFLINE=1 .venv/bin/python -m unittest discover -s tests -t .`
-- **Golden areas**: squares of 400 m, see Appendix C. Small enough to
-  rebuild often, and together they hold every building type. Build with
-  `.venv/bin/python pipeline.py --config golden/<name>.json --skip-preflight`.
-- **Numbers**: `blender_summary.json` and `metadata.json` give objects,
-  triangles and materials. Every package compares them with the baseline.
-- **Pictures**: `tools/review_render.py` renders a `model.blend` from eye
-  height with Cycles on the CPU. It exists and was run on 2026-12-08: about
-  a minute a view on the cloud machine at 1600 by 900 and 32 samples. From
-  Phase 1 on it dresses the scene with the library first, so the picture
-  shows the materials Unity will show. It is a development tool. The
-  pipeline does not call it, and the UI and the README for users do not
-  mention it.
+### 6.2 With Unity 6000.7
 
-  ```
-  .venv/bin/python tools/review_render.py --library library --board \
-      --blend output/<area>/model.blend --out work/_review/<label>/<area>
-  ```
-
-  It stands at the `review_spots` of `metadata.json` when the area has
-  them. `--at="x,y;x,y"` (with `=`, since x can be negative) stands at the
-  spots of an earlier `views.json` instead, so pictures of a step lie beside
-  the baseline.
-
-  Pictures go to `work/_review/`, which is not in git. The orchestrator sends
-  the boards to the owner at each gate.
-
-A picture from Cycles is not the Unity result. It shows geometry, scale and
-material choice. Light, shadow quality and performance are only judged in Unity.
-
-### 6.2 With Unity: import and screenshots
-
-Package D delivers `TerreinLab.Editor.Review.Capture`. One command imports an
-area, builds the scene and saves a screenshot from each review spot plus a
-text report (triangles, renderers, materials, placement keys without a prefab):
+Package C delivers *Tools → TerreinLab → Review capture*, also callable in batch mode:
 
 ```
 <Unity> -batchmode -projectPath <project> \
@@ -423,722 +221,265 @@ text report (triangles, renderers, materials, placement keys without a prefab):
     -terreinlabArea <path to output/<area>> -quit -logFile -
 ```
 
-No `-nographics`: screenshots need a graphics device.
-
-This is the check that counts. It replaces every plan for image metrics.
-A person or an agent lays the screenshots beside the previous set and looks.
+It imports the area, places trees, saves a screenshot from each review spot
+and writes `ImportReport.md` (triangles, renderers, materials without a
+`materials.json` entry, palette species not found). No `-nographics`.
 
 ### 6.3 What "better" means
 
-Judged from the six review spots of each golden area, at 1.7 m:
+From the review spots of each golden area, at 1.7 m:
 
 - A door on every house that has a street side.
-- Window size, sill height and storey height believable for the building's age.
+- Windows with depth, frames and glass; storeys and bays as the layout says.
 - No window on a wall that touches a neighbour.
-- Brick, tiles and paving at true scale: a brick course between 0.06 and 0.08 m, a walkway tile between 0.2 and 0.4 m.
-- No photo visible on a road, a walkway or a roof.
+- Brick, tiles and paving at true scale.
+- No photo visible on a road, walkway, yard or pitched roof.
 - No shed, mast or turbine with house windows.
-- No holes, no flipped faces, no flicker where two faces share a plane.
+- No holes, flipped faces or flicker.
 
 ## 7. Phases and work packages
 
-Phases 0 and 1 run one step at a time. Phase 2 runs in parallel.
-
 ### Phase 0. Clear the ground
 
-Goal: less code, files small enough that agents do not collide, and a
-baseline to compare with. No change to the look except P0.3.
+One step at a time. Port from the earlier run (section 8) wherever its
+commit fits; `sweet-ride` has more stages and more sources, so expect to
+redo parts by hand.
 
-**P0.1 Baseline.**
-Create the venv. Run the offline tests and record count, failures and
-seconds. Add the configs of Appendix C under `map_pipeline/golden/`, the
-fourth square included. Build them. Render the review pictures into
-`work/_review/baseline/`. Record per area: objects, triangles, materials,
-build time per stage.
-Done when: the numbers are in the progress log and the owner has the boards.
+**P0.1 Baseline.** Start a branch from the tip of `sweet-ride`. Create the
+venv. Run all offline test files and record counts and seconds. Add the four
+golden configs (take them from commit `63790ca`). Add `tools/review_render.py`
+(take it from `318855d`; its `--library` option is replaced in P1.2). Build
+the golden areas and render the baseline pictures. Record per area: objects,
+triangles, materials, seconds per stage.
 
-**P0.2 Builds without the network.**
-Add `--offline` to `pipeline.py`: use what is in `work/<area>/`, fail with a
-clear message when a file is missing. Agents rebuild the golden areas many
-times and must not load PDOK and 3DBAG each time. First read how the stages
-cache today (`src/bgt.py` `use_cache`, the AHN and aerial stages) and build
-on that.
-Done when: a second build of each golden area runs with the network blocked.
+**P0.2 Builds without the network.** `--offline`: every download is read
+back from `work/<area>/`, a missing file is named. Port `c71d7ef`, and cover
+the sources `sweet-ride` added: OSM tiles, TOP10NL, monuments, NDW, RIVM,
+BAG addresses, the roof WMS, Mapillary metadata and images.
 
-**P0.3 Remove shadow removal.**
-Delete `src/relight.py`, `bake_canopy_shade` in `src/trees.py`,
-`blend_surface_detail` in `src/surfaces.py`, the "aerial relighting" stage in
-`pipeline.py`, the two `burn_triangles` users in `src/roads.py`, the config
-keys `aerial.deshadow`, `trees.ground_shade` and `surfaces.detail_strength`
-(into `RETIRED`), the two fields in `ui/server.py` and their controls in
-`ui/index.html`, `aerial_relighting` in the metadata, the README chapter, and
-the test classes `TestDeShadowing`, `TestShadowCasting` and `TestCanopyShade`.
-Expect about 2,100 lines gone and the slowest stage with them (48 to 72 s a
-build). `aerial.png` is now the photo as PDOK serves it.
-Done when: tests pass, the golden areas build, `grep -ri relight` finds
-nothing outside `RETIRED`.
+**P0.3 Shadow removal out.** Port `57015b0`. Also: `src/roofs.py` matches
+its pages to the plain aerial, the relighting notes in `ui/server.py` go,
+the README chapter goes. The tree detection keeps what it needs from the
+leaf-off photo; only the shadow removal goes.
 
-**P0.4 One ground style, one mesher, no vehicles.** Decided by the owner.
-Retire the survey style, the `ribcage` and `triangles` meshers and the
-preview render (`blender/preview.py`, `--preview`). Do it by measurement:
-run the golden builds and the tests under `coverage`, list the functions
-never reached, delete those, and move the helpers that
-`src/layered_mesh.py` imports from `src/terrain_mesh.py` to where they are
-used. Keys go into `RETIRED`. Candidates: `src/roads.py` (1,489 lines),
-`src/ribcage_mesh.py` (484), `blender/preview.py` (189), most of
-`src/terrain_mesh.py` (1,924), the survey branches of `blender/process.py`
-and their tests. The coverage run decides what goes whole and what in part.
+**P0.4 Survey style, two meshers, preview render, cars and boats out.**
+Port `b2e9a48` and `f269177`, decide what goes by a coverage run of the
+golden builds and the tests. Cars and boats: everything listed in section 3,
+the car surfaces and vehicle atlas in `src/kit_materials.py`, the RDW
+colours. Where the photo code counted parked cars as occluders it reads BGT
+parking bays: keep that. Bicycles stay. Done when `grep -ri vehicle` finds
+nothing outside `RETIRED` and the golden areas build.
 
-Cars and boats go in the same step: `src/vehicles.py` (555 lines), its stage
-in `pipeline.py`, `build_vehicles` and the `Vehicles` layer in
-`blender/process.py`, `check_vehicles` in `src/validate.py`, the vehicle
-atlas in `src/facade.py`, the `vehicles` section of the config (into
-`RETIRED`), its controls in `ui/server.py` and `ui/index.html`,
-`vehicles.json`, the test class `TestVehiclePlacement` and the README
-chapter "Cars and boats". Mooring posts stay: they come from
-`src/harbour.py`, not from the vehicles.
-Done when: tests pass, the golden areas build to the same numbers as P0.3
-apart from what was removed, and `grep -ri vehicle` finds nothing outside
-`RETIRED`.
+**P0.5 Split the large files.** `tests/test_pipeline.py` into one file per
+module with `tests/helpers.py`; `blender/process.py` into `blender/scene/`;
+`src/validate.py` into `src/checks/`. Model the splits on `f9bb794`,
+`9c17ac6` and `ad87bef`. Pure moves. Done when the same tests pass and a
+golden build gives the same `blender_summary.json`.
 
-**P0.5 Split the two large files.**
-`tests/test_pipeline.py` becomes `tests/test_<module>.py`, one per source
-module, with shared helpers in `tests/helpers.py`. The switch for the
-network tests becomes the environment variable `TERREINLAB_OFFLINE=1`, so
-plain `unittest` discovery works. `blender/process.py` becomes a package
-`blender/scene/`:
-`materials.py`, `ground.py`, `buildings.py`, `placed.py` (trees, furniture,
-barriers, vehicles), `structures.py` (rails, bridges, harbour), `collision.py`,
-`export.py`, `main.py`. `src/validate.py` (1,472 lines) is split the same
-way into `src/checks/`, one file per subject, so each Phase 2 package owns
-its checks. Pure moves, no behaviour change, one commit each.
-Done when: the same number of tests pass, and a golden build gives the same
-`blender_summary.json` as before the split.
+**P0.6 CI.** Take `3596a28`.
 
-**P0.6 CI.**
-A GitHub Actions workflow that runs the offline tests on Python 3.13 with
-NumPy 1 and NumPy 2. If the push of a workflow file is refused for lack of
-permission, leave it out and say so.
-
-**Gate 0.** Report to the owner: lines before and after, test count, build
-times, baseline boards.
+**Gate 0.** Report lines before and after, tests, build times, baseline
+pictures.
 
 ### Phase 1. The contract
 
-One agent, or the orchestrator. Everything in Phase 2 builds on this.
+**P1.1 One material table, one fetcher.** As in 4.1. Port the fetcher idea
+of `8ae6b0e` (`src/polyhaven.py`). Move every row of `PAVINGS`,
+`TEXTURE_SETS`, `SURFACES` and the wall photographs into `src/materials.py`.
+List the materials still drawn on atlases (`M_furniture`, `M_fence`,
+`M_signs`, `M_traffic`, `M_traffic_symbols`, `M_rail`, `M_structure`,
+`M_tree`, `M_water`, `M_werfmuur`, `M_bridge_brick`) and give each a row or
+a reason to stay an atlas. Done when the three old fetchers are gone and
+every material in the golden models has a `materials.json` entry or is a
+photo material.
 
-**P1.1 Material table.** `src/materials.py` with the table of Appendix A.
-`src/layered.py` and the Blender scene code read it. Test: every material
-name used anywhere in the code is in the table.
+**P1.2 Review render from `materials.json`.** `tools/review_render.py`
+dresses each material from `materials.json` and the textures beside the
+FBX, so the picture shows what Unity will show. Review spots go into
+`metadata.json` (4.3). Add `--board`.
 
-**P1.2 Library tool.** `tools/build_library.py` as in 4.2, with
-`--list <word>` to search the Poly Haven catalogue (id, size in metres,
-categories) so a worker can pick a set by looking. Fill the gaps in
-Appendix A marked "pick". Build the library once into `map_pipeline/library/`.
+**P1.3 Hooks.** Port `4da1c69`: one call per Phase 2 package in
+`pipeline.py` and the Blender main module, so workers do not edit them.
 
-**P1.3 Review tool learns the library.** `tools/review_render.py --library
-library/` replaces each flat material in memory with a Principled material
-from the table (base colour, normal, roughness from the set, mapping scale
-`1 / size_m`), then renders. It does not save the `.blend`. It reads
-`review_spots` from `metadata.json` when present. Add `--board` to tile the
-views into one captioned JPEG.
+**Gate 1.** Section 4 matches the code. The owner gets boards of the golden
+areas, dressed, beside the baseline.
 
-**P1.4 Manifest skeleton.** `src/placements.py` with the schema of 4.5 and
-the key list, writing trees from the data that `trees.json` holds today.
-Package C completes it.
+### Phase 2. In parallel
 
-**P1.5 Hooks.** In `pipeline.py`, `src/config.py` and
-`blender/scene/main.py`, put in the calls the Phase 2 packages will fill, so
-the workers do not need to edit those files: a facade stage that hands
-buildings to `src/facades/`, a ground stage that takes materials from the
-table, a placements stage.
-
-**Gate 1.** The contract section of this file matches the code. The owner
-gets a board of one golden area dressed with the library: same geometry as
-the baseline, new materials on the ground only where the UVs already allow.
-
-### Phase 2. Four packages in parallel
-
-Each brief below stands alone with sections 4, 5 and 6. A package owns the
-files it lists, the tests of those files and its part of `src/checks/`.
-
----
-
-#### Package A. Ground
-
-**Goal.** Everything that is not a building or a placed object has a
-material with a real scale: ground, barriers, water edges, bridges, rails.
+#### Package A. Ground and structures
 
 **Owns.** `src/layered.py`, `src/layered_mesh.py`, `src/surfaces.py`,
-`src/barriers.py`, `src/harbour.py`, `src/structures.py`, `src/rails.py`,
-`src/railings.py`, `blender/scene/ground.py`, `blender/scene/structures.py`,
-their tests.
+`src/paving.py`, `src/barriers.py`, `src/harbour.py`, `src/harbour_kit.py`,
+`src/structures.py`, `src/rails.py`, `src/railings.py`, `src/werf.py`,
+`blender/scene/ground.py`, `blender/scene/structures.py`, their tests and checks.
 
-**Steps.**
-1. List the distinct BGT values the golden areas hold (`fysiek_voorkomen`
-   and `plus_fysiek_voorkomen`, per feature type). Map every one to a
-   material of the table. Open paving in concrete stones gets
-   `Klinkers_Grijs`, baked clinkers `Bakstenen`, tiles `Beton_Geel`, half
-   paved `Grind`, unpaved `Aarde`, planting `Beplanting`, forest `Bosgrond`,
-   sand `Zand`. Nothing falls through to a default without a log line.
-2. UVs in metres on every layer object (4.3). The terrain object keeps the
-   photo UV.
-3. Named surfaces that the terrain object holds today under the photo
-   (yards, planting, fields, forest floor) get a table material. Do it with
-   extra material slots on the objects that exist, cut along the BGT
-   outlines the way roads are cut by material today. The modellers' file
-   keeps its ground objects. The photo stays only where BGT says nothing.
-4. Barriers: one table material per kind, UVs in metres along and up. Garden
-   walls `Tuinmuur`, wooden fences `Schutting`, hedges `Haag`, mesh fences
-   `Hek_Gaas`, railings `Hek_Spijlen`, noise barriers `Geluidsscherm`. The
-   `M_fence` atlas goes. The two cutout patterns are drawn by
-   `tools/build_library.py`, not by the pipeline.
-5. Water: material `Water` from the table. Quay walls and sheet piling get
-   table materials with metre UVs.
-6. Kerbs keep coming from the modellers' curb generator. Check that their
-   faces carry `Beton` and some UV.
-7. Bridges, tunnels and rails: table materials with metre UVs (`Beton`,
-   `Staal`, `Grind` for ballast). The `M_structure` and `M_rail` atlases go.
-
-**Done when.**
-- A test proves: every ground and barrier face has a table material, and UV
-  spans match metres within 1 percent on a known square.
-- In the review pictures of all golden areas no road, walkway, grass or yard
-  shows the photo, and walkway tiles measure between 0.2 and 0.4 m.
-- Triangles of the ground are reported against the baseline. A rise above
-  30 percent comes with the reason.
-
-**Not in this package.** Road markings, signs, paving that follows the street.
-
----
+1. List the BGT surface values in the golden areas. Every value maps to a table material. The terrain object today wears the aerial wherever no layer covers it; named surfaces there (yards, planting, fields, forest floor, unpaved, sand) get table materials and metre UVs. The photo stays only where BGT says nothing.
+2. The atlases of P1.1 that belong to this package get table materials.
+3. Done when no road, walkway, lawn or named surface shows the photo at eye level, and ground triangles are reported against the baseline.
 
 #### Package B. Buildings
 
-The largest package and the one the look depends on most. It has three
-milestones. Send pictures after each.
+The largest package. Three milestones, pictures after each.
 
-**Goal.** Facades with real openings and parts, laid out from the building's
-age and use. Roofs with roof materials. No painted tiles.
+**Owns.** `src/buildings.py`, `src/facade.py`, `src/facade_layout.py`,
+`src/facade_uv.py`, `src/wall_atlas.py`, `src/facade_observed.py`,
+`src/doors.py`, `src/kinds.py`, `src/roofs.py`, `src/usage.py`,
+`src/addresses.py`, a new package `src/facades/` for the geometry,
+`blender/scene/buildings.py`, their tests and checks. The photo modules
+(`facade_measure`, `facade_capture`, `photo_*`, `pose_refine`, `mapillary`,
+`street_photos`, `own_photos`) are read, not changed, unless a milestone
+needs a change; say so in the report.
 
-**Owns.** `src/buildings.py`, `src/usage.py`, a new package `src/facades/`,
-`blender/scene/buildings.py`, their tests. Deletes `src/facade.py`,
-`src/facade_uv.py` and the facade PNGs in the output, and gives the
-orchestrator the list of `facade` config keys that only painted tiles needed.
+**B1. Walls and roofs.**
+1. Walls get a table material by era and kind (brick, plaster, cladding, stone), tinted with the wall colour the layout holds (measured where photos read it), UVs in metres.
+2. Roofs: steeper than 10 degrees get pantiles, dark tiles, slates or thatch, chosen by the median colour of the 8 cm roof photo inside the roof outline. Flat roofs keep the 8 cm photo. Industrial pitched roofs get corrugated steel.
+3. Check the wind turbine of Hazeldonk (pand `0879100000024198`, 136 m, classed as a 45 storey apartment block on `45467c9`). Slender structures get no windows.
 
-**B1. Walls as facets, roofs as roofs.**
-1. In `_extract_feature`, keep each wall surface as a polygon. Group the
-   polygons of one building that lie in one vertical plane into a facet: an
-   outline in (u along the wall, v up), with holes if there are any. Use
-   shapely for the union.
-2. Class each facet:
-   - `blind`: a neighbour's footprint lies within 0.5 m in front of it.
-     Test points every metre along its base, 0.5 m out, against the other
-     footprints with an STRtree.
-   - `street`: free in front, and public ground (BGT road or walkway) within
-     25 m along its normal.
-   - `yard`: free in front, no public ground.
-   - `narrow`: under 2.5 m wide, whatever else.
-3. Rows: buildings that touch and share a build year form a row and share
-   one seed, so a terrace looks like one design. Union-find on touching
-   footprints.
-4. Fix the classes: add `ARCH_STRUCTURE` for slender things (height over 6
-   times the square root of the footprint area) and send masts, chimneys and
-   turbines there. No openings, material `Beton` or `Staal`. Sheds stay
-   industrial and get industrial fronts in B2.
-5. Roofs: each roof face gets a material by slope and colour. Under 10
-   degrees is flat: `Dak_Bitumen`, `Dak_Grind` or `Dak_Sedum`. Steeper:
-   `Dak_Pannen_Oranje`, `Dak_Pannen_Antraciet`, `Dak_Leien` or `Dak_Riet`.
-   Industrial: `Dak_Staal` or `Dak_Bitumen`. Colour comes from the aerial
-   photo inside the roof outline: take the median of the brighter half of
-   the pixels, since the photo has shadows, and pick the nearest palette
-   entry in Lab. UVs along the eaves and up the slope, in metres.
-6. Walls get a wall material from the style table (Appendix B) by era and
-   seed, with metre UVs that run on round the corner. Still no openings.
+**B2. Openings.** The layout of each wall (`facade_layout`) becomes geometry:
+the wall is a grid of quads, each opening set back by a reveal with four
+reveal faces, no T-junctions left. Doors, shop fronts and roller doors from
+the layout. Blind walls (against a neighbour) and narrow faces stay closed.
+Appendix B gives values where the layout has none.
 
-Milestone picture: brick at true scale, tiled roofs, no photo on any roof,
-the turbine a plain mast.
-
-**B2. Openings.**
-1. For each `street` and `yard` facet find the largest rectangle that stands
-   on the facet's base inside its outline. What is left over (gables, steps)
-   stays plain wall.
-2. Storeys: from `b3_bouwlagen` when known, else rectangle height divided by
-   the era's storey height. Ground storey taller for shops.
-3. Bays: rectangle width divided by the era's bay width, at least 0.45 m of
-   wall at both ends.
-4. Build the rectangle as a grid of quads. A cell is wall or opening. An
-   opening is set back by the era's reveal depth, with four reveal faces.
-   Add the border vertices of the grid to the leftover polygon before
-   triangulating it, so no T-junction is left.
-5. Doors: one on the street facet of each house, more on a long facet by the
-   BAG address count, never above the ground storey. `src/usage.py` reads
-   the BAG use of each building; add the address count there if it is missing. A building with no
-   street facet gets its door on the longest yard facet.
-6. `narrow` facets get no openings. `blind` facets get none. Gable ends get
-   one window per storey at most.
-
-Milestone picture: openings with depth, a door per house, nothing on blind walls.
-
-**B3. Parts.**
-All parts are generated meshes merged into the building, each on a table material.
-1. Windows: frame, glass, sill, and the division the era asks for (a
-   mullion and a transom for old houses, a top light row for the thirties,
-   one pane for new work).
-2. Doors: frame, leaf set back, a top light where the era has one, a step.
-3. Shops (`ARCH_RETAIL` ground storey): glazing between piers, a low plinth,
-   a fascia band above. No text.
-4. Industry: cladding, roller doors on the street facet, a personnel door, a
-   concrete plinth of 1 m.
-5. Offices: window bands with mullions on a 1.8 m module.
-6. Edges: a gutter box along the eaves of pitched roofs with the era's
-   overhang, a trim along flat roofs, a plinth band at the foot of brick
-   walls, a cornice on old street fronts.
-7. Balconies on apartment facets where the era has them: a slab and a
-   balustrade panel.
-8. Landmarks: a config list of BAG ids. Those buildings stay plain, get the
-   material `Landmark` and a placement `landmark.<BAG id>`, so a hand-made
-   model can replace them in Unity.
+**B3. Parts.** Frames, glass, sills, mullions and transoms by era, door leaves
+and steps, shop front piers and fascias, gutters along pitched eaves, trims
+along flat roofs, plinths. All merged into the building, each on a table
+material. Then the painted wall atlas goes: `wall_atlas` pages and the era
+tiles of `src/facade.py`, except what the photo texture option
+(`photos.textures`, off by default) still needs.
 
 **Done when.**
-- Tests on made-up facets prove: a 6 by 9 m wall gives the expected storeys
-  and bays, a blind wall gives none, a gable gives a rectangle plus a plain
-  triangle, every facet is closed (each inner edge shared by two faces),
-  normals point outward, no opening sits within the end margin.
-- On the golden areas: at least 95 percent of the houses with a street
-  facet have a door, no opening on a blind facet, every building face has a
-  table material.
-- Triangles: the buildings of `golden/centrum` stay under 1.5 million (619
-  buildings; today the whole 800 m area has 156,286 wall triangles for
-  2,044). Report the number per area and the ten heaviest buildings.
-- Review pictures of all golden areas pass the list in 6.3.
-- `src/facade.py` and `src/facade_uv.py` are gone and the package is smaller
-  than what it replaced plus 600 lines.
-- The collision mesh of a building stays its plain shell. Openings and
-  parts do not enter it.
+- Tests on made-up walls: expected storeys and bays, a blind wall gets nothing, every wall closed, normals outward.
+- Golden areas: at least 95 percent of houses with a street side have a door; no opening on a blind wall; every building face has a table material or a photo material.
+- Buildings of `golden/centrum` under 1.5 million triangles; report per area and the ten heaviest buildings.
+- Collision stays the plain shell.
+- Pictures pass 6.3.
 
-**Not in this package.** Chimneys, bay windows, arched windows, interiors
-behind glass, signs on shops.
+#### Package C. Unity package
 
----
+Runs on the owner's machine with Unity 6000.7. **Its first step can start
+now**, before Phase 0, because the owner's trees arrive on 2026-12-09.
 
-#### Package C. Placements
+**Owns.** `map_pipeline/unity/com.terreinlab.importer/` only.
 
-**Goal.** One manifest for everything that repeats, with keys that say what
-to put there, and stand-ins a kind at a time.
+1. **Trees first.** The palette resolves a species name to a SpeedTree `.st` asset or a prefab of that name. Prefabs are measured the same way for height and crown. Place the owner's trees on a golden area and look.
+2. Set the package to Unity 6000.7. Compile, fix warnings and errors, run the edit-mode tests.
+3. Remove what handled cars and boats.
+4. `ImportReport.md` and *Review capture* (6.2).
+5. Mesh LOD on import, where Unity 6000.7 offers it.
+6. A settings report: URP settings that hold the look back (shadow distance, cascades, soft shadows, ambient occlusion). It changes nothing. No sky and no lighting rig.
 
-**Owns.** `src/placements.py`, `src/trees.py`, `src/furniture.py`,
-`blender/scene/placed.py`, `src/export.py`, their tests.
-
-**Steps.**
-1. Trees: key `tree.<form>.<size>`. Size from height: `s` under 8 m, `m` to
-   14, `l` to 22, `xl` above. Form `conifer` inside BGT coniferous forest,
-   half of them inside mixed forest by seed, else `deciduous`. Carry height,
-   crown diameter and trunk height.
-2. Furniture: one key per kind of `src/furniture.py` `KIND_NAMES`, spaces as
-   underscores. High-voltage pylons leave the catenary kind and get
-   `furniture.pylon`. Yaw from the
-   nearest road: a lamppost's arm points at the road, a bench faces it, a
-   shelter stands along it. Height where BGT or the kind gives one.
-3. Furniture stand-ins: one mesh per kind, `Furniture_<kind>`, with table
-   materials. The `M_furniture` atlas goes.
-4. Tree stand-ins: keep the twelve shapes, on table materials (`Boomstam`,
-   `Blad`). The `M_tree` atlas goes. This changes how trees look in the
-   modellers' file: send a before and after picture with the report.
-5. Review spots: six points on public roads with buildings on both sides
-   where the area has such, spread over the area, heading along the road.
-   Pure geometry from the road axes and the footprints. Write them to
-   `metadata.json`.
-6. Remove `trees.json`. Check first that `blender/maptile_tools.py` does
-   not read it. If it does, tell the orchestrator.
-7. Keep `docs/ASSETS.md` in step with the key list. A test compares them.
-
-**Done when.**
-- The manifest of each golden area validates against the schema, ids are
-  the same on a second run, and counts match the stand-ins in the model.
-- No atlas PNG is left in the output.
-- The review tool stands at the review spots.
-
-**Not in this package.** Species from municipal registers, traffic signs,
-bicycles. Cars and boats are out of the product.
-
----
-
-#### Package D. Unity importer
-
-Runs on a machine with the Unity Editor. Starts when Gate 1 has passed.
-
-**Goal.** A person points Unity at an output folder and gets a lit scene
-with PBR materials, prefabs where they exist and a report of what is missing.
-
-**Owns.** `unity/com.terreinlab.importer/` and nothing else.
-
-**Parts.**
-1. `package.json`, an editor assembly, a small runtime assembly.
-2. **Material library.** Menu "TerreinLab > Build Material Library": reads
-   `library/materials.json`, copies the textures into
-   `Assets/TerreinLab/Library/`, sets their import options (normal map type,
-   linear for masks, mip maps that preserve alpha coverage for the two
-   cutout albedos, whose wire covers about 12 percent of a tile and fades
-   out a few metres away without it), and creates one URP Lit material per row: base map and
-   tint, normal map, the mask as metallic and occlusion map, tiling
-   `1 / size_m`, alpha clipping for `cutout`, a dark smooth opaque material
-   for `glass`. After setting properties, let Unity validate the keywords
-   the way the Lit inspector does, and compare one generated material with
-   one saved from the inspector.
-3. **Model import.** An `AssetPostprocessor` for `model.fbx` under
-   `Assets/TerreinLab/Areas/`: scale 1 with unit conversion, bake axis
-   conversion, 32-bit indices where needed, materials remapped by name to
-   the library, Mesh LOD generation on, static flags, mesh colliders on
-   `Collision_*` with their renderers off, and the custom properties
-   (`bag_id`, `build_year`, `function`) stored on a small `BuildingInfo`
-   component. These are the six manual steps of the README today.
-   Check the axes first. The FBX declares Unity's own axes (up +Y, front
-   +Z) and its roots carry a rotation of -90 degrees about X. Read from the
-   file in P1.4: Unity's change of handedness will likely put a stand-in at
-   (-x, y, -z) of its placement, so the model is turned 180 degrees about Y
-   against the contract. Compare `Tree_00001` with its placement on the
-   first import; if it is turned, rotate the area root 180 degrees about Y in
-   the postprocessor and spawn under it with the manifest's x, y, z as they
-   are. An edit-mode test holds one stand-in to its placement within 1 mm.
-   Tints in `materials.json` are linear and can exceed 1 (`Fietspad` red is
-   2.5): set `_BaseColor` from them as linear values, unclamped.
-4. **Area material.** `M_aerial` per area: base map `aerial.png`, plus a
-   detail map from the library at a 2 m repeat, so the photo has grain up close.
-5. **Spawner.** Reads `placements.json`, finds prefabs by the file name rule
-   of 4.7, picks a variant by the id, scales a tree to its measured height (and
-   reports a scale outside 0.6 to 1.6), places them under `Placements/<kind>`,
-   hides the stand-ins of every kind that has a prefab. Writes
-   `ImportReport.md`: per key the count and whether a prefab was found.
-6. **Settings report.** One menu item lists the URP settings that hold the
-   look back (shadow distance under 300 m, fewer than four cascades, hard
-   shadows, no ambient occlusion, no GPU Resident Drawer). It changes
-   nothing. There is no sky and no lighting rig in the package: the owner's
-   scene has its own. The review capture adds a sun for its screenshots
-   only when the scene has no directional light.
-7. **Review.** `TerreinLab.Editor.Review.Capture` as in 6.2.
-8. Edit-mode tests for the manifest reader, the key fallback and the material builder.
-
-**Done when.**
-- A clean Unity 6000.7 URP project with the package imports the golden
-  areas by menu and by batch command with no console errors.
-- Every material in the model resolves to a library material. The report
-  lists none missing.
-- Screenshots from all review spots exist and the worker has looked at them
-  against 6.3.
-- The package is under 1,500 lines of C#.
-
-**Not in this package.** HDRP, runtime streaming, a custom shader. Water
-with movement and interiors behind glass are Phase 4.
-
----
+**Done when** a clean Unity 6000.7 URP project imports the golden areas
+without console errors, every material resolves, trees are placed, and
+screenshots exist from every review spot.
 
 ### Phase 3. Together
 
-1. Merge A, B, C. Build the golden areas and two full areas: Utrecht centre
-   (`136300 455400 137100 456200`, 2,044 buildings) and Hazeldonk
-   (`109450 388600 110450 389600`, with the motorway and the turbine). Fix
-   what the pictures show. Budget for the Utrecht area: 4 million triangles
-   in all.
-2. On the Unity machine: import all of them with package D, take the
-   screenshots, read the import reports.
-3. Performance in Unity on the full area: triangles, renderers, and frames
-   per second on the owner's machine from two review spots. If it is too
-   heavy, the first levers are Mesh LOD settings, shadow distance, and
-   merging small parts per building.
-4. Check that the browser view still shows the model
-   (`blender/web_export.py`, `ui/viewer.js`): it now gets flat table
-   materials and no atlases.
-5. Rewrite the README: what it is, how to run it, how to bring it into
-   Unity with the package, where the plan and the asset list are. Under 400 lines.
-6. A critic agent that has seen none of the work gets the before and after
-   boards and the list in 6.3, and writes down every defect it sees. Fix or
-   log each one.
+1. Merge A, B and C. Build the golden areas and two full areas: Utrecht centre (`136300 455400 137100 456200`) and Hazeldonk (`109450 388600 110450 389600`). Fix what the pictures show.
+2. On the owner's machine: import, place trees, screenshots, import reports, frames per second from two review spots.
+3. Rewrite the README to under 1,500 lines.
+4. A critic agent that has seen none of the work gets the before and after pictures and 6.3, and lists every defect.
 
-**Gate 3.** The owner gets Unity screenshots of the three areas, the numbers,
-and the list of assets still missing per area.
+### Phase 4. Later
 
-### Phase 4. After that, in this order
+Street furniture as prefabs where `docs/ASSETS.md` lists them; landmark
+models swapped in by the `landmark` property; tree species from municipal
+registers; paving that follows the street; water and glass shaders if the
+stock look falls short.
 
-1. **Assets in.** The owner's trees, and furniture from `docs/ASSETS.md`, as
-   they arrive. No code: files with the right names.
-2. **Road markings.** Centre lines, edge lines, cycle lane lines, zebra
-   crossings and shark teeth as thin meshes on `Markering_Wit`, from NWB and
-   WKD (`https://downloads.rijkswaterstaatdata.nl/wkd/`, CC0).
-3. **Traffic signs.** NDW, CC0:
-   `https://data.ndw.nu/api/rest/static-road-data/traffic-signs/v5/current-state`
-   gives position, bearing and RVV code. Placements `sign.<rvv code>`.
-4. **Paving follows the street.** Rotate the ground UVs per road section to
-   the road axis.
-5. **Tree species.** Municipal registers where they exist (Amsterdam, Rotterdam, Utrecht).
-6. **Bicycles.** BGT bicycle racks as placements, with parked bikes.
-7. **Water that moves, rooms behind glass.** One custom shader each. Only if
-   the stock look falls short.
-8. **Better sources.** Summer 25 cm photo for roof colours, AHN6 and the 8 cm
-   3D Basisvoorziening for heights.
+## 8. The earlier run, to port from
 
-## 8. Orchestration
+On branch `ccr-071d37a0-g6swxq`, against `45467c9`. Read a commit with
+`git show <hash>` and port its idea; a cherry-pick will conflict.
 
-**Roles.** One orchestrator, which owns this file, the shared files
-(`pipeline.py`, `src/config.py`, `blender/scene/main.py`) and every merge.
-Workers own their package's files.
+| Commit | What |
+|---|---|
+| `63790ca` | four golden area configs |
+| `c71d7ef` | `--offline` builds from kept downloads |
+| `57015b0` | shadow removal out (-2,475 lines) |
+| `b2e9a48` | cars and boats out |
+| `f269177` | survey style, two meshers, preview render out |
+| `ad87bef` | `src/validate.py` into `src/checks/` |
+| `f9bb794` | `blender/process.py` into `blender/scene/` |
+| `9c17ac6` | tests split per module |
+| `3596a28` | CI on NumPy 2 and NumPy 1 |
+| `8ae6b0e` | one Poly Haven fetcher, `src/polyhaven.py` |
+| `318855d` | review render with `--board` and review spots |
+| `4da1c69` | hooks for the Phase 2 packages |
 
-**Sub-agents.** Start each Phase 2 worker with its own git worktree
-(`isolation: "worktree"`), so four run at once without touching each other's
-files. Workers commit in their worktree and do not push. The orchestrator
-merges into the session's branch and pushes.
+Its progress log (section 11 of `docs/PLAN.md` at `bf44dfc`) has the
+measurements. Its Phase 2 work in progress is on branches `pkg-a-ground`,
+`pkg-b-buildings` and `pkg-c-placements`, reference only. Its material
+table and placements manifest are superseded by this plan.
 
-**A worker's brief** is: the package section above, sections 4, 5 and 6,
-the paths it owns, and the report it must send back. Nothing else is needed.
-Do not paste a hypothesis about what is wrong: give the goal and the checks.
+## 9. Orchestration
 
-**A worker's report** has: what changed, lines added and removed per file,
-test count and result, the numbers its "Done when" asks for, the paths of
-its review pictures, what it looked at and still finds wrong, and any change
-it needs in a file it does not own.
-
-**The orchestrator reads the pictures itself** before merging. A package is
-not merged on its report alone.
-
-**Fresh eyes.** After B2, B3 and at Gate 3, a separate agent gets only the
-pictures and the list in 6.3. It has not seen the code or the reports.
-
-**Order and overlap.**
-
-```
-Phase 0  P0.1 > P0.2 > P0.3 > P0.4 > P0.5 > P0.6        one at a time
-Phase 1  P1.1 > P1.2 > P1.3 > P1.4 > P1.5               one at a time
-Phase 2  A | B | C   in the cloud or anywhere, in parallel
-         D           on the Unity machine, in parallel with A, B, C
-Phase 3  merge, full area, Unity check
-```
-
-B is the long pole. If workers are free, give B1's roof step and B3's parts
-to a second worker once B1's facets are merged, with `src/facades/roofs.py`
-and `src/facades/parts.py` as its files.
-
-**Package D and the Unity machine.** The cloud has no Unity. Two ways:
-a session on the owner's computer in the local clone, or a cloud session
-with the owner's project folder attached through Remote Control. Either way
-the worker compiles and runs in the real Editor. C# written without a
-compile is not delivered.
-
-**Gates.** At each gate, report and go on. Stop and wait only for what
-costs money and for anything on the owner's computer.
-
-**The log.** After each step, add a line to section 11: date, step, commit,
-the numbers. That is how the next session knows where things stand.
-
-## 9. Decisions and defaults
-
-Settled by the owner on 2026-12-08:
-
-| # | Decision | Outcome |
-|---|---|---|
-| 1 | Unity version and render pipeline | Unity 6000.7, URP |
-| 2 | How the model gets into Unity | an importer package, built and tested in a real Editor |
-| 3 | The survey style, the two extra meshers, the preview render | retired |
-| 4 | Trees | the owner supplies them, from 2026-12-09 |
-| 5 | Cars and boats | out of the product |
-| 6 | Skies | none; the Unity scene has its own |
-
-Defaults that need no yes:
-
-| # | Decision | Default |
-|---|---|---|
-| 7 | Names of the new materials | Appendix A; the modellers may rename before Gate 1 |
-| 8 | Texture size | 1k, 2k on request |
-| 9 | `trees.json` | replaced by `placements.json` |
-| 10 | Street furniture | stand-ins until prefabs exist; free models to start, see `docs/ASSETS.md` |
-
-Still open: in which form the trees arrive (Unity prefabs or model files).
-The spawner needs prefabs named by key. When the trees are in, check them
-against `docs/ASSETS.md` sections 2 and 4 and say what is missing.
+- One orchestrator owns this file, `pipeline.py`, `src/config.py`, the Blender main module and every merge.
+- Workers run as sub-agents; Phase 2 packages A and B each in its own git worktree. Workers commit in their worktree; the orchestrator merges and pushes.
+- **`sweet-ride` can move.** Before each gate, fetch it; if it has new commits, merge them into the working branch first and say so in the log.
+- A worker's brief is its section, sections 4, 5 and 6, and the files it owns. Its report: what changed, lines added and removed per file, tests, the numbers its finish line asks for, review picture paths, what still looks wrong.
+- The orchestrator looks at the pictures itself before merging.
+- After B2, B3 and Phase 3, a fresh agent that has seen only the pictures and 6.3 lists defects.
+- Package C needs the owner's machine. Do not write C# that was never compiled. Tell the owner when a step of C is ready to run there.
+- Stop and ask only for what costs money and for anything on the owner's machine.
+- After each step, a line in section 11: date, step, commit, numbers.
 
 ## 10. Kick-off prompt
 
 ```
-You are the orchestrator for the plan in docs/PLAN.md of this repository.
-If the file is not in your checkout, fetch branch ccr-071d37a0-g6swxq and
-merge it into your working branch first.
+You are the orchestrator for docs/PLAN.md, version 2. The plan applies to
+branch claude/sweet-ride-cunlqm. Your checkout starts from that branch. The
+plan files are on branch ccr-071d37a0-g6swxq: copy them into your branch
+first with
+  git fetch origin ccr-071d37a0-g6swxq
+  git checkout FETCH_HEAD -- docs/PLAN.md docs/ASSETS.md
+and commit them.
 
-Read docs/PLAN.md and docs/ASSETS.md in full. Then run Phase 0 and Phase 1
-in order, one step at a time, using sub-agents for the steps and checking
-their work yourself: run the tests, build the golden areas, look at the
-review pictures. After each step add a line to the progress log in the plan
-and commit. After Gate 1, start packages A, B and C as parallel sub-agents
-in separate worktrees, each with its section of the plan as its brief.
+Read docs/PLAN.md and docs/ASSETS.md in full. Run Phase 0 and Phase 1 in
+order, one step at a time, with sub-agents, checking their work yourself.
+After Gate 1, run packages A and B as parallel sub-agents in separate
+worktrees. Package C needs the owner's machine with Unity 6000.7: do not
+write it blind.
 
-Follow section 5 without exception. Section 9 holds the owner's decisions:
-they are settled, do not ask again. Package D needs a machine with Unity
-6000.7. Do not write it blind: when Gate 1 has passed, tell the owner it is
-ready to start there.
-
-Report at each gate with numbers and pictures. Keep going between gates.
+Follow section 5 without exception. Section 1 is settled. Log every step in
+section 11 and push. Report at each gate with numbers and pictures; keep
+going between gates.
 ```
 
 ## 11. Progress log
 
 | Date | Step | Commit | Result |
 |---|---|---|---|
-| 2026-12-08 | Plan written; `tools/review_render.py` added | 204794c | Baseline facts in section 3 |
-| 2026-12-08 | Owner's decisions 8 to 13 written in | see git log | Cars, boats and skies out; Unity 6000.7 with URP; survey style retired; owner supplies trees |
-| 2026-12-08 | P0.1 baseline | 63790ca | Tests: 593 run, 0 failed, 4 skipped, 25.8 s. Python outside tests 30,983 lines, tests 12,247, README 2,272. Golden builds (objects / triangles / materials / buildings / trees / furniture / seconds): centrum 1,082 / 238,860 / 30 / 635 / 427 / 464 / 115; woonwijk 1,978 / 193,226 / 27 / 673 / 1,293 / 18 / 81; bedrijven 741 / 88,379 / 23 / 27 / 699 / 89 / 50; nieuwbouw 775 / 139,611 / 24 / 232 / 528 / 255 / 61. Slowest stages: buildings (centrum 38 s), ground surfaces (10 to 19 s), aerial relighting (6.5 to 11.5 s). Blender stage 2 to 6 s. All built in the layered style. Building counts include sheds without a BAG function, so they are higher than the counts in Appendix C. Boards in `work/_review/baseline/`, camera spots in its `views.json` files. |
-| 2026-12-08 | P0.2 offline builds | c71d7ef | `--offline` reads every download back from `work/<area>/_downloads/` and stops naming the file when one is missing. Tests: 596 run, 0 failed, 4 skipped, 21 s. Offline builds under `unshare -n`: centrum 41 s, woonwijk 31 s, bedrijven 21 s, nieuwbouw 23 s; objects and triangles identical to P0.1. A second build differs from the first in a few millimetres of water level in centrum and bedrijven, because the trees stage overwrites `ahn_dsm.tif` with a larger window (left for package C). `work/_baseline/` now holds the second-build numbers, the steady state every later offline build compares with. Diff: +147, -2. |
-| 2026-12-08 | P0.3 shadow removal out | 57015b0 | +55, -2,475 lines (Python outside tests -904, tests -1,402, README -114). Tests: 537 run, 0 failed, 4 skipped, 7.5 s; 59 tests went with their code. Offline builds: centrum 28 s (was 38), woonwijk 26 (31), bedrijven 11 (21), nieuwbouw 20 (23); objects, triangles and materials identical to the baseline. `aerial.png` is pixel for pixel the PDOK mosaic. `burn_triangles` stays in `src/roads.py` because the survey road fit uses it; it goes with the survey style in P0.4. The photo's shadows are back on roofs and leftover ground. Boards in `work/_review/p03/`. |
-| 2026-12-09 | P0.4 survey style, two meshers, preview, cars and boats out | b2e9a48, f269177 | +483, -8,289 lines. Python outside tests 30,150 to 24,704. Deleted: `src/vehicles.py`, `src/roads.py`, `src/ribcage_mesh.py`, `src/nwb.py`, `blender/preview.py`; `terrain_mesh.py` 1,924 to 1,494, `process.py` 3,468 to 2,853, `layered.py` 1,018 to 681. Coverage over the four golden builds decided: 95 unreached functions went, the ones a layered option still reaches stayed (rails, collision, tunnels, station canopies). Into `RETIRED`: `vehicles`, `style`, `layered.mesher` and seven survey keys. Tests: 453 run, 0 failed, 4 skipped, 6 s. Offline builds identical to the baseline in objects, triangles and materials: centrum 28 s, woonwijk 27, bedrijven 11, nieuwbouw 17. No hit for vehicle, ribcage, RoadUV, burn_triangles or relight outside `RETIRED` and its test. The UI cards lost their preview pictures. In `maptile_tools.py` (not changed), "Fit terrain under roads" needs a `Roads` collection only the survey style made. |
-| 2026-12-09 | P0.5 large files split | ad87bef, f9bb794, 9c17ac6 | `src/validate.py` into `src/checks/` (14 files, largest 218), `blender/process.py` into `blender/scene/` (10 files, largest 690, plus `common.py` for shared mesh helpers), `tests/test_pipeline.py` into 38 files with `tests/helpers.py`. Over 800 lines: `test_barriers.py` 850 and `test_scene_collision.py` 836, each one class. Tests: `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .` gives 453 run, 0 failed, 4 skipped, 6 s. Golden builds identical to before each split, through the bpy module and through `--blender`. `maptile_tools.py` still names `blender/process.py` in three comments (not changed, the modellers' file). |
-| 2026-12-09 | P0.6 CI | 3596a28 | `.github/workflows/tests.yml`: offline tests on Python 3.13 with NumPy 2 and on Python 3.12 with NumPy 1.26 (NumPy 1 has no 3.13 wheels). First run green on both. |
-| 2026-12-09 | Gate 0 | see above | Python outside tests 30,983 to 24,886 lines (-20 %). Tests 12,247 to 9,445 lines, 593 to 453 tests, 26 s to 6 s; tests are 38 % of the code, above the one third target. README 2,272 to 1,773. Offline rebuilds: centrum 27 s, woonwijk 24 s, bedrijven 11 s, nieuwbouw 17 s (first online builds 115, 81, 50, 61 s). Objects, triangles and materials unchanged from the baseline. |
-| 2026-12-09 | P1.1 material table | 9325f6f | `src/materials.py`, 58 rows (Appendix A plus `Ponton`, which the harbour uses). `blender/scene/materials.table_material` turns a row into a Blender material; cutouts at half opacity. +432, -84 (the table is 132 lines). Tests: 458 run, 0 failed, 4 skipped; `test_materials.py` holds every material name in the code to the table, with an atlas set (`M_facade*`, `M_fence`, `M_furniture`, `M_rail`, `M_structure`, `M_tree`) that Phase 2 empties. Golden builds: objects, triangles, material names and every flat colour identical to before. Flat colours of the 46 new rows are first guesses; P1.2 sets them from the textures. `Dak_Grind` has tint 1.3 (lighter). |
-| 2026-12-09 | P1.2 library tool | 8ae6b0e | `tools/build_library.py` (317 lines) and `src/polyhaven.py` (80), the one Poly Haven fetcher; `src/textures.py` 286 to 179. Library at 1k: 35 sets (33 Poly Haven, 2 drawn cutouts), 107 files, 141 MB; cold build 85 s, warm 25 s offline. Gaps filled: `Beplanting` wood_chips, `Dak_Sedum` concrete_moss, `Schutting` weathered_planks, `Haag` forest_leaves_03 tinted green, `Geluidsscherm` concrete, `Hout` weathered_brown_planks. `Gevel_Damwand` and `Roldeur` moved from the red box_profile_metal_sheet to the grey corrugated_iron_03. Flat colours of 32 rows now come from their textures. Tests: 465 run, 0 failed, 5 skipped. Golden builds unchanged. Open for P1.3: the means of `Gras` (brownish), `Fietspad` (dark), `Beton` and `Beton_Geel` (grey) are far from their flat colours; tints get tuned on the pictures. |
-| 2026-12-09 | P1.3 review tool with the library | 318855d | `tools/review_render.py` 316 to 478 lines: `--library` (table materials as Principled from the library, UV0 times 1/size_m), `review_spots` from metadata, `--board`. Tests: 470 run, 0 failed, 5 skipped. Renders at the baseline spots: centrum 398 s, woonwijk 293, bedrijven 224, nieuwbouw 285; boards in `work/_review/p13/`. Only the kerbs (curb generator, metre UVs) show texture at true scale; the ground layers still carry the photo UV (0.0025 per metre) and show smeared colour; quay walls and jetties sit at 0.5 UV per metre, twice true size. Tints set on a swatch render: `Fietspad` (2.5, 0.6, 0.5), `Gras` (0.24, 0.55, 0.24), `Beton` (1.7, 2.0, 2.5), `Beton_Geel` (1.6, 1.6, 0.85), `Klinkers_Grijs` (0.95, 1.25, 1.9), `Bosgrond` 0.45, `Zand` (1.4, 1.4, 1.3). `Grind` and `Dak_Grind` moved to `floor_pebbles_01`: `gravel_ground_01` ships an sRGB normal map. For package D: tints are linear and may exceed 1. |
-| 2026-12-09 | P1.4 manifest skeleton | ff57892 | `src/placements.py` (234 lines): 8 tree keys, 15 furniture keys, the landmark pattern, `problems()` as the schema check, ids from the RD position (crc32, six digits). Origin is the bbox centre, vertical offset the terrain height at the centre, as the scene uses. Golden areas: tree items equal `trees.json` (427, 1,293, 699, 528), every stand-in within 0.5 mm of its placement, ids byte-identical on a second build. Tests: 476 run, 0 failed, 5 skipped. The FBX declares Unity's axes and turns its roots -90 degrees about X; read from the file, Unity will likely see the model turned 180 degrees about Y, which package D checks first (written into its brief). `trees.json` stays until package C. |
-| 2026-12-09 | P1.5 hooks | 4da1c69 | One call per package: `layered.build_ground` and the `*_scene` functions (A), `facades.build_facades` (B, new `src/facades/`), `placements.build_placements` (C, a stage of its own, returns the review spots). Blender builders take `(scene, work_dir, out_dir)` and make their own materials; barriers moved into `blender/scene/structures.py` (A). Atlas generators moved to `src/atlases.py`, deleted when nothing uses them. Metadata gains `contract`, `materials_used`, `review_spots`; config gains `buildings.landmarks`. `pipeline.py` 1,070 to 949 lines, `blender/scene/main.py` 332 to 241. +1,231, -945. Tests: 479 run, 0 failed, 5 skipped. Golden output identical apart from the three metadata fields. |
-| 2026-12-09 | Gate 1 | see above | The contract section matches the code; the table at the top of section 4 says what each Phase 2 package still owes. Python outside tests 25,903 lines (the tool, the table, the manifest and the hooks added 1,017 since Gate 0). Board of the golden areas dressed with the library: `work/_review/p13/`. Package D can start on a machine with Unity 6000.7. |
-| 2026-12-09 | Phase 2 started | 3922359 | Worktrees from 3922359: `/home/user/wt/pkg-a-ground` (branch `pkg-a-ground`), `/home/user/wt/pkg-b-buildings` (`pkg-b-buildings`, milestone B1 first; B2 and B3 follow after the orchestrator has seen the B1 pictures), `/home/user/wt/pkg-c-placements` (`pkg-c-placements`). Workers commit locally and do not push; the orchestrator merges into this branch. A new session that finds them gone starts each package again from its brief. |
-| 2026-12-09 | On hold | see git log | Work is on hold until the owner decides how this line and `origin/claude/sweet-ride-cunlqm` come together. That branch holds 67 commits after `45467c9` (the commit this plan was written against) that the plan does not know: a Unity importer package, kit materials, SpeedTree trees, traffic signs, road markings and more. No new steps start and no package is merged. Packages A, B1 and C were already running in their worktrees and finish there, committed on their local branches, unmerged and unpushed. |
+| 2026-12-09 | Plan version 2 written for `sweet-ride` | see git log | Version 1 run on hold at `bf44dfc`; its work is listed in section 8 |
 
 ---
 
-## Appendix A. Material table v1
+## Appendix A. Golden areas
 
-Flat colours of the first seven rows are the ones in `src/layered.py` today.
-The other rows with a set take the set's mean colour and roughness
-(`build_library.py --print-colours`, P1.2); `Hout` keeps its own.
-Poly Haven ids and sizes were read from the catalogue on 2026-12-08 and the
-previews were looked at. The gaps were filled on 2026-12-09 with
-`build_library.py --list`, after looking at the previews.
-"plain" means no texture: colour, metallic and smoothness only.
-
-### Ground
-
-| Name | Used for | Library set | Size (m) |
-|---|---|---|---|
-| `Asfalt` | roads, motorway | `clean_asphalt` | 2.1 |
-| `Bakstenen` | clinker roads | `herringbone_brick_03` | 1.98 |
-| `Fietspad` | cycle paths | `clean_asphalt`, tinted red | 2.1 |
-| `Verharding` | other closed paving | `asphalt_04` | 4.04 |
-| `Beton_Geel` | walkways, 30 cm tiles | `concrete_pavement` | 1.8 |
-| `Beton` | kerbs, concrete parts | `brushed_concrete` | 2.5 |
-| `Gras` | grass | `leafy_grass` | 2.0 |
-| `Klinkers_Grijs` | concrete paving stones | `herringbone_brick_02` | 1.84 |
-| `Grind` | half paved, gravel | `floor_pebbles_01` | 3.0 |
-| `Aarde` | unpaved, fields | `farm_soil` | 2.0 |
-| `Bosgrond` | forest floor | `forrest_ground_01` | 2.0 |
-| `Zand` | sand | `coast_sand_01` | 15.0 |
-| `Beplanting` | planting beds | `wood_chips`, bark mulch | 2.0 |
-| `Water` | water | plain, kind `water` | |
-| `Markering_Wit` | road markings (Phase 4) | plain | |
-
-### Walls
-
-| Name | Used for | Library set | Size (m) |
-|---|---|---|---|
-| `Gevel_Baksteen_Rood` | red brick | `brick_wall_09` | 2.01 |
-| `Gevel_Baksteen_Bruin` | red-brown mix | `brick_wall_001` | 3.0 |
-| `Gevel_Baksteen_Paars` | dark purple-brown | `brick_wall_10` | 1.9 |
-| `Gevel_Baksteen_Geel` | ochre yellow | `brick_wall_12` | 1.9 |
-| `Gevel_Baksteen_Grijs` | beige-grey, new work | `brick_wall_003` | 4.0 |
-| `Gevel_Baksteen_Oud` | old orange mix | `brick_wall_07` | 1.7 |
-| `Gevel_Stuc` | plaster | `white_plaster_02` | 1.0 |
-| `Gevel_Beton` | concrete panels | `concrete_slab_wall` | 2.3 |
-| `Gevel_Damwand` | profiled steel cladding | `corrugated_iron_03` | 2.0 |
-| `Gevel_Natuursteen` | stone | `sandstone_blocks_04` | 3.0 |
-| `Plint` | plinth band | `brick_wall_10`, darker | 1.9 |
-| `Landmark` | buildings waiting for a hand-made model | plain | |
-
-### Openings and trim
-
-| Name | Used for | Library set |
-|---|---|---|
-| `Kozijn_Wit` | white frames | plain |
-| `Kozijn_Donker` | anthracite frames | plain |
-| `Kozijn_Hout` | dark stained wood frames | plain |
-| `Glas` | glass | plain, kind `glass` |
-| `Deur_Groen`, `Deur_Zwart`, `Deur_Hout` | door leaves | plain |
-| `Roldeur` | roller doors | `corrugated_iron_03` |
-| `Hardsteen` | sills, steps, old plinths | plain |
-| `Lijst_Wit` | cornices, fascias | plain |
-| `Zink` | gutters, roof trim | plain |
-
-### Roofs
-
-| Name | Used for | Library set | Size (m) |
-|---|---|---|---|
-| `Dak_Pannen_Oranje` | clay pantiles | `clay_roof_tiles_02` | 2.5 |
-| `Dak_Pannen_Antraciet` | dark tiles | `grey_roof_01` | 8.0 |
-| `Dak_Leien` | slates | `roof_slates_03` | 3.0 |
-| `Dak_Bitumen` | flat roofs | `bitumen` | 20.0 |
-| `Dak_Grind` | gravel on flat roofs | `floor_pebbles_01`, lighter | 3.0 |
-| `Dak_Sedum` | green roofs | `concrete_moss`, a moss carpet | 3.0 |
-| `Dak_Staal` | steel roofs | `corrugated_iron_02` | 2.7 |
-| `Dak_Riet` | thatch | `riet_01` | 2.5 |
-
-### Barriers, structures, stand-ins
-
-| Name | Used for | Library set | Size (m) |
-|---|---|---|---|
-| `Tuinmuur` | garden walls | `brick_wall_001` | 3.0 |
-| `Schutting` | wooden fences | `weathered_planks`, vertical boards of 0.22 m | 2.0 |
-| `Haag` | hedges | `forest_leaves_03`, tinted green: Poly Haven has no hedge | 2.3 |
-| `Hek_Gaas` | mesh fences | `drawn_chain_link`, drawn by the tool, kind `cutout`: green wire of 3 mm, 50 mm mesh | 1.0 |
-| `Hek_Spijlen` | railings | `drawn_railing`, drawn by the tool, kind `cutout`: round bars of 20 mm, 120 mm apart | 0.96 |
-| `Geluidsscherm` | noise barriers | `concrete`, ribbed concrete panels | 4.0 |
-| `Hout` | jetties, fenders | `weathered_brown_planks` | 1.8 |
-| `Staal`, `Meerpaal` | railings, mooring posts | plain | |
-| `Ponton` | pontoons in harbours | plain | |
-| `Boomstam`, `Blad` | tree stand-ins | plain | |
-
-## Appendix B. Facade style table
-
-Starting values. They are data in `src/facades/styles.py` and are tuned by
-looking at the review pictures. The era keys are the ones `src/facade.py`
-uses today; keep its year boundaries.
-
-| Era | Wall materials | Frames | Storey (m) | Bay (m) | Window w by h (m) | Sill (m) | Reveal (m) | Extras |
-|---|---|---|---|---|---|---|---|---|
-| historic | `Oud`, `Bruin`, `Stuc` | `Wit` | 3.4 ground, 3.0 above | 1.6 | 1.05 by 2.0 | 0.7 | 0.10 | cornice, `Hardsteen` plinth 0.5 m, door with top light, mullion and transom |
-| interbellum | `Rood`, `Bruin` | `Wit` | 3.0 | 2.2 | 1.3 by 1.7 | 0.8 | 0.10 | top light row, eaves overhang 0.5 m, dark plinth 0.4 m |
-| postwar | `Geel`, `Rood`, `Beton` | `Wit` | 2.8 | 3.0 | 2.0 by 1.5 | 0.85 | 0.08 | concrete lintel band, balconies on flats |
-| modern | `Bruin`, `Rood`, `Paars` | `Hout`, `Wit` | 2.7 | 2.7 | 1.8 by 1.5 | 0.85 | 0.08 | dark tiles |
-| contemporary | `Paars`, `Grijs`, `Stuc` | `Donker` | 3.0 | 3.0 | 1.8 by 2.3 | 0.1 | 0.12 | flat roof trim, one pane |
-| monumental | `Oud`, `Natuursteen` | `Wit` | 5.0 | 3.0 | 1.2 by 3.5 | 1.5 | 0.25 | landmark slot first |
-| industrial | `Damwand`, `Beton` | `Donker` | 5.0 | none | roller door 4.0 by 4.2 | | 0.05 | concrete plinth 1 m, one personnel door |
-
-Overrides by use:
-
-- Shop on the ground storey: storey 3.8 m, glazing between piers of 0.45 m,
-  plinth 0.4 m, fascia band 0.5 m.
-- Office: window band 1.6 m high on a 1.8 m module, sill 0.9 m.
-- Structure (`ARCH_STRUCTURE`): no openings.
-
-A real brick in the Netherlands is 210 by 100 by 50 mm, a course with its
-joint about 62.5 mm, sixteen to the metre. The library sets keep their own
-brick size; tiling by `1 / size_m` shows them at the size they were scanned.
-
-## Appendix C. Golden areas
-
-Squares of 400 m in RD coordinates (EPSG:28992), cut from the three areas
-built for the review. Contents were counted from those builds on 2026-12-08.
+400 m squares, RD (EPSG:28992). Configs in commit `63790ca`, as
+`map_pipeline/golden/<name>.json`. Contents counted on 2026-12-08 at
+`45467c9`.
 
 | Config | xmin ymin xmax ymax | What it holds |
 |---|---|---|
-| `golden/centrum.json` | 136500 455700 136900 456100 | Utrecht centre. 619 buildings: 294 shops, 155 houses, 86 monumental, 41 offices, 22 apartment blocks, 21 industrial. 316 built before 1900, 258 from 1900 to 1944. A canal (0.56 ha of water), 1.5 ha of clinker road, 2.0 ha of walkway tiles. Holds the Dom tower (pand `0344100000039864`, 104 m, built 1382) and the Dom church (`0344100000005581`, 78 m): the test case for the landmark slot. |
-| `golden/woonwijk.json` | 193300 445300 193700 445700 | Arnhem Bronbeek. 397 buildings, 390 of them houses. 356 built from 1900 to 1944, 39 from 1945 to 1974. |
-| `golden/bedrijven.json` | 109950 389000 110350 389400 | Hazeldonk. 25 buildings: 16 offices, 8 sheds, 1 house, built from 1975 to 2009. 4.1 ha of asphalt, 5.2 ha of grass, 1.4 ha of water. |
-| `golden/nieuwbouw.json` | 133300 456100 133700 456500 | Utrecht Leidsche Rijn, Leeuwesteyn, next to Leidsche Rijn Centrum. 232 buildings: 219 houses, 12 apartment blocks, 1 office. 231 built from 2009 to 2024, 1 in 1938. The blocks were built from 2017 to 2024 and stand 11 to 25 m tall. 3DBAG has a storey count for 3 of them (5 storeys). 101 of the houses are sheds and garages without a BAG function. 3.3 ha of grass, 3.0 ha of unpaved ground, 2.2 ha of asphalt, 2.1 ha of walkway. Not cut from a review area: counted from its own build on 2026-12-08. |
+| `centrum` | 136500 455700 136900 456100 | Utrecht centre: 619 buildings, 294 shops, 155 houses, 86 monumental; canal; clinker streets; the Dom tower and church |
+| `woonwijk` | 193300 445300 193700 445700 | Arnhem Bronbeek: 397 buildings, 390 houses, mostly 1900 to 1944 |
+| `bedrijven` | 109950 389000 110350 389400 | Hazeldonk: 25 buildings, offices and sheds, motorway, water |
+| `nieuwbouw` | 133300 456100 133700 456500 | Leidsche Rijn, Utrecht: buildings after 2000, apartment blocks |
 
-The wind turbine (pand `0879100000024198`, RD 109472 389193, 136 m, classed
-today as an apartment block of 45 storeys) lies outside the third square.
-The test for `ARCH_STRUCTURE` uses its numbers as a made-up building. The
-full Hazeldonk area shows it in Phase 3.
+## Appendix B. Facade values where nothing was measured
 
-Config shape, as `map_pipeline/config.json` has it:
+Used only where the layout from `facade_layout` has no value. Measured
+values from the photos win.
 
-```json
-{
-  "name": "golden_centrum",
-  "bbox": {"crs": "EPSG:28992", "xmin": 136300, "ymin": 455700, "xmax": 136700, "ymax": 456100},
-  "detail": "standard"
-}
-```
+| Era | Storey (m) | Bay (m) | Window w by h (m) | Sill (m) | Reveal (m) | Frames |
+|---|---|---|---|---|---|---|
+| before 1920 | 3.4 ground, 3.0 above | 1.6 | 1.05 by 2.0 | 0.7 | 0.10 | white, mullion and transom |
+| 1920 to 1945 | 3.0 | 2.2 | 1.3 by 1.7 | 0.8 | 0.10 | white, top light row |
+| 1945 to 1975 | 2.8 | 3.0 | 2.0 by 1.5 | 0.85 | 0.08 | white |
+| 1975 to 2000 | 2.7 | 2.7 | 1.8 by 1.5 | 0.85 | 0.08 | wood or white |
+| after 2000 | 3.0 | 3.0 | 1.8 by 2.3 | 0.1 | 0.12 | anthracite, one pane |
+| industrial | 5.0 | none | roller door 4.0 by 4.2 | | 0.05 | anthracite |
+
+Shop ground storey: 3.8 m, glazing between piers of 0.45 m, plinth 0.4 m,
+fascia 0.5 m. Office: window band 1.6 m high on a 1.8 m module.
