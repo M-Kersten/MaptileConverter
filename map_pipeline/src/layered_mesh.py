@@ -14,8 +14,8 @@ What the modellers asked for, looking at the triangulated terrain:
   rises left patches far denser than the ground there needs, and a mix of
   sizes is hard to edit. They divide the model themselves.
 
-So the ground is meshed region by region with the survey style's machinery
-(`terrain_mesh`): a row of quads along every outline, rungs straight across
+So the ground is meshed region by region with the pieces in `terrain_mesh`:
+a row of quads along every outline, rungs straight across
 anything too narrow for two rows -- a road up to `PAVED_ROW_M` across is one
 ladder of quads -- and one grid of `NEAR_CELL_M` squares inside, the same
 everywhere. The grid is turned to the way the streets run (`_grid_angle`), so
@@ -28,6 +28,28 @@ import logging
 import time
 
 import numpy as np
+
+from .terrain_mesh import (
+    CORE,
+    FILL,
+    GRID_SIZE,
+    LAND,
+    ROAD as HIDDEN_KIND,
+    ROW,
+    WATER,
+    _ccw,
+    _cross_rungs,
+    _distinct_corners,
+    _fill,
+    _fill_gaps,
+    _key,
+    _mesh_region,
+    _orient,
+    _parts,
+    _quad_score,
+    _snap,
+    _water_heights,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -206,8 +228,6 @@ def _divide_rungs(faces, across, step_m: float, count: int | None = None):
     """
     import shapely
 
-    from .terrain_mesh import _ccw, _fill, _key, _snap
-
     lengths = np.array([line.length for line in across])
     if not len(lengths):
         return faces, 0
@@ -287,8 +307,6 @@ def _merge_slivers(local_xy, sizes, loops, face_kind, face_part, face_code,
     many slivers went.
     """
     import shapely
-
-    from .terrain_mesh import _fill, _quad_score
 
     xy = np.asarray(local_xy, dtype=np.float64)
     starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
@@ -606,8 +624,6 @@ def _mend_t_junctions(xy, sizes, loops, face_kind, face_part, face_code, size,
     """
     import shapely
 
-    from .terrain_mesh import _fill, _quad_score
-
     a, b, is_open = _open_edges(xy, sizes, loops, size)
     if not is_open.any():
         return sizes, loops, face_kind, face_part, face_code, 0
@@ -687,8 +703,6 @@ def _patch_holes(xy, sizes, loops, face_kind, face_part, face_code, size):
     face is ground drawn twice.
     """
     import shapely
-
-    from .terrain_mesh import _fill
 
     def open_loops(sizes, loops):
         starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
@@ -784,8 +798,6 @@ def _without_overlaps(pieces):
     """
     import shapely
 
-    from .terrain_mesh import GRID_SIZE
-
     polygons = [p for p, _ in pieces]
     codes = [c for _, c in pieces]
     tree = shapely.STRtree(np.array(polygons, dtype=object))
@@ -822,8 +834,6 @@ def _without_thin(pieces, thin_m: float, wet_code=None):
     become water.
     """
     import shapely
-
-    from .terrain_mesh import GRID_SIZE
 
     polygons = [p for p, _ in pieces]
     codes = [c for _, c in pieces]
@@ -898,20 +908,6 @@ def quad_terrain(terrain, pieces, bodies, *, codes_wet, depth_m,
     the code and part of each face, and stats.
     """
     import shapely
-
-    from .terrain_mesh import (
-        CORE,
-        GRID_SIZE,
-        LAND,
-        ROAD as HIDDEN_KIND,
-        ROW,
-        FILL,
-        WATER,
-        _cross_rungs,
-        _fill,
-        _fill_gaps,
-        _mesh_region,
-    )
 
     started = time.time()
     g = float(terrain.grid_m)
@@ -1114,13 +1110,6 @@ def _assemble(faces, *, terrain, bodies, depth_m, shift, size, turn=0.0, centre=
     quad's diagonal turned to fit. Returns the RD vertices with heights, face
     sizes, loops, kinds, parts and codes, and the counts of what was mended.
     """
-    from .terrain_mesh import (
-        GRID_SIZE,
-        WATER,
-        _distinct_corners,
-        _orient,
-        _water_heights,
-    )
 
     width, height = size
     corner_lists = [np.asarray(c, dtype=np.float64) for c, _, _, _ in faces]
@@ -1191,11 +1180,6 @@ def _assemble(faces, *, terrain, bodies, depth_m, shift, size, turn=0.0, centre=
     }
     return vertices, sizes, loops, face_kind, face_part, face_code, counts
 
-
-def _parts(geometry):
-    from .terrain_mesh import _parts as parts
-
-    return parts(geometry)
 
 
 __all__ = ["NEAR_CELL_M", "PAVED_ROW_M", "quad_terrain"]

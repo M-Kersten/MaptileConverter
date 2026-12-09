@@ -139,15 +139,12 @@ def check_terrain(report: CheckReport, terrain, bbox: BBox) -> None:
         f"grid spans {grid_span_x:.3f} m against a {bbox.width:.3f} m bbox",
     )
 
-    # How much of the survey the grid gave up. A regular grid cannot follow a
-    # quay wall that falls between two of its rows, so this is a statement
-    # about the spacing chosen rather than a defect, and it warns: the share of
-    # ground more than 25 cm off was 0.8% at 2 m over Bronbeek and 3.3% at 4 m.
+    # How much of the survey the ground gave up. The terrain is coarse on
+    # purpose, built so every surveyed grid node is within a tolerance; the
+    # half-metre survey between the nodes is held to the same figure. It
+    # warns: a statement about the tolerance chosen rather than a defect.
     survey = getattr(terrain, "survey_error", None)
     if survey and "tolerance_m" in survey:
-        # The layered style's terrain is coarse on purpose, built so every
-        # surveyed grid node is within a tolerance; the half-metre survey
-        # between the nodes is held to the same figure.
         tolerance = float(survey["tolerance_m"])
         report.add(
             "terrain_follows_the_survey",
@@ -158,60 +155,6 @@ def check_terrain(report: CheckReport, terrain, bbox: BBox) -> None:
             f"{tolerance:.2f} m the terrain is built to",
             severity="warning",
         )
-    elif survey:
-        report.add(
-            "terrain_follows_the_survey",
-            survey["over_25cm"] <= 0.05,
-            f"within {survey['p95_m']:.2f} m of the 0.5 m survey on 95% of the "
-            f"ground and {survey['p99_m']:.2f} m on 99%; "
-            f"{100 * survey['over_25cm']:.2f}% is more than 25 cm off at "
-            f"{terrain.grid_m:.2f} m spacing",
-            severity="warning",
-        )
-
-
-def _step_allowance(heights: np.ndarray, floor_m: float) -> np.ndarray:
-    """How close anything flat can get to the grid, per vertex.
-
-    Where two neighbouring height samples differ by a step -- a quay wall, the
-    lip of a filled building hole -- a flat face spanning the pair can only sit
-    about half the step away from it. So the allowance is the floor, or half
-    the largest step to a neighbour, whichever is larger.
-    """
-    heights = np.asarray(heights, dtype=np.float64)
-    step = np.zeros_like(heights)
-    for axis in (0, 1):
-        difference = np.abs(np.diff(heights, axis=axis))
-        pad = [(0, 0), (0, 0)]
-        pad[axis] = (0, 1)
-        np.maximum(step, np.pad(difference, pad, mode="edge"), out=step)
-        pad[axis] = (1, 0)
-        np.maximum(step, np.pad(difference, pad, mode="edge"), out=step)
-    return np.maximum(floor_m, 0.5 * step)
-
-
-def _ground_allowance(terrain, points, *, floor_m: float) -> np.ndarray:
-    """How close anything draped on the grid can get to it, at these points.
-
-    Judging a road against a flat number means a single face crossing a quay
-    wall fails a drape whose median error is 22 mm.
-    """
-    heights = getattr(terrain, "measured", None)
-    if heights is None:
-        heights = getattr(terrain, "heights", None)
-    xs = getattr(terrain, "xs", None)
-    ys = getattr(terrain, "ys", None)
-    if heights is None or xs is None or ys is None or len(xs) < 2:
-        return np.full(len(points), floor_m)
-
-    allowance = _step_allowance(heights, floor_m)
-    cols = np.clip(
-        np.round((points[:, 0] - xs[0]) / (xs[1] - xs[0])).astype(int), 0, len(xs) - 1
-    )
-    rows = np.clip(
-        np.round((points[:, 1] - ys[0]) / (ys[1] - ys[0])).astype(int), 0, len(ys) - 1
-    )
-    return allowance[rows, cols]
 
 
 def check_buildings(report: CheckReport, buildings, *, max_height_m: float) -> None:
@@ -399,7 +342,7 @@ def check_trees(report: CheckReport, trees, bbox: BBox) -> None:
 
 
 def check_surfaces(report: CheckReport, surfaces, terrain) -> None:
-    """Water sits at a sane level and its bed is below it everywhere."""
+    """Water sits at a sane level, one level per water."""
     if surfaces is None or not surfaces.water:
         report.add(
             "water_present", True, "no water in this area", severity="warning"
@@ -441,18 +384,6 @@ def check_surfaces(report: CheckReport, surfaces, terrain) -> None:
         f"one differ is {spread:.2f} m",
     )
 
-    if surfaces.water_bed is not None and surfaces.water_bed.size:
-        bed = surfaces.water_bed
-        water = np.isfinite(bed)
-        # Each body's bed has to clear its own surface, not the average one:
-        # a shared bed would poke through the lowest canal.
-        report.add(
-            "water_bed_below_surface",
-            bool((bed[water] < np.max(levels) + 1e-6).all()),
-            f"bed runs {np.nanmin(bed):.2f} to {np.nanmax(bed):.2f} m NAP "
-            f"under {int(water.sum())} cells",
-        )
-
     if surfaces.class_grid is not None:
         classified = float((surfaces.class_grid > 0).mean())
         report.add(
@@ -460,101 +391,6 @@ def check_surfaces(report: CheckReport, surfaces, terrain) -> None:
             classified > 0.25,
             f"{100 * classified:.0f}% of the grid carries a BGT surface class",
             severity="warning",
-        )
-
-    if len(surfaces.road_tris):
-        check_roads(report, surfaces, terrain)
-
-
-# The share of road faces that may be further from the ground than the height
-# model allows. A quad spanning a quay wall cannot follow both sides of it.
-MAX_ROAD_OFF_GROUND_FRACTION = 0.002
-
-
-def check_roads(report: CheckReport, surfaces, terrain) -> None:
-    """The road network is the shape it claims, on the ground, and on top.
-
-    Three things an editor and an engine rely on: the streets really are
-    ladders of quads, the surface follows the surveyed ground, and the terrain
-    as drawn never shows through it.
-    """
-    from .surfaces import CLASS_FOOTPATH, CLASS_NAMES
-
-    mesh = getattr(surfaces, "road_mesh", None)
-    classes = np.unique(surfaces.road_tri_class)
-    if mesh is not None and len(mesh):
-        stats = mesh.stats
-        report.add(
-            "road_surface_present",
-            True,
-            f"{stats.get('faces', 0)} faces in {len(mesh.object_names)} objects "
-            f"({stats.get('streets', 0)} streets, {stats.get('junctions', 0)} "
-            f"junctions), {stats.get('kerb_faces', 0)} kerb faces, across "
-            + ", ".join(CLASS_NAMES.get(int(c), str(c)) for c in classes),
-        )
-        # Not a hard number: an area of car parks and squares has few streets
-        # to ladder. Over Bronbeek 80% of faces are quads.
-        report.add(
-            "roads_are_mostly_quads",
-            stats.get("quad_share", 0.0) >= 0.5,
-            f"{100 * stats.get('quad_share', 0.0):.0f}% of road faces are quads; "
-            f"the largest face has {stats.get('largest_face_vertices', 0)} corners",
-            severity="warning",
-        )
-
-    at_grade = (
-        surfaces.road_tri_level <= 0
-        if len(surfaces.road_tri_level) == len(surfaces.road_tris)
-        else np.ones(len(surfaces.road_tris), dtype=bool)
-    )
-    tris = surfaces.road_tris[at_grade]
-    tri_class = surfaces.road_tri_class[at_grade]
-    lift = float(getattr(surfaces, "road_lift_m", 0.0) or 0.0)
-    kerb = float(mesh.stats.get("kerb_m", 0.0)) if mesh is not None else 0.0
-    if len(tris):
-        centroid = tris.mean(axis=1)
-        ground = terrain.sample(centroid[:, 0], centroid[:, 1])
-        # With the deliberate lift and the kerb taken back off.
-        offset = lift + np.where(tri_class == CLASS_FOOTPATH, kerb, 0.0)
-        error = np.abs(centroid[:, 2] - offset - ground)
-        # Against what the height model can deliver: a face crossing a quay
-        # wall spans a step between two samples, and no flat face sits closer
-        # than about half of it.
-        allowance = _ground_allowance(terrain, centroid[:, :2], floor_m=0.5)
-        over = int((error > allowance).sum())
-        report.add(
-            "road_surface_follows_terrain",
-            over <= MAX_ROAD_OFF_GROUND_FRACTION * max(len(error), 1),
-            f"{over} of {len(error)} road triangles are further from the ground "
-            f"than the height model allows; it follows to {np.median(error):.3f} m "
-            f"at the median and never more than {error.max():.2f} m, over a "
-            f"{lift:.3f} m lift and a {kerb:.2f} m kerb",
-        )
-
-        # The terrain as drawn, under every corner and centre of every road
-        # triangle. `lower_under` makes this true by construction; this is
-        # the check that it ran, and ran on the terrain that was exported.
-        probe = np.vstack([tris.reshape(-1, 3), centroid])
-        drawn = np.asarray(terrain.ground(probe[:, 0], probe[:, 1]), dtype=np.float64)
-        poking = probe[:, 2] - drawn
-        report.add(
-            "terrain_stays_under_roads",
-            int((poking < 0.0).sum()) <= 0.001 * len(poking),
-            f"{int((poking < 0.0).sum())} of {len(poking)} road points have the "
-            f"terrain above them; the road clears it by "
-            f"{np.median(poking):.3f} m at the median",
-        )
-
-    elevated = ~at_grade
-    if elevated.any():
-        high = surfaces.road_tris[elevated].reshape(-1, 3)
-        over = high[:, 2] - terrain.sample(high[:, 0], high[:, 1])
-        report.add(
-            "bridge_roads_ride_their_decks",
-            bool((over > 0.0).all()),
-            f"{int(elevated.sum())} road triangles on bridges, running "
-            f"{over.min():.2f} to {over.max():.2f} m above the ground "
-            f"they cross",
         )
 
 
@@ -892,19 +728,14 @@ def check_built_terrain(report: CheckReport, work_dir: Path, terrain) -> None:
 
     quads = int(built.get("quads", 0))
     others = int(built.get("faces", 0)) - quads
-    mesh = getattr(terrain, "mesh", None)
-    if mesh is not None:
-        want_vertices = len(mesh.vertices)
-        want_quads = int((mesh.face_sizes == 4).sum())
-        want_others = len(mesh) - want_quads
-        plan = (
-            f"a mesh of {want_vertices} vertices, {want_quads} quads and "
-            f"{want_others} triangles"
-        )
-    else:
-        n = int(terrain.n)
-        want_vertices, want_quads, want_others = n * n, (n - 1) ** 2, 0
-        plan = f"a {n} x {n} grid of {want_quads} quads"
+    mesh = terrain.mesh
+    want_vertices = len(mesh.vertices)
+    want_quads = int((mesh.face_sizes == 4).sum())
+    want_others = len(mesh) - want_quads
+    plan = (
+        f"a mesh of {want_vertices} vertices, {want_quads} quads and "
+        f"{want_others} triangles"
+    )
     report.add(
         "terrain_built_as_planned",
         quads == want_quads and others == want_others
@@ -1087,8 +918,8 @@ def check_layered(
             )
 
 
-def check_terrain_mesh(report: CheckReport, terrain, *, expect_outlines: bool = True) -> None:
-    """The terrain mesh is one closed sheet, and its edges follow the outlines.
+def check_terrain_mesh(report: CheckReport, terrain) -> None:
+    """The terrain mesh is one closed sheet.
 
     Closed: every edge has a face on each side except along the bbox, no edge
     has three, every face looks up, and together they cover the area. A crack
@@ -1139,36 +970,6 @@ def check_terrain_mesh(report: CheckReport, terrain, *, expect_outlines: bool = 
         f"and {flipped} faces upside down, over {len(mesh)} faces covering "
         f"{covered:,.2f} of {whole:,.2f} m2",
     )
-    stats = mesh.stats or {}
-    if "outline_edges_missing" in stats:
-        # The layered style: a road's or a lawn's outline is a terrain edge,
-        # or the layer object there takes in a sliver of the next one.
-        left = int(stats["outline_edges_missing"])
-        report.add(
-            "terrain_follows_the_layer_outlines",
-            left == 0,
-            "every outline of a road, walkway or lawn is an edge of the terrain"
-            if left == 0
-            else f"{left} outline edges are not terrain edges; the faces there "
-            f"went to whichever layer their middle lies in",
-            severity="warning",
-        )
-    outlines = stats.get("outline_edges") or {}
-    followed = sum(int(outlines.get(name, 0)) for name in ("waterline", "road_edge", "building_edge"))
-    if expect_outlines:
-        report.add(
-            "terrain_follows_the_outlines",
-            followed > 0 or "fallback" not in stats,
-            (
-                f"{followed} edges along outlines ("
-                + ", ".join(f"{v} {k}" for k, v in outlines.items() if v)
-                + f"); {round(100 * float(stats.get('quad_share', 0)))}% of faces are quads"
-            )
-            if "fallback" not in stats
-            else f"the outlines could not be meshed, so the terrain is the plain grid: "
-            f"{stats['fallback']}",
-            severity="warning",
-        )
 
 
 def check_export(
@@ -1396,7 +1197,6 @@ __all__ = [
     "check_fbx_reimport",
     "check_harbour",
     "check_layered",
-    "check_roads",
     "check_terrain",
     "check_terrain_mesh",
     "write_report",

@@ -61,8 +61,7 @@ TILE_CACHE_LOCK = threading.Lock()
 
 # Cost model for the run-time estimate. Each stage costs a constant, plus a
 # rate per square kilometre, plus a rate per aerial megapixel. The numbers come
-# from measured runs over Utrecht: a 1 km area at 4096 px takes about 220 s
-# without previews and about 470 s with them.
+# from measured runs over Utrecht: a 1 km area at 4096 px takes about 220 s.
 #
 # These are only the starting point. `speed_factor` rescales the whole model
 # from the timings of previous runs, so the estimate adapts to the machine it is
@@ -74,8 +73,8 @@ STAGE_COSTS: dict[str, dict[str, float]] = {
     "surfaces":           {"c": 1.0, "a": 30.0, "m": 2.5},
     "usage":              {"c": 0.5, "a": 5.0,  "m": 0.0},
     "buildings":          {"c": 2.0, "a": 75.0, "m": 0.0},
-    # The terrain's edges following the outlines: 48 s over the built-up
-    # Bronbeek square kilometre, most of it noding the narrow gardens.
+    # The ground laid out in quads: 5.6 to 7.6 s over the 400 m golden
+    # squares, so 35 to 48 s a square kilometre.
     "terrain_mesh":       {"c": 1.0, "a": 48.0, "m": 0.0},
     # The canopy model was always fetched; finding trees in it rather than only
     # sampling it at the registered points costs about three seconds a square
@@ -94,10 +93,6 @@ STAGE_COSTS: dict[str, dict[str, float]] = {
     "facade":             {"c": 1.0, "a": 0.0,  "m": 0.0},
     "scene":              {"c": 0.3, "a": 0.0,  "m": 0.0},
     "blender":            {"c": 2.0, "a": 8.0,  "m": 0.0},
-    # Rendering three views costs more than every data stage together, and
-    # varies with what is in the scene rather than with area alone, so this is
-    # the loosest term in the model.
-    "preview":            {"c": 5.0, "a": 160.0, "m": 0.0},
     "validation":         {"c": 3.0, "a": 2.0,  "m": 0.3},
 }
 
@@ -142,7 +137,6 @@ def estimate_seconds(payload: dict, speed: float = 1.0) -> dict:
         "facade": True,
         "scene": True,
         "blender": True,
-        "preview": bool(payload.get("preview", True)),
         "validation": True,
     }
 
@@ -206,7 +200,6 @@ def measured_speed_factor() -> tuple[float, int]:
                 "furniture": drivers.get("furniture", True),
                 "barriers": drivers.get("barriers", True),
                 "usage": drivers.get("usage", True),
-                "preview": drivers.get("preview", False),
             }
         )["seconds"]
         if predicted > 0:
@@ -255,13 +248,6 @@ class Job:
             self.step = int(match.group(1))
             self.total_steps = int(match.group(2))
             self.stage = match.group(3)
-            return
-        # Previews run after the last numbered stage, and take longer than all
-        # of them together, so they get their own label rather than looking
-        # like a stall on validation.
-        if "preview.py via" in line:
-            self.stage = "rendering previews"
-            self.step = max(self.step, self.total_steps)
 
     def snapshot(self, offset: int) -> dict:
         with self.lock:
@@ -346,15 +332,13 @@ _OVERRIDES = {
     "clip_mode": ("buildings", "clip_mode", str),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
     "collision_thickness_m": ("barriers", "collision_thickness_m", float),
-    # The layered ground's layout: "quads" (the grid) or "ribcage".
-    "mesher": ("layered", "mesher", str),
 }
 
 
 def build_config(payload: dict) -> dict:
     """Turn the form payload into a pipeline config.
 
-    The form sends an area, a style, a detail level, the layers wanted and
+    The form sends an area, a detail level, the layers wanted and
     whether to add collision shapes. Everything else is the pipeline's default, which is
     the point: the settings that used to be sliders either follow from the
     detail level or have one right answer.
@@ -369,9 +353,8 @@ def build_config(payload: dict) -> dict:
             "xmax": float(bbox["xmax"]),
             "ymax": float(bbox["ymax"]),
         },
-        # Resolved by load_config against DETAIL_PRESETS and STYLE_PRESETS.
+        # Resolved by load_config against DETAIL_PRESETS.
         "detail": str(payload.get("detail", "standard")),
-        "style": str(payload.get("style", "layered")),
         "export": {
             # Physics proxies for a simulation. Off by default: they add to the
             # FBX and most people want a picture.
@@ -402,7 +385,7 @@ def build_config(payload: dict) -> dict:
     return config
 
 
-def run_job(job: Job, preview: bool) -> None:
+def run_job(job: Job) -> None:
     """Write the config and drive pipeline.py, streaming its output."""
     work_root = REPO_ROOT / "work" / job.name
     work_root.mkdir(parents=True, exist_ok=True)
@@ -410,8 +393,6 @@ def run_job(job: Job, preview: bool) -> None:
     config_path.write_text(json.dumps(job.config, indent=2), encoding="utf-8")
 
     command = [sys.executable, str(REPO_ROOT / "pipeline.py"), "--config", str(config_path)]
-    if preview:
-        command.append("--preview")
 
     job.log(f"$ {' '.join(command)}")
     job.status = "running"
@@ -483,14 +464,6 @@ def area_summary(name: str) -> dict | None:
                 }
             )
 
-    previews = []
-    preview_dir = out_dir / "preview"
-    if preview_dir.is_dir():
-        for path in sorted(preview_dir.glob("*.png")):
-            previews.append(
-                {"name": path.stem, "url": f"/output/{name}/preview/{path.name}"}
-            )
-
     return {
         "name": name,
         "modified": datetime.fromtimestamp(
@@ -499,7 +472,6 @@ def area_summary(name: str) -> dict | None:
         "metadata": metadata,
         "validation": validation,
         "files": files,
-        "previews": previews,
         "settings": area_settings(name),
         # Whether the 3D view can be opened, asked without starting anything:
         # "unavailable" is the one state where it cannot.
@@ -512,7 +484,8 @@ def area_settings(name: str) -> dict:
 
     The page's own runs leave their config in `work/<name>/ui_config.json`;
     a run started from the command line leaves only the scene, which still
-    names the style. Whatever is not known is left out.
+    says whether collision shapes were built. Whatever is not known is left
+    out.
     """
     work = REPO_ROOT / "work" / name
     settings: dict = {}
@@ -524,15 +497,11 @@ def area_settings(name: str) -> dict:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
-        for key in ("style", "detail"):
-            if isinstance(data.get(key), str):
-                settings.setdefault(key, data[key])
+        if isinstance(data.get("detail"), str):
+            settings.setdefault("detail", data["detail"])
         export = data.get("export")
         if isinstance(export, dict) and "collision" in export:
             settings.setdefault("collision", bool(export["collision"]))
-        layered = data.get("layered")
-        if isinstance(layered, dict) and isinstance(layered.get("mesher"), str):
-            settings.setdefault("mesher", layered["mesher"])
     return settings
 
 
@@ -1079,7 +1048,6 @@ class Handler(BaseHTTPRequestHandler):
                     "furniture": flag("furniture"),
                     "barriers": flag("barriers"),
                     "usage": flag("usage"),
-                    "preview": flag("preview"),
                 }
             except ValueError:
                 self.send_json({"error": "bad estimate request"}, status=400)
@@ -1129,7 +1097,7 @@ class Handler(BaseHTTPRequestHandler):
             register(job)
             threading.Thread(
                 target=run_job,
-                args=(job, bool(payload.get("preview", True))),
+                args=(job,),
                 daemon=True,
             ).start()
             self.send_json({"id": job.id, "name": job.name})

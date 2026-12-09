@@ -860,31 +860,6 @@ def generate_tree_texture(work_dir: Path, size_px: int = 512, seed: int = 7) -> 
     return path
 
 
-def generate_water_texture(work_dir: Path, size_px: int = 512, seed: int = 21) -> Path:
-    """A seamless canal-water tile: dark green-brown with a soft ripple."""
-    from PIL import Image
-
-    rng = np.random.default_rng(seed)
-    canvas = np.zeros((size_px, size_px, 3), dtype=np.float64)
-    canvas[:, :] = (58, 74, 68)
-
-    broad = _value_noise((size_px, size_px), cells=max(3, size_px // 128), rng=rng)
-    ripple = _value_noise((size_px, size_px), cells=max(8, size_px // 24), rng=rng)
-    glint = _value_noise((size_px, size_px), cells=max(16, size_px // 8), rng=rng)
-
-    canvas *= 1.0 + 0.22 * (broad - 0.5)[:, :, None] * 2.0
-    canvas *= 1.0 + 0.14 * (ripple - 0.5)[:, :, None] * 2.0
-    # A few brighter specks read as light catching the surface.
-    highlight = np.clip((glint - 0.78) * 4.0, 0, 1)[:, :, None]
-    canvas = canvas * (1 - highlight) + np.array([150, 168, 172]) * highlight
-
-    work_dir.mkdir(parents=True, exist_ok=True)
-    path = work_dir / "water.png"
-    Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB").save(path)
-    LOG.info("wrote %s (%dpx)", path.name, size_px)
-    return path
-
-
 def generate_structure_texture(
     work_dir: Path, size_px: int = 256, seed: int = 77
 ) -> Path:
@@ -1116,7 +1091,6 @@ __all__ = [
     "generate_rail_texture",
     "generate_structure_texture",
     "generate_tree_texture",
-    "generate_water_texture",
     "RELIEF_DEPTH",
     "STYLES",
     "FacadeStyle",

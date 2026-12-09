@@ -45,9 +45,6 @@ CLASS_FOOTPATH = 8
 CLASS_PARKING = 9
 CLASS_TRANSIT = 10
 CLASS_QUAY = 11
-# The vertical face of a kerb, and the skirt along the outer edge of the road
-# network. Never painted into the land-cover raster: it has no area from above.
-CLASS_KERB = 12
 
 CLASS_NAMES = {
     CLASS_NONE: "unclassified",
@@ -62,7 +59,6 @@ CLASS_NAMES = {
     CLASS_PARKING: "parking",
     CLASS_TRANSIT: "transit_lane",
     CLASS_QUAY: "quay",
-    CLASS_KERB: "kerb",
 }
 
 # BGT `functie` on a wegdeel, mapped to what the surface actually is. Matched
@@ -145,33 +141,16 @@ class RoadPart:
 @dataclass
 class SurfaceSet:
     water: list[WaterBody] = field(default_factory=list)
+    # The BGT road polygons, which the tree detector keeps off.
     roads: list[RoadPart] = field(default_factory=list)
-    # Filled once the terrain is known, since the road surface follows it.
-    road_tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
-    road_tri_class: np.ndarray = field(
-        default_factory=lambda: np.zeros(0, dtype=np.int32)
-    )
-    # BGT level per road triangle, so a check can tell a carriageway that
-    # should hug the ground from one riding a bridge deck.
-    # The deliberate lift the roads were given, so anything judging the drape
-    # can take it back off rather than counting it as error.
-    road_lift_m: float = 0.03
-    road_tri_level: np.ndarray = field(
-        default_factory=lambda: np.zeros(0, dtype=np.int32)
-    )
-    # The road network as faces: quads across every street, kerbs and all.
-    # `road_tris` is the same surface in triangles, for the checks.
-    road_mesh: object | None = None
     class_grid: np.ndarray | None = None  # (n, n) uint8 on the terrain grid
-    # (n, n) float, NaN off water: how far down the bed goes under each body.
-    water_bed: np.ndarray | None = None
     counts: dict[str, int] = field(default_factory=dict)
     stats_by_collection: dict[str, str] = field(default_factory=dict)
     # Every BGT road, verge, island and terrain polygon with the layer it is
-    # drawn as, for the modellers' style (`layered.GroundArea`).
+    # drawn as (`layered.GroundArea`).
     areas: list = field(default_factory=list)
     # The BGT's quay walls (scheiding kademuur), lines and polygons in RD, for
-    # the layered style's quay faces (`harbour`).
+    # the quay faces (`harbour`).
     quays: list = field(default_factory=list)
 
     @property
@@ -368,22 +347,14 @@ def build_surfaces(
     *,
     surfaces_cfg: dict,
     terrain,
-    deck_sampler=None,
-    network=None,
-    keep_areas: bool = False,
     level_raster=None,
 ) -> SurfaceSet:
-    """Fetch water and land cover, classify the terrain grid, build the roads.
+    """Fetch water, land cover and every polygon the ground is made of.
 
-    ``deck_sampler`` gives heights for road parts the BGT marks as being on a
-    bridge; without one they are draped on the ground like everything else.
-    ``network`` is the NWB road network the cross-sections are cut along; see
-    `roads`. Without it every road is still built, from centrelines drawn down
-    the middle of the road itself. `level_raster`, the surface model's file,
-    reads the water levels: it has the water's own returns, which the
-    bare-earth model filters out, keeping mostly the ships. ``keep_areas`` keeps every road, verge,
-    island and terrain polygon with the layer the modellers' style draws it as
-    (`SurfaceSet.areas`).
+    `level_raster`, the surface model's file, reads the water levels: it has
+    the water's own returns, which the bare-earth model filters out, keeping
+    mostly the ships. Every road, verge, island and terrain polygon is kept
+    with the layer the ground draws it as (`SurfaceSet.areas`).
     """
     import rasterio
 
@@ -391,7 +362,6 @@ def build_surfaces(
 
     result = SurfaceSet()
     n = terrain.n
-    grid_bounds = (bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
 
     with rasterio.open(terrain.geotiff_path) as dataset:
         raster = dataset.read(1).astype(np.float64)
@@ -495,12 +465,8 @@ def build_surfaces(
 
             # Rings gathered per class, so one collection can paint several.
             by_class: dict[int, list[list[np.ndarray]]] = {}
-            # The layered style draws no road mesh, but the outlines are
-            # still wanted: the tree detector keeps off roads and parking
-            # with them.
-            want_geometry = collection == "wegdeel" and (
-                bool(surfaces_cfg.get("road_geometry", True)) or keep_areas
-            )
+            # The tree detector keeps off roads and parking with these.
+            want_geometry = collection == "wegdeel"
             for feature in features:
                 properties = feature.get("properties") or {}
                 physical = str(properties.get("fysiek_voorkomen") or "")
@@ -565,60 +531,14 @@ def build_surfaces(
         # rasterize_rings works north-up; the terrain grid is south-up.
         result.class_grid = np.flipud(class_grid)
 
-    # Bed level per water body, on the terrain grid. It has to be per body:
-    # levels across one area span metres, so a single bed taken from the median
-    # would sit above the surface of the lowest canal and poke through it.
-    if result.water:
-        depth = float(surfaces_cfg["water_depth_m"])
-        bed = np.full((n, n), np.nan, dtype=np.float64)
-        for body in result.water:
-            mask = rasterize_rings([body.rings], grid_bounds, bed.shape)
-            level = body.level_nap - depth
-            bed[mask] = np.where(
-                np.isnan(bed[mask]), level, np.minimum(bed[mask], level)
-            )
-        result.water_bed = np.flipud(bed)
-
     if result.roads:
         result.counts["road_parts"] = len(result.roads)
-    if result.roads and bool(surfaces_cfg.get("road_geometry", True)):
-        from .roads import KERB_M, build_road_mesh
 
-        result.road_lift_m = float(surfaces_cfg.get("road_lift_m", 0.03))
-        mesh = build_road_mesh(
-            result.roads,
-            network,
-            # The surveyed ground, not the terrain as drawn: the terrain is
-            # pushed down under the roads afterwards, to fit them.
-            ground=terrain.sample,
-            lift_m=result.road_lift_m,
-            kerb_m=float(surfaces_cfg.get("kerb_m", KERB_M)),
-            # Already fetched above, and the only thing that knows where the
-            # surface of each body is.
-            water=result.water,
-            water_clearance_m=float(surfaces_cfg.get("road_water_clearance_m", 0.25)),
-            deck_sampler=deck_sampler,
-            uv_origin=bbox.center,
+    result.areas = _ground_areas(bbox, fetch_kwargs, result)
+    if result.water:
+        result.quays = _quay_walls(bbox, fetch_kwargs) + _jetty_shores(
+            bbox, fetch_kwargs, result.water
         )
-        result.road_mesh = mesh
-        tris, owner = mesh.triangles()
-        result.road_tris = tris
-        result.road_tri_class = mesh.face_class[owner].astype(np.int32)
-        result.road_tri_level = mesh.face_level[owner].astype(np.int32)
-        on_bridges = sum(1 for part in result.roads if part.level > 0)
-        if on_bridges:
-            result.counts["road_parts_on_bridges"] = on_bridges
-        result.counts["road_faces"] = int(mesh.stats.get("faces", 0))
-        result.counts["road_quad_share"] = float(mesh.stats.get("quad_share", 0.0))
-        result.counts["road_kerb_faces"] = int(mesh.stats.get("kerb_faces", 0))
-        result.counts["road_objects"] = len(mesh.object_names)
-
-    if keep_areas:
-        result.areas = _ground_areas(bbox, fetch_kwargs, result)
-        if result.water:
-            result.quays = _quay_walls(bbox, fetch_kwargs) + _jetty_shores(
-                bbox, fetch_kwargs, result.water
-            )
 
     # Outside the water block, and guarded: land cover and water are
     # independently switchable, so this ran on a None grid whenever water was
@@ -888,65 +808,8 @@ def triangulate_water(bodies: list[WaterBody]) -> tuple[np.ndarray, np.ndarray]:
 
 # How far above the ground a bridge carriageway may plausibly be. Past this the
 # surface model is reporting a building or a crane, not a deck.
-MIN_BRIDGE_CLEARANCE_M = 0.5
-MAX_BRIDGE_CLEARANCE_M = 40.0
-
-
-def _robust_deck_level(points, deck_sampler, ground) -> float | None:
-    """One deck height for a road part: the median of what plausibly is one."""
-    readings = np.asarray(deck_sampler(points[:, 0], points[:, 1]), dtype=np.float64)
-    clearance = readings - ground
-    usable = readings[
-        np.isfinite(readings)
-        & (clearance > MIN_BRIDGE_CLEARANCE_M)
-        & (clearance < MAX_BRIDGE_CLEARANCE_M)
-    ]
-    if len(usable) < max(3, len(readings) // 20):
-        return None
-    return float(np.median(usable))
-
-
-def _hold_above_water(points, z, water, clearance_m: float):
-    """Stop a path crossing a ditch from diving into it.
-
-    Lidar does not reflect off water, so the bare-earth grid has a hole over
-    every body and the gap filler interpolates across it. The result dips:
-    measured over a square kilometre of Gelderland the filled ground mid-water
-    sits 1.45 m below its own bank. A footpath draped on that follows it down
-    and disappears under the surface it is supposed to cross.
-
-    A path over water is a culvert or a little bridge, so it is held at the
-    body's own surface level plus a clearance. Not pinned to it -- a real
-    bridge rides higher, and anything already above the water is left alone.
-    """
-    if not water or clearance_m is None:
-        return z
-
-    out = np.asarray(z, dtype=np.float64).copy()
-    px, py = points[:, 0], points[:, 1]
-    for body in water:
-        inside = np.zeros(len(points), dtype=bool)
-        for ring in body.rings:
-            ring = np.asarray(ring, dtype=np.float64)[:, :2]
-            if len(ring) < 3:
-                continue
-            ax, ay = ring[:-1, 0], ring[:-1, 1]
-            bx, by = ring[1:, 0], ring[1:, 1]
-            for i in range(len(ax)):
-                if by[i] == ay[i]:
-                    continue
-                straddles = (ay[i] > py) != (by[i] > py)
-                inside ^= straddles & (
-                    px < (bx[i] - ax[i]) * (py - ay[i]) / (by[i] - ay[i]) + ax[i]
-                )
-        if inside.any():
-            floor = body.level_nap + clearance_m
-            out[inside] = np.maximum(out[inside], floor)
-    return out
-
-
 def save_surfaces(surfaces: SurfaceSet, bbox: BBox, work_dir: Path) -> Path:
-    """Write water outlines and the class grid for the Blender stage."""
+    """Write the water outlines and surfaces for the Blender stage."""
     work_dir.mkdir(parents=True, exist_ok=True)
     path = work_dir / "surfaces.npz"
 
@@ -978,20 +841,6 @@ def save_surfaces(surfaces: SurfaceSet, bbox: BBox, work_dir: Path) -> Path:
         water_ring_offsets=np.asarray(ring_offsets, dtype=np.int64),
         water_ring_body=np.asarray(ring_body, dtype=np.int32),
         water_levels=np.asarray(body_levels, dtype=np.float64),
-        # Roads leave as their own geometry, one object per street, so they
-        # can carry their own materials and sit on their own layer in Unity.
-        **(surfaces.road_mesh.to_npz_fields() if surfaces.road_mesh is not None else {}),
-        road_lift_m=surfaces.road_lift_m,
-        class_grid=(
-            surfaces.class_grid
-            if surfaces.class_grid is not None
-            else np.zeros((0, 0), dtype=np.uint8)
-        ),
-        water_bed=(
-            surfaces.water_bed
-            if surfaces.water_bed is not None
-            else np.zeros((0, 0), dtype=np.float64)
-        ),
         bbox=np.asarray(bbox.as_list(), dtype=np.float64),
     )
     LOG.info("wrote %s", path)
@@ -1038,7 +887,6 @@ __all__ = [
     "CLASS_CYCLE",
     "CLASS_FOOTPATH",
     "CLASS_GREEN",
-    "CLASS_KERB",
     "CLASS_NAMES",
     "CLASS_NONE",
     "CLASS_PARKING",

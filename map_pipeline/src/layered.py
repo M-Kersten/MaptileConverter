@@ -38,10 +38,8 @@ import numpy as np
 from .terrain_mesh import (
     GRID_SIZE,
     TerrainMesh,
-    TriangleLocator,
     _parts,
     _polygonal,
-    _recombine,
     _regions,
 )
 
@@ -264,10 +262,8 @@ def build_layered_ground(
     outline_m: float = 0.25,
     lift: dict[int, float] | None = None,
     walkway_raise_m: float = 0.13,
-    max_rounds: int = 60,
     water=(),
     ditch_depth_m: float = DITCH_DEPTH_M,
-    mesher: str = "quads",
     quays=(),
     square_m: float | None = None,
 ) -> LayeredGround:
@@ -281,14 +277,8 @@ def build_layered_ground(
 
     `square_m` is the size of the grid squares and the spacing of the
     stations along every outline (`layered_mesh.NEAR_CELL_M` if not given),
-    the same everywhere; a whole number of survey grid squares.
-
-    `mesher` "quads" lays the terrain out in quads (`layered_mesh`);
-    "ribcage" lays it out as the 3D team draws it: ribs across what is
-    narrow, a lattice turned to each space in what is wide, triangles at the
-    edges, and no grid (`ribcage_mesh`); "triangles" is the triangulation
-    refined until every grid node is within `tolerance_m`, which is also what
-    a failed quad or ribcage mesh falls back to.
+    the same everywhere; a whole number of survey grid squares. The terrain
+    is laid out in quads (`layered_mesh`).
     """
     import shapely
 
@@ -343,65 +333,25 @@ def build_layered_ground(
     grid_xy = np.column_stack([gx.ravel(), gy.ravel()])
     grid_z = np.asarray(terrain.measured if terrain.measured is not None else terrain.heights,
                         dtype=np.float64).ravel()
-    missing, rounds = 0, 0
-    mesh_stats: dict = {}
-    face_part = None
-    built = None
-    if mesher in ("quads", "ribcage"):
-        from .layered_mesh import quad_terrain
-        from .ribcage_mesh import ribcage_terrain
+    from .layered_mesh import quad_terrain
 
-        generate = ribcage_terrain if mesher == "ribcage" else quad_terrain
-        t = time.time()
-        try:
-            built = generate(
-                terrain, pieces, bodies, codes_wet=WATER_CODE,
-                depth_m=float(ditch_depth_m), tolerance_m=float(tolerance_m),
-                # Roads get rows wide enough to ladder straight across;
-                # yards, forecourts and footpaths the grid's.
-                paved_codes={
-                    _code(MOTORWAY, "Asfalt"), _code(ROAD, "Asfalt"),
-                    _code(ROAD, "Bakstenen"), _code(ROAD, "Fietspad"),
-                },
-                narrow_codes={_code(WALKWAY, "Beton_Geel"), _code(ROAD, "Verharding")},
-                quays=quays,
-                **({"near_m": float(square_m)} if square_m else {}),
-            )
-        except Exception as exc:  # noqa: BLE001 - the triangulation always works
-            LOG.warning(
-                "layered ground: the %s terrain could not be built (%s); "
-                "using the triangulation", mesher, exc,
-            )
-            mesh_stats["quad_failure"] = str(exc)[:200]
-        timings["terrain_s"] = round(time.time() - t, 1)
-    if built is not None:
-        vertices_rd, sizes, loops, codes, face_part, quad_stats = built
-        mesh_stats.update(quad_stats)
-        points = vertices_rd[:, :2] - [ox, oy]
-        z = vertices_rd[:, 2].copy()
-    else:
-        # ---- a triangulation refined until it fits the survey -------------
-        t = time.time()
-        points, segments = _constraints(pieces)
-
-        def heights_at(xy):
-            return np.asarray(terrain.sample(xy[:, 0] + ox, xy[:, 1] + oy), dtype=np.float64)
-
-        points, z, tris, missing, rounds = _fit(
-            points, segments, heights_at, grid_xy, grid_z,
-            tolerance_m=float(tolerance_m), bounds=(0.0, 0.0, width, height),
-            max_rounds=max_rounds,
-        )
-        timings["terrain_s"] = round(time.time() - t, 1)
-
-        # ---- faces: each triangle takes the region it lies in -------------
-        t = time.time()
-        tri_code = _classify_triangles(points, tris, pieces)
-        faces, codes = _faces(points, tris, tri_code)
-        timings["faces_s"] = round(time.time() - t, 1)
-        mesh_stats["mesher"] = "triangles"
-        sizes = np.array([len(f) for f in faces], dtype=np.int64)
-        loops = np.concatenate(faces).astype(np.int64) if faces else np.zeros(0, np.int64)
+    t = time.time()
+    points_rd, sizes, loops, codes, face_part, mesh_stats = quad_terrain(
+        terrain, pieces, bodies, codes_wet=WATER_CODE,
+        depth_m=float(ditch_depth_m), tolerance_m=float(tolerance_m),
+        # Roads get rows wide enough to ladder straight across;
+        # yards, forecourts and footpaths the grid's.
+        paved_codes={
+            _code(MOTORWAY, "Asfalt"), _code(ROAD, "Asfalt"),
+            _code(ROAD, "Bakstenen"), _code(ROAD, "Fietspad"),
+        },
+        narrow_codes={_code(WALKWAY, "Beton_Geel"), _code(ROAD, "Verharding")},
+        quays=quays,
+        **({"near_m": float(square_m)} if square_m else {}),
+    )
+    timings["terrain_s"] = round(time.time() - t, 1)
+    points = points_rd[:, :2] - [ox, oy]
+    z = points_rd[:, 2].copy()
     face_layer, face_material = _split_code(codes)
     face_material = np.where(face_layer == TERRAIN, -1, face_material)
 
@@ -413,10 +363,7 @@ def build_layered_ground(
         face_sizes=sizes.astype(np.int32),
         face_loops=loops,
         face_kind=face_layer.astype(np.int8),
-        face_part=(
-            np.zeros(len(sizes), dtype=np.int8) if face_part is None
-            else np.asarray(face_part, dtype=np.int8)
-        ),
+        face_part=np.asarray(face_part, dtype=np.int8),
         vertex_on=vertex_on,
         edges=edges,
         edge_on=edge_on,
@@ -448,8 +395,6 @@ def build_layered_ground(
         "tolerance_m": float(tolerance_m),
         "grid_error_max_m": round(float(error.max()), 3) if len(error) else 0.0,
         "grid_error_p95_m": round(float(np.percentile(error, 95)), 3) if len(error) else 0.0,
-        "refinement_rounds": int(rounds),
-        "outline_edges_missing": int(missing),
         "walkway_hairpins_removed": int(hairpins),
         "water_bodies": int(len(bodies)),
         **mesh_stats,
@@ -469,12 +414,6 @@ def build_layered_ground(
         stats["grid_error_max_m"], stats["grid_error_p95_m"], len(names),
         ", ".join(f"{v} {k}" for k, v in stats["faces_by_layer"].items() if v),
     )
-    if missing:
-        LOG.warning(
-            "layered ground: %d outline edges could not be kept as terrain edges; "
-            "the faces there were given to whichever layer their middle lies in",
-            missing,
-        )
     return LayeredGround(
         mesh=mesh,
         face_material=face_material.astype(np.int64),
@@ -671,282 +610,6 @@ def _without_hairpins(pieces, limit_deg: float = HAIRPIN_DEG):
                 pieces[i] = (polygon, pieces[best][1])
                 removed += 1
     return pieces, removed
-
-
-def _constraints(pieces):
-    """Every outline vertex once, and every outline edge once, as index pairs."""
-    coords = []
-    segments = []
-    offset = 0
-    for polygon, _ in pieces:
-        for ring in [polygon.exterior, *polygon.interiors]:
-            c = np.asarray(ring.coords)[:-1, :2]
-            if len(c) < 3:
-                continue
-            idx = np.arange(len(c)) + offset
-            coords.append(c)
-            segments.append(np.column_stack([idx, np.roll(idx, -1)]))
-            offset += len(c)
-    if not coords:
-        return np.zeros((0, 2)), np.zeros((0, 2), dtype=np.int64)
-    coords = np.vstack(coords)
-    keys = np.rint(coords / GRID_SIZE).astype(np.int64)
-    unique, inverse = np.unique(keys, axis=0, return_inverse=True)
-    inverse = inverse.ravel()
-    points = unique.astype(np.float64) * GRID_SIZE
-    segs = inverse[np.vstack(segments)]
-    segs = np.sort(segs, axis=1)
-    segs = segs[segs[:, 0] != segs[:, 1]]
-    segs = np.unique(segs, axis=0)
-    return points, segs
-
-
-def _delaunay(points: np.ndarray) -> np.ndarray:
-    """Delaunay triangles over `points`, as ``(T, 3)`` counter-clockwise ids."""
-    import shapely
-
-    keys = np.rint(points / GRID_SIZE).astype(np.int64)
-    order = np.lexsort((keys[:, 1], keys[:, 0]))
-    sorted_keys = keys[order]
-    triangles = shapely.delaunay_triangles(shapely.multipoints(points))
-    parts = shapely.get_parts(triangles)
-    if not len(parts):
-        return np.zeros((0, 3), dtype=np.int64)
-    coords = shapely.get_coordinates(parts).reshape(len(parts), 4, 2)[:, :3]
-    flat = np.rint(coords.reshape(-1, 2) / GRID_SIZE).astype(np.int64)
-    # Each corner back to the point it came from.
-    at = np.searchsorted(sorted_keys[:, 0] * (1 << 32) + sorted_keys[:, 1],
-                         flat[:, 0] * (1 << 32) + flat[:, 1])
-    at = np.clip(at, 0, len(order) - 1)
-    ids = order[at].reshape(-1, 3)
-    cross = _cross(points, ids)
-    ids = np.where((cross < 0)[:, None], ids[:, ::-1], ids)
-    return _without_flat(points, ids)
-
-
-def _cross(points, tris):
-    a, b, c = points[tris[:, 0]], points[tris[:, 1]], points[tris[:, 2]]
-    return (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
-
-
-def _without_flat(points, tris, eps: float = 1e-9):
-    """Each zero-area triangle replaced by splitting its neighbour.
-
-    The triangulator returns one wherever three outline points lie on a line
-    -- an edge and the middle added to keep it. Dropping it leaves that middle
-    on one side of the outline and not the other: a crack. The triangle
-    across its long edge is split at the middle instead.
-    """
-    for _ in range(100):
-        flat = np.flatnonzero(np.abs(_cross(points, tris)) <= eps)
-        if not len(flat):
-            return tris
-        edges: dict[tuple[int, int], list[int]] = {}
-        for t, (p, q, r) in enumerate(tris.tolist()):
-            for u, w in ((p, q), (q, r), (r, p)):
-                edges.setdefault((min(u, w), max(u, w)), []).append(t)
-        gone: set[int] = set()
-        added = []
-        for f in flat.tolist():
-            if f in gone:
-                continue
-            t = tris[f]
-            corners = points[t]
-            lengths = [
-                float(np.hypot(*(corners[(i + 1) % 3] - corners[(i + 2) % 3])))
-                for i in range(3)
-            ]
-            i = int(np.argmax(lengths))
-            middle, a, b = int(t[i]), int(t[(i + 1) % 3]), int(t[(i + 2) % 3])
-            gone.add(f)
-            across = [n for n in edges.get((min(a, b), max(a, b)), []) if n != f and n not in gone]
-            if not across:
-                continue  # on the edge of the area: nothing on the other side
-            n = across[0]
-            gone.add(n)
-            ring = [int(v) for v in tris[n]]
-            j = next(k for k in range(3) if {ring[k], ring[(k + 1) % 3]} == {a, b})
-            u, w, c = ring[j], ring[(j + 1) % 3], ring[(j + 2) % 3]
-            added += [(u, middle, c), (middle, w, c)]
-        keep = np.array([t not in gone for t in range(len(tris))], dtype=bool)
-        tris = np.vstack([tris[keep], np.array(added, dtype=np.int64).reshape(-1, 3)])
-    return tris[np.abs(_cross(points, tris)) > eps]
-
-
-def _edge_keys(tris: np.ndarray, n: int) -> np.ndarray:
-    e = np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
-    e = np.sort(e, axis=1)
-    return np.unique(e[:, 0] * n + e[:, 1])
-
-
-def _conform(points, z, segments, heights_at, max_splits: int = 30):
-    """Triangulate, splitting every outline edge the triangulation missed.
-
-    A Delaunay triangulation of the outline points takes most outline edges
-    as its own; where it cuts across one, adding the edge's middle makes it
-    take the halves. Returns the triangles and how many edges were still
-    missing when it gave up.
-    """
-    for _ in range(max_splits):
-        tris = _delaunay(points)
-        n = len(points)
-        have = _edge_keys(tris, n)
-        keys = segments[:, 0] * n + segments[:, 1]
-        missing = ~np.isin(keys, have)
-        if not missing.any():
-            return points, z, segments, tris, 0
-        bad = segments[missing]
-        middle = np.rint(0.5 * (points[bad[:, 0]] + points[bad[:, 1]]) / GRID_SIZE) * GRID_SIZE
-        # An edge too short to split is as good as it gets.
-        new_keys = np.rint(middle / GRID_SIZE).astype(np.int64)
-        old_keys = np.rint(points / GRID_SIZE).astype(np.int64)
-        fresh = ~_rows_in(new_keys, old_keys)
-        if not fresh.any():
-            return points, z, segments, tris, int(missing.sum())
-        bad, middle = bad[fresh], middle[fresh]
-        middle_z = heights_at(middle)
-        ids = np.arange(len(points), len(points) + len(middle))
-        points = np.vstack([points, middle])
-        z = np.concatenate([z, middle_z])
-        keep = segments[~missing]
-        unsplit = segments[missing][~fresh]
-        halves = np.vstack([np.column_stack([bad[:, 0], ids]), np.column_stack([ids, bad[:, 1]])])
-        segments = np.unique(np.sort(np.vstack([keep, unsplit, halves]), axis=1), axis=0)
-    tris = _delaunay(points)
-    n = len(points)
-    missing = ~np.isin(segments[:, 0] * n + segments[:, 1], _edge_keys(tris, n))
-    return points, z, segments, tris, int(missing.sum())
-
-
-def _rows_in(rows: np.ndarray, table: np.ndarray) -> np.ndarray:
-    a = rows[:, 0] * (1 << 32) + rows[:, 1]
-    b = np.sort(table[:, 0] * (1 << 32) + table[:, 1])
-    at = np.clip(np.searchsorted(b, a), 0, max(len(b) - 1, 0))
-    return (b[at] == a) if len(b) else np.zeros(len(a), dtype=bool)
-
-
-def _fit(points, segments, heights_at, grid_xy, grid_z, *, tolerance_m, bounds, max_rounds):
-    """Add the worst surveyed point of every triangle off by more than the
-    tolerance, until none is; the outlines kept as edges throughout."""
-    import shapely
-
-    z = heights_at(points) if len(points) else np.zeros(0)
-    finite = np.isfinite(grid_z)
-    grid_xy, grid_z = grid_xy[finite], grid_z[finite]
-    grid_keys = np.rint(grid_xy / GRID_SIZE).astype(np.int64)
-    rounds = 0
-    missing = 0
-    tris = np.zeros((0, 3), dtype=np.int64)
-    for rounds in range(1, max_rounds + 1):
-        points, z, segments, tris, missing = _conform(points, z, segments, heights_at)
-        locator = TriangleLocator(points, tris, cell=8.0, bounds=bounds)
-        tri, weights = locator.locate(grid_xy[:, 0], grid_xy[:, 1])
-        found = tri >= 0
-        drawn = np.full(len(grid_z), np.nan)
-        drawn[found] = (weights[found] * z[tris[tri[found]]]).sum(axis=1)
-        error = np.where(found, np.abs(drawn - grid_z), 0.0)
-        over = np.flatnonzero(error > tolerance_m)
-        if not len(over):
-            break
-        # The worst node of each triangle over the tolerance.
-        order = over[np.lexsort((-error[over], tri[over]))]
-        first = np.ones(len(order), dtype=bool)
-        first[1:] = tri[order][1:] != tri[order][:-1]
-        pick = order[first]
-        pick = pick[~_rows_in(grid_keys[pick], np.rint(points / GRID_SIZE).astype(np.int64))]
-        if not len(pick):
-            break
-        new_xy = grid_xy[pick]
-        new_z = grid_z[pick]
-        # Nothing within a few centimetres of a vertex already there: it would
-        # only make a sliver. The triangle is refined elsewhere next round.
-        near_vertex, _ = shapely.STRtree(shapely.points(points)).query(
-            shapely.points(new_xy), predicate="dwithin", distance=0.05
-        )
-        keep_new = np.ones(len(new_xy), dtype=bool)
-        keep_new[near_vertex] = False
-        if not keep_new.any():
-            break
-        new_xy, new_z = new_xy[keep_new], new_z[keep_new]
-        keep_new = np.ones(len(new_xy), dtype=bool)
-        if len(segments):
-            # A node on an outline splits that outline: a vertex beside an
-            # edge it nearly touches makes a sliver no face can be made of.
-            lines = shapely.linestrings(
-                np.stack([points[segments[:, 0]], points[segments[:, 1]]], axis=1)
-            )
-            tree = shapely.STRtree(lines)
-            hit_point, hit_line = tree.query(
-                shapely.points(new_xy), predicate="dwithin", distance=0.02
-            )
-            if len(hit_point):
-                keep_seg = np.ones(len(segments), dtype=bool)
-                taken_points: set[int] = set()
-                halves = []
-                for p, line in zip(hit_point.tolist(), hit_line.tolist()):
-                    keep_new[p] = False
-                    if not keep_seg[line] or p in taken_points:
-                        continue  # one split per edge per round; the rest wait
-                    taken_points.add(p)
-                    keep_seg[line] = False
-                    halves.append((p, int(segments[line, 0]), int(segments[line, 1])))
-                split_xy = np.array([new_xy[p] for p, _, _ in halves]).reshape(-1, 2)
-                split_z = np.array([new_z[p] for p, _, _ in halves])
-                ids = len(points) + np.arange(len(halves))
-                pairs = [(a, i) for (_, a, _), i in zip(halves, ids)]
-                pairs += [(i, b) for (_, _, b), i in zip(halves, ids)]
-                segments = segments[keep_seg]
-                if pairs:
-                    segments = np.unique(
-                        np.sort(np.vstack([segments, np.array(pairs, dtype=np.int64)]), axis=1),
-                        axis=0,
-                    )
-                points = np.vstack([points, split_xy])
-                z = np.concatenate([z, split_z])
-        points = np.vstack([points, new_xy[keep_new]])
-        z = np.concatenate([z, new_z[keep_new]])
-    else:
-        points, z, segments, tris, missing = _conform(points, z, segments, heights_at)
-    return points, z, tris, missing, rounds
-
-
-def _classify_triangles(points, tris, pieces) -> np.ndarray:
-    """The region code each triangle's middle lies in; 0 where none."""
-    import shapely
-
-    if not len(tris):
-        return np.zeros(0, dtype=np.int64)
-    centres = shapely.points(points[tris].mean(axis=1))
-    geoms = np.array([p for p, _ in pieces], dtype=object)
-    codes = np.array([k for _, k in pieces], dtype=np.int64)
-    tree = shapely.STRtree(geoms)
-    which, region = tree.query(centres, predicate="intersects")
-    out = np.zeros(len(tris), dtype=np.int64)
-    first = np.unique(which, return_index=True)[1]
-    out[which[first]] = codes[region[first]]
-    return out
-
-
-def _faces(points, tris, tri_code):
-    """Triangles paired into quads within each region, as vertex-id loops.
-
-    Each quad starts at an end of the edge its two triangles shared, so its
-    first-to-third diagonal is that edge: split as Blender draws a quad and
-    as the export cuts it, a quad is the two triangles the fit measured.
-    """
-    keys = np.rint(points / GRID_SIZE).astype(np.int64)
-    lookup = {(int(a), int(b)): i for i, (a, b) in enumerate(keys)}
-    faces, codes = [], []
-    for code in np.unique(tri_code):
-        members = tris[tri_code == code]
-        quads, singles = _recombine(points[members])
-        # _recombine gives (c, a, d, b) for triangles (a, b, c) and (b, a, d).
-        quads = [np.roll(q, -1, axis=0) for q in quads]
-        for corners in quads + list(singles):
-            k = np.rint(np.asarray(corners) / GRID_SIZE).astype(np.int64)
-            faces.append(np.array([lookup[(int(a), int(b))] for a, b in k], dtype=np.int64))
-            codes.append(int(code))
-    return faces, np.array(codes, dtype=np.int64)
 
 
 def _layer_outlines(loops, sizes, face_layer, n_vertices):

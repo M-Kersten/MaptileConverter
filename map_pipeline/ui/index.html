@@ -164,7 +164,6 @@
 
   .run { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; padding: 20px 24px;
          background: var(--bg-200); border: 1px solid var(--line); border-radius: var(--radius-lg); }
-  .run img, .run .noimg { width: 192px; height: 108px; object-fit: cover; border-radius: var(--radius-md); flex: none; background: var(--bg-000); }
   .run .body { flex: 1 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
   .run .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
   .run h2 { font-size: 20px; line-height: 26px; }
@@ -182,17 +181,6 @@
   .grid { margin: 0; padding: 0; list-style: none; display: grid; gap: 24px;
           grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
   .card { display: flex; flex-direction: column; background: var(--bg-300); border-radius: var(--radius-lg); overflow: hidden; }
-  .card .shot { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--bg-000); }
-  /* The picture opens the model in 3D; the chip says so before the click. */
-  .shotbtn { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit;
-             font: inherit; cursor: pointer; text-align: left; }
-  .shotbtn .chip { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px;
-                   padding: 4px 10px; border-radius: 999px; background: var(--glass-deep); color: var(--text-primary);
-                   font-size: 13px; line-height: 18px; font-weight: 700; box-shadow: 0 0 0 1px var(--line); }
-  .shotbtn .chip svg { width: 16px; height: 16px; }
-  .shotbtn:hover .chip, .shotbtn:focus-visible .chip { background: var(--signal); box-shadow: var(--shadow-signal-glow); }
-  .shotbtn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .card .noimg { display: grid; place-items: center; color: var(--text-muted); font-size: 14px; }
   .card .body { display: flex; flex-direction: column; gap: 6px; padding: 16px; flex: 1 1 auto; }
   .card h3 { font-size: 20px; line-height: 26px; overflow-wrap: anywhere; }
   .card .checks { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; }
@@ -348,8 +336,6 @@
   .dhead h2 { font-family: var(--font-heading); font-size: 24px; line-height: 32px; overflow-wrap: anywhere; }
   .dbody { padding: 24px; display: flex; flex-direction: column; gap: 20px; }
   .dbody h3 { font-size: 16px; line-height: 20px; letter-spacing: .04em; text-transform: uppercase; color: var(--signal-bright); }
-  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-  .shots img { width: 100%; border-radius: var(--radius-md); display: block; }
   .files { display: flex; flex-direction: column; }
   .files div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line);
                font-size: 15px; line-height: 20px; }
@@ -400,8 +386,6 @@
     </div>
 
     <section class="run" id="runCard" aria-label="Bouwen" hidden>
-      <img id="runThumb" alt="" hidden>
-      <div class="noimg" id="runNoThumb"></div>
       <div class="body">
         <div class="title">
           <h2 id="runName">&hellip;</h2>
@@ -434,11 +418,6 @@
     </section>
 
     <div class="bar">
-      <div class="seg" role="radiogroup" aria-label="Filter op stijl" id="modelStyleFilter">
-        <label><input type="radio" name="modelStyle" value="all" checked><span>Alle</span></label>
-        <label><input type="radio" name="modelStyle" value="layered"><span>Gelaagd</span></label>
-        <label><input type="radio" name="modelStyle" value="survey"><span>Inmeting</span></label>
-      </div>
       <span class="muted small">Nieuwste eerst</span>
     </div>
 
@@ -508,12 +487,6 @@
 
     <span class="overline" style="margin-top:8px">Uitvoer</span>
     <div class="optrow">
-      <input type="checkbox" class="switch" id="preview" checked>
-      <label for="preview">Voorbeeldbeelden renderen</label>
-      <span class="help" tabindex="0" role="button" aria-label="Over voorbeeldbeelden"
-        data-tip="Rendert aan het eind een paar beelden van het model, zodat je ziet wat je kreeg zonder iets te openen. Ze verschijnen ook als plaatje bij het model in je overzicht. Kost aan het eind wat extra tijd.">?</span>
-    </div>
-    <div class="optrow">
       <input type="checkbox" class="switch" id="collision">
       <label for="collision">Botsvormen voor fysica</label>
       <span class="help" tabindex="0" role="button" aria-label="Over botsvormen"
@@ -547,26 +520,6 @@
           <input id="size" type="number" value="1000" min="200" max="4000" step="50" aria-label="Breedte in meters">
           <span class="unit">m</span>
           <button id="sizeUp" aria-label="Breder">+</button>
-        </div>
-      </div>
-      <div>
-        <div class="flabel" data-explains="style">Stijl
-          <span class="help" tabindex="0" role="button" aria-label="Over de stijl"
-            data-tip="Hoe de grond gemaakt wordt. <b>Gelaagd</b> is hoe onze modelleurs een gebied met de hand bouwen: een grof terrein met de wegen, stoepen en gazons als losse objecten erop, elk apart te selecteren en te materialiseren. Stoepen krijgen stoepranden (Blender 5); water ligt vlak in uitgegraven sloten en havens, met kades, steigers en leuningen. <b>Inmeting</b> houdt de grond zoals gemeten, met watervlakken en de wegen als eigen meshes.">?</span>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="Stijl" id="style">
-          <label><input type="radio" name="style" value="layered" checked><span>Gelaagd</span></label>
-          <label><input type="radio" name="style" value="survey"><span>Inmeting</span></label>
-        </div>
-      </div>
-      <div id="mesherField">
-        <div class="flabel" data-explains="mesher">Grondindeling
-          <span class="help" tabindex="0" role="button" aria-label="Over de grondindeling"
-            data-tip="Hoe de gelaagde grond in vlakken wordt verdeeld. <b>Raster</b>: rijen langs elke rand en één raster van vierkanten overal, gedraaid naar de straten. <b>Ribbenkast</b>: zoals het 3D-team het tekent, zonder raster: ribben dwars over wat smal is, grote vlakken gedraaid naar elke ruimte in wat breed is, en driehoeken alleen aan de randen. Ongeveer de helft van de vlakken.">?</span>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="Grondindeling" id="mesher">
-          <label><input type="radio" name="mesher" value="quads" checked><span>Raster</span></label>
-          <label><input type="radio" name="mesher" value="ribcage"><span>Ribbenkast</span></label>
         </div>
       </div>
       <div>
@@ -712,8 +665,8 @@
   </div>
   <div class="dbody next">
     <p>Kies een vierkant ergens in Nederland. Dit haalt de officiële open data ervoor op, de gebouwen, de hoogte van de grond, de wegen en de luchtfoto, en bouwt er een <b>model.blend</b> van om te bewerken en een <b>model.fbx</b> voor Unity. Alles komt op ware grootte in meters, op zijn echte hoogte boven NAP.</p>
-    <p>Een map <code>output/&lt;naam&gt;/</code> met: <code>model.blend</code>, het model voor Blender, elke laag een eigen collectie en één object per gebouw en boom; <code>model.fbx</code>, hetzelfde model voor Unity; <code>maptile_tools.py</code>, Blender-gereedschap dat de grond onder de wegen houdt als je ze bewerkt; <code>aerial.png</code> en de gevelbeelden; <code>metadata.json</code>, waar het in de wereld ligt; en <code>ATTRIBUTION.txt</code>, de bronvermelding. Houd die bij het model als je het doorgeeft.</p>
-    <p><b>Blender:</b> open <code>model.blend</code>. Installeer <code>maptile_tools.py</code> eenmalig als add-on (Edit &rarr; Preferences &rarr; Add-ons &rarr; Install from Disk); het tabblad <i>Maptile</i> staat dan in de zijbalk (N). In de gelaagde stijl volgen wegen, stoepen en gazons het terrein vanzelf, en is de stoeprand van elke stoep zijn <i>CurbGenerator</i>-modifier. Gebruik Blender 5 voor de stoepranden. In de inmetingsstijl druk je na het verplaatsen van een weg op <i>Fit terrain under roads</i>.</p>
+    <p>Een map <code>output/&lt;naam&gt;/</code> met: <code>model.blend</code>, het model voor Blender, elke laag een eigen collectie en één object per gebouw en boom; <code>model.fbx</code>, hetzelfde model voor Unity; <code>maptile_tools.py</code>, Blender-gereedschap om het model te bewerken en opnieuw te exporteren; <code>aerial.png</code> en de gevelbeelden; <code>metadata.json</code>, waar het in de wereld ligt; en <code>ATTRIBUTION.txt</code>, de bronvermelding. Houd die bij het model als je het doorgeeft.</p>
+    <p><b>Blender:</b> open <code>model.blend</code>. Installeer <code>maptile_tools.py</code> eenmalig als add-on (Edit &rarr; Preferences &rarr; Add-ons &rarr; Install from Disk); het tabblad <i>Maptile</i> staat dan in de zijbalk (N). Wegen, stoepen en gazons zijn stukken van het terrein en volgen het vanzelf, en de stoeprand van elke stoep is zijn <i>CurbGenerator</i>-modifier. Gebruik Blender 5 voor de stoepranden.</p>
     <p><b>In de browser:</b> elk gebouwd model opent hier ook in 3D, met <i>In 3D</i> op zijn kaart onder Modellen. Klik op een gebouw, boom of weg en je ziet wat het is en waar het ligt, in RD en NAP. Zet lagen uit om te zien wat eronder ligt. Bewaar je het model in Blender na een bewerking, dan toont de 3D-weergave de nieuwe versie zodra je hem opnieuw opent.</p>
     <p><b>Unity:</b> sleep de map naar Assets. Zet op de FBX <i>Scale Factor</i> op 1, laat <i>Convert Units</i> aan en vink <i>Bake Axis Conversion</i> aan, zodat niets gedraaid binnenkomt.</p>
     <p>Het midden van het vierkant is de oorsprong, dus het model ligt om 0,0 heen. Hoogte is gemeten vanaf NAP, net als op elke Nederlandse kaart.</p>
@@ -1136,7 +1089,7 @@ $("layers").addEventListener("scroll", () => { if (tipOwner) hideTip(); });
 window.addEventListener("resize", () => { if (tipOwner) hideTip(); });
 
 /* ---------------------------------------------------------------------------
-   Detail and style.
+   Detail.
 
    Detail is expressed as ground resolution, not as a pixel count, so a level
    means the same thing whatever the area size. Pixel and vertex counts are
@@ -1158,19 +1111,6 @@ const DETAIL_PLAIN = {
 };
 const DETAIL_NAME = { draft: "Concept", standard: "Standaard", high: "Hoog" };
 
-/* What each style does to the sources. Must match STYLE_PRESETS and
-   STYLE_LOCKED in src/config.py: "locked" sources cannot be used in the
-   style at all, "unticked" ones start off and may be turned on. */
-const STYLE = {
-  layered: { locked: [], unticked: [] },
-  survey:  { locked: [], unticked: [] }
-};
-const STYLE_PLAIN = {
-  layered: "Grof terrein met wegen, stoepen en gazons als losse objecten erop, zoals onze modelleurs bouwen.",
-  survey: "De grond zoals gemeten, met de wegen als eigen meshes en watervlakken."
-};
-const STYLE_NAME = { layered: "Gelaagd", survey: "Inmeting" };
-
 /* The layer names the page shows. The server's own labels are English and
    stay in the hover text; a source the page does not know keeps its label. */
 const SOURCE_NAME = {
@@ -1185,11 +1125,7 @@ const setRadio = (name, value) => {
   const box = document.querySelector(`input[name="${name}"][value="${value}"]`);
   if (box) box.checked = true;
 };
-function styleValue() { return radioValue("style") || "layered"; }
-function mesherValue() { return radioValue("mesher") || "quads"; }
-const MESHER_NAME = { quads: "Raster", ribcage: "Ribbenkast" };
 function detailValue() { return radioValue("detail") || "standard"; }
-function currentStyle() { return STYLE[styleValue()] || STYLE.layered; }
 
 function quality() {
   const side = sel.size;
@@ -1197,30 +1133,20 @@ function quality() {
   // A multiple of 4 px: the mosaic splits the photo into tiles and whole
   // numbers keep every tile boundary on an exact pixel.
   const sizePx = Math.max(256, Math.round(side / (d.aerial_cm / 100) / 4) * 4);
-  const perSide = Math.ceil(side / d.grid_m) + 1;
-  return {
-    detail: detailValue(), cm: d.aerial_cm, grid: d.grid_m, sizePx,
-    facadePx: d.facade_px, vertices: perSide * perSide
-  };
+  return { detail: detailValue(), cm: d.aerial_cm, sizePx, facadePx: d.facade_px };
 }
 
 function updateQuality() {
   const q = quality();
-  const layered = styleValue() === "layered";
   $("choiceNote").textContent =
-    `Foto ${q.cm} cm/px (${q.sizePx} px) · ` +
-    (layered ? "grond binnen 0,5 m van de inmeting" : `grond elke ${q.grid} m`) +
+    `Foto ${q.cm} cm/px (${q.sizePx} px) · grond binnen 0,5 m van de inmeting` +
     ` · gevels ${q.facadePx} px`;
-  $("choiceNote").title =
-    `${STYLE_NAME[styleValue()]}: ${STYLE_PLAIN[styleValue()] || ""}\n` +
-    `${DETAIL_NAME[q.detail]}: ${DETAIL_PLAIN[q.detail] || ""}`;
+  $("choiceNote").title = `${DETAIL_NAME[q.detail]}: ${DETAIL_PLAIN[q.detail] || ""}`;
   const notes = [];
   if (q.sizePx > UNITY_MAX_TEXTURE)
     notes.push(`Voor Unity? De foto is groter dan Unity importeert (${UNITY_MAX_TEXTURE} px) en wordt verkleind. Een kleiner gebied houdt dit detail.`);
   else if (q.sizePx > 2048)
     notes.push("Voor Unity? Zet Max Size op de luchtfoto hoger dan 2048 px, anders verkleint Unity hem.");
-  if (!layered && q.vertices > 1.5e6)
-    notes.push(`Dat is ${(q.vertices / 1e6).toFixed(1).replace(".", ",")} miljoen grondpunten. Het opent, maar reken op een trage import.`);
   $("qualityNote").textContent = notes.join(" ");
 }
 
@@ -1228,26 +1154,6 @@ for (const box of document.querySelectorAll('input[name="detail"]')) {
   box.addEventListener("change", () => { updateQuality(); refreshEstimate(); });
 }
 $("name").addEventListener("input", () => { updateAreaPlain(); render(); });
-
-/* Switching style: a source the style starts without is turned off, once,
-   and on again on the way back unless the user has touched it since. */
-const styleUnticked = new Set();
-function applyStyle() {
-  const style = currentStyle();
-  for (const id of styleUnticked) sourceOff.delete(id);
-  styleUnticked.clear();
-  for (const id of style.unticked) {
-    if (!sourceOff.has(id)) { sourceOff.add(id); styleUnticked.add(id); }
-  }
-  // The ground layout is a choice for the layered ground only.
-  $("mesherField").hidden = styleValue() !== "layered";
-  updateQuality();
-  renderSources();
-  refreshEstimate();
-}
-for (const box of document.querySelectorAll('input[name="style"]')) {
-  box.addEventListener("change", applyStyle);
-}
 
 /* ---------- estimate ---------- */
 function humanTime(seconds) {
@@ -1267,7 +1173,6 @@ function settingsForEstimate() {
   return new URLSearchParams({
     xmin: b.xmin, ymin: b.ymin, xmax: b.xmax, ymax: b.ymax,
     size_px: q.sizePx,
-    preview: $("preview").checked,
     // Sent per source so the estimate matches what will actually run.
     trees: chosen.has("trees"), water: chosen.has("water"),
     land_cover: chosen.has("land_cover"), furniture: chosen.has("furniture"),
@@ -1281,7 +1186,7 @@ function updateBuildSummary() {
   const optional = sourceList.filter(s => !s.required);
   const on = optional.filter(sourceOn).length;
   $("buildSummary").textContent =
-    `${on} van ${optional.length} lagen · voorbeeldbeelden ${$("preview").checked ? "aan" : "uit"}` +
+    `${on} van ${optional.length} lagen` +
     ($("collision").checked ? " · botsvormen" : "");
 }
 
@@ -1305,7 +1210,6 @@ function refreshEstimate() {
   }, 200);
 }
 
-$("preview").addEventListener("change", refreshEstimate);
 $("collision").addEventListener("change", updateBuildSummary);
 
 /* ---------------------------------------------------------------------------
@@ -1313,13 +1217,9 @@ $("collision").addEventListener("change", updateBuildSummary);
 --------------------------------------------------------------------------- */
 let areas = [];
 
-function areaStyle(a) { return (a.settings && a.settings.style) || null; }
-
 function areaMeta(a) {
   const parts = [];
-  const style = areaStyle(a), detail = a.settings && a.settings.detail;
-  if (style) parts.push(STYLE_NAME[style] || style);
-  if (style === "layered" && a.settings.mesher === "ribcage") parts.push(MESHER_NAME.ribcage);
+  const detail = a.settings && a.settings.detail;
   if (detail) parts.push(DETAIL_NAME[detail] || detail);
   const size = a.metadata && a.metadata.size_m;
   if (size) parts.push(`${Math.round(size)} m`);
@@ -1329,12 +1229,6 @@ function areaMeta(a) {
       day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
   }
   return parts.join(" · ");
-}
-
-function areaShot(a) {
-  const shots = a.previews || [];
-  const best = shots.find(p => /oblique/.test(p.name)) || shots[0];
-  return best ? best.url : null;
 }
 
 function checksLine(v) {
@@ -1366,10 +1260,7 @@ async function loadAreas() {
 
 function renderAreas() {
   const term = $("modelFilter").value.trim().toLowerCase();
-  const style = radioValue("modelStyle") || "all";
-  const shown = areas.filter(a =>
-    (!term || a.name.toLowerCase().includes(term)) &&
-    (style === "all" || areaStyle(a) === style));
+  const shown = areas.filter(a => !term || a.name.toLowerCase().includes(term));
 
   const building = job ? 1 : 0;
   $("modelsCount").textContent =
@@ -1383,18 +1274,9 @@ function renderAreas() {
   for (const a of shown) {
     const li = document.createElement("li");
     li.className = "card";
-    const shot = areaShot(a);
     const checks = checksLine(a.validation);
     const viewable = can3d(a);
-    const picture = shot
-      ? `<img class="shot" src="${shot}" alt="${viewable ? "" : `Voorbeeldbeeld van ${escapeHtml(a.name)}`}" loading="lazy">`
-      : `<div class="shot noimg">Geen voorbeeldbeeld</div>`;
     li.innerHTML =
-      // The picture opens the 3D view too; the button below is the way in
-      // for the keyboard, so the picture is not a second stop on the way.
-      (viewable
-        ? `<button class="shotbtn" data-3d tabindex="-1" aria-hidden="true">${picture}<span class="chip">${ICON_CUBE}3D</span></button>`
-        : picture) +
       `<div class="body">
          <h3>${escapeHtml(a.name)}</h3>
          <span class="muted small">${escapeHtml(areaMeta(a))}</span>
@@ -1419,9 +1301,6 @@ function renderAreas() {
 }
 
 $("modelFilter").addEventListener("input", renderAreas);
-for (const box of document.querySelectorAll('input[name="modelStyle"]')) {
-  box.addEventListener("change", renderAreas);
-}
 
 /* Opnieuw bouwen: the area's square, name and settings back on the map. */
 let openArea = null;
@@ -1437,8 +1316,6 @@ function rebuild(a) {
   }
   $("name").value = a.name;
   const s = a.settings || {};
-  setRadio("mesher", s.mesher || "quads");
-  if (s.style) { setRadio("style", s.style); applyStyle(); }
   if (s.detail) { setRadio("detail", s.detail); updateQuality(); }
   if (typeof s.collision === "boolean") $("collision").checked = s.collision;
   refreshEstimate();
@@ -1469,14 +1346,6 @@ function showResult(area) {
         escapeHtml(c.name)}: ${escapeHtml(c.detail)}</p>`);
     }
     parts.push(`</section>`);
-  }
-  if (area.previews && area.previews.length) {
-    parts.push(`<section><h3>Voorbeeldbeelden</h3><div class="shots" style="margin-top:8px">`);
-    for (const p of area.previews) {
-      parts.push(`<a href="${p.url}" target="_blank" title="${escapeHtml(p.name)}">
-        <img src="${p.url}?t=${Date.now()}" alt="${escapeHtml(p.name)}"></a>`);
-    }
-    parts.push(`</div></section>`);
   }
   if (area.files && area.files.length) {
     parts.push(`<section><h3>Bestanden</h3>
@@ -1554,11 +1423,6 @@ function showRunCard(name, meta) {
   $("runCard").hidden = false;
   $("runName").textContent = name;
   $("runMeta").textContent = meta || "";
-  const known = areas.find(a => a.name === name);
-  const shot = known && areaShot(known);
-  $("runThumb").hidden = !shot;
-  $("runNoThumb").hidden = !!shot;
-  if (shot) $("runThumb").src = shot;
   $("cancel").hidden = false;
   $("showLog").hidden = false;
   $("openResult").hidden = true;
@@ -1581,13 +1445,10 @@ $("run").onclick = async () => {
   const payload = {
     name,
     bbox: bbox(),
-    // Everything else follows from these. See DETAIL_PRESETS and
-    // STYLE_PRESETS in src/config.py.
-    style: styleValue(),
+    // Everything else follows from these. See DETAIL_PRESETS in
+    // src/config.py.
     detail: detailValue(),
-    ...(styleValue() === "layered" ? { mesher: mesherValue() } : {}),
     sources: selectedSources(),
-    preview: $("preview").checked,
     collision: $("collision").checked
   };
 
@@ -1608,7 +1469,7 @@ $("run").onclick = async () => {
 
   logEl.innerHTML = "";
   setStatus("run", "bezig");
-  showRunCard(name, `${STYLE_NAME[payload.style]} · ${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
+  showRunCard(name, `${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
   showProgress({ status: "starting", elapsed: 0, fraction: 0, total_steps: 0 });
   showModels();
   follow(data.id, name);
@@ -1667,12 +1528,6 @@ async function poll() {
     $("runMeta").textContent = checks.text;
     $("openResult").hidden = false;
     $("open3dResult").hidden = !can3d(lastArea);
-    const shot = areaShot(lastArea);
-    if (shot) {
-      $("runThumb").src = shot;
-      $("runThumb").hidden = false;
-      $("runNoThumb").hidden = true;
-    }
   }
   loadAreas();
 }
@@ -1707,10 +1562,8 @@ function datasetOf(s) {
   return m ? m[1] : (s.provider || "");
 }
 
-function lockedByStyle(id) { return currentStyle().locked.includes(id); }
-
 function sourceOn(s) {
-  return s.required || (!sourceOff.has(s.id) && !lockedByStyle(s.id));
+  return s.required || !sourceOff.has(s.id);
 }
 
 function selectedSources() {
@@ -1730,13 +1583,11 @@ function renderSources() {
     const dot = document.createElement("span");
     dot.className = "dot";
 
-    const locked = lockedByStyle(s.id);
     const name = document.createElement("span");
     name.className = "name";
     name.innerHTML =
       `${escapeHtml(SOURCE_NAME[s.id] || s.label)}` +
       `<span class="who">${escapeHtml(datasetOf(s))}${
-        locked ? " · niet in deze stijl" :
         s.ok === false ? " · onbereikbaar" :
         s.degraded ? " · via reserve" : ""}</span>`;
 
@@ -1744,11 +1595,9 @@ function renderSources() {
     box.type = "checkbox";
     box.className = "switch";
     box.checked = sourceOn(s);
-    box.disabled = locked;
     box.setAttribute("aria-label", SOURCE_NAME[s.id] || s.label);
     box.onchange = () => {
       if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
-      styleUnticked.delete(s.id);
       // Only the state is refreshed, not the markup: rebuilding the list here
       // would drop focus on the switch that was just toggled.
       updateSourceStates();
@@ -1823,17 +1672,17 @@ $("recheck").onclick = () => { checkServices(); };
    back button leaves the view as it would leave a page.
 --------------------------------------------------------------------------- */
 const LAYER_NAME = {
-  "Terrain": "Grond", "Terrain Cutout": "Gras", "Roads": "Wegen", "Buildings": "Gebouwen",
-  "Water": "Water", "Trees": "Bomen", "Street furniture": "Straatmeubilair",
+  "Terrain Cutout": "Gras", "Buildings": "Gebouwen",
+  "Trees": "Bomen", "Street furniture": "Straatmeubilair",
   "Barriers": "Muren, hekken en hagen", "Rail": "Spoor",
   "Structures": "Bruggen en tunnels"
 };
-/* The layered style names its own collections after the area. */
+/* The ground's own collections are named after the area. */
 const LAYER_SUFFIX = {
   "_Terrain": "Grond, wegen en stoepen", "_Water": "Water", "_Haven": "Kades en steigers"
 };
 /* What one object of a layer is called, where that says more than the layer. */
-const LAYER_ITEM = { "Buildings": "Gebouw", "Trees": "Boom", "Roads": "Weg" };
+const LAYER_ITEM = { "Buildings": "Gebouw", "Trees": "Boom" };
 /* The properties a clicked object carries, as the page names them. */
 const PROPERTY = {
   bag_id: ["BAG-pand", v => String(v).replace(/^NL\.IMBAG\.Pand\./, "")],
@@ -2152,7 +2001,9 @@ function openFromAddress() {
 
 /* ---------- start ---------- */
 updateBboxInfo();
-applyStyle();
+updateQuality();
+renderSources();
+refreshEstimate();
 checkServices();
 loadAreas().then(() => { openFromAddress(); return resumeRunning(); });
 

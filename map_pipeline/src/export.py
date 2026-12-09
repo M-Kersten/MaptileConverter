@@ -38,10 +38,6 @@ ATTRIBUTION = {
         "Building function from the BAG (Basisregistratie Adressen en "
         "Gebouwen) via PDOK, CC BY 4.0."
     ),
-    "roads": (
-        "Road centrelines and street names from the NWB (Nationaal Wegenbestand) "
-        "by Rijkswaterstaat, via PDOK (CC0)."
-    ),
     "textures": (
         "Wall surfaces under the generated facades from Poly Haven (CC0, no "
         "attribution required). https://polyhaven.com"
@@ -169,11 +165,7 @@ def write_scene_description(
     export_cfg: dict,
     work_dir: Path,
     tree_texture: Path | None = None,
-    water_texture: Path | None = None,
     furniture_texture: Path | None = None,
-    surfaces_cfg: dict | None = None,
-    road_class_names: dict | None = None,
-    surface_class_names: dict | None = None,
     furniture_cfg: dict | None = None,
     fence_texture: Path | None = None,
     barriers_cfg: dict | None = None,
@@ -182,7 +174,7 @@ def write_scene_description(
     structure_texture: Path | None = None,
     structure_kind_names: dict | None = None,
     ground_variants: int = 0,
-    layered: dict | None = None,
+    layered: dict,
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
@@ -190,7 +182,6 @@ def write_scene_description(
     thin reader instead of depending on a CityJSON add-on inside Blender.
     """
     local = geo.local_bbox()
-    surfaces_cfg = surfaces_cfg or {}
     furniture_cfg = furniture_cfg or {}
     scene = {
         "name": name,
@@ -198,10 +189,6 @@ def write_scene_description(
         "ground_z_offset_nap": float(terrain.center_z_nap),
         "bbox_rd": geo.bbox.as_list(),
         "bbox_local": local.as_list(),
-        "terrain": {
-            "file": "terrain_mesh.npz" if getattr(terrain, "mesh", None) is not None
-            else "terrain_grid.npz",
-        },
         "buildings": {"file": "buildings.npz"},
         "aerial": {
             "file": aerial.path.name,
@@ -232,22 +219,6 @@ def write_scene_description(
         "trees": (
             {"file": "trees.npz", "texture": tree_texture.name}
             if tree_texture is not None
-            else {}
-        ),
-        "surfaces": (
-            {
-                "file": "surfaces.npz",
-                "texture": water_texture.name,
-                "water_depth_m": float(surfaces_cfg.get("water_depth_m", 1.2)),
-                "road_geometry": bool(surfaces_cfg.get("road_geometry", True)),
-                # Named so the Blender stage can label each road object with
-                # what it is rather than with a number.
-                "road_class_names": road_class_names or {},
-                # And so the terrain's own vertex groups come out called
-                # "ground_road_asphalt" rather than "ground_class_1".
-                "class_names": surface_class_names or {},
-            }
-            if water_texture is not None
             else {}
         ),
         "furniture": (
@@ -315,14 +286,11 @@ def write_scene_description(
                 export_cfg.get("collision_tree_crowns", True)
             ),
         },
+        # The ground as the modellers build it: the coarse terrain with
+        # roads, walkways and grass as their own objects in it, and the
+        # walkways carry the curb generator.
+        "layered": dict(layered),
     }
-    # The modellers' style: the ground is the coarse terrain with roads,
-    # walkways and grass as their own objects on it, and the walkways carry
-    # the curb generator. Blender builds that instead of the terrain mesh and
-    # the street objects.
-    if layered:
-        scene["style"] = "layered"
-        scene["layered"] = dict(layered)
 
     work_dir.mkdir(parents=True, exist_ok=True)
     path = work_dir / "scene.json"
@@ -347,7 +315,6 @@ def write_attribution(out_dir: Path) -> Path:
         f"Aerial:    {ATTRIBUTION['aerial']}",
         f"BGT:       {ATTRIBUTION['bgt']}",
         f"BAG:       {ATTRIBUTION['bag']}",
-        f"NWB:       {ATTRIBUTION['roads']}",
         f"Textures:  {ATTRIBUTION['textures']}",
         "",
         "Keep this notice with the model when you redistribute it.",
