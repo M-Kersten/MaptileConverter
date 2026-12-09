@@ -697,7 +697,8 @@ src/terrain_mesh.py the mesh the ground is built as, and the rows, grid and fill
 src/buildings.py   3DBAG API -> CityJSON -> semantic mesh data
 src/imagery.py     PDOK WMS/WMTS -> aerial.png + georeference
 src/roofs.py       the roofs at a finer resolution: rectangles, packing, roofs_00.png
-src/facade.py      generated facade, tree and furniture textures
+src/facade.py      generated facade textures
+src/atlases.py     drawn atlases: trees, furniture, fences, concrete, rails
 src/facade_uv.py   fitting whole window bays across each wall face
 src/materials.py   the material table: every material by name, its look and its texture
 src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's Lit shader takes

@@ -55,7 +55,7 @@ from src.sources import (  # noqa: E402
     enabled_sources,
     health_targets,
 )
-from src.facade import generate_furniture_texture, generate_tree_texture  # noqa: E402
+from src.atlases import generate_furniture_texture, generate_tree_texture  # noqa: E402
 from src.kit_materials import build_kit_materials  # noqa: E402
 from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
 from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402

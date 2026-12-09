@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ..barriers import build_barriers
 from ..elevation import ensure_dsm, raster_sampler
-from ..facade import (
+from ..atlases import (
     generate_fence_texture,
     generate_furniture_texture,
     generate_rail_texture,

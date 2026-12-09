@@ -669,7 +669,8 @@ class TestFacade(unittest.TestCase):
         self.assertLess(tile.min(), tile.mean())
 
     def test_normal_map_is_mostly_flat_and_tiles(self):
-        from src.facade import relief_to_normal_map, render_facade_layers
+        from src.atlases import relief_to_normal_map
+        from src.facade import render_facade_layers
 
         _, relief = render_facade_layers(STYLES[0], 128, seed=5)
         normal = relief_to_normal_map(relief)

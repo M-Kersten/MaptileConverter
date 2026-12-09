@@ -23,7 +23,7 @@ class TestKitMaterials(unittest.TestCase):
         return build_kit_materials(Path(tmp), size_px=32, photo=False)
 
     def test_every_atlas_patch_has_a_row(self):
-        from src.facade import FURNITURE_PATCHES
+        from src.atlases import FURNITURE_PATCHES
         from src.kit_materials import KIT_MATERIAL_PREFIX
         from src.materials import material
 

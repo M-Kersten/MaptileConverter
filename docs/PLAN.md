@@ -320,7 +320,8 @@ areas, dressed, beside the baseline.
 ### Phase 2. In parallel
 
 The hooks (P1.3): package A's stages are the functions of
-`src/stages/ground.py` and `src/stages/structures.py`, its Blender builders
+`src/stages/ground.py` and `src/stages/structures.py`, its drawn atlases
+`src/atlases.py` (moved out of `src/facade.py` so the packages share no file), its Blender builders
 `add_ground` and `add_waterside` (`blender/scene/ground.py`), `add_barriers`,
 `add_guardrails` and `add_railways_and_bridges` (`blender/scene/structures.py`);
 package B's are `src/stages/buildings.py` and `add_buildings`

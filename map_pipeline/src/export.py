@@ -180,7 +180,7 @@ def write_metadata(metadata: dict, out_dir: Path, filename: str) -> Path:
 
 def _atlas_uv() -> dict[str, list[float]]:
     """The furniture atlas as a name to UV-centre map, for the scene file."""
-    from .facade import FURNITURE_PATCHES, furniture_uv
+    from .atlases import FURNITURE_PATCHES, furniture_uv
 
     return {name: list(furniture_uv(name)) for name, *_rest in FURNITURE_PATCHES}
 

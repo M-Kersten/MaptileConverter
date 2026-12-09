@@ -215,7 +215,7 @@ def _mask(metal: np.ndarray, rough: np.ndarray) -> np.ndarray:
 
 def _drawn_set(row, size_px: int):
     """Colour, normal and mask drawn in the row's flat look."""
-    from .facade import _value_noise
+    from .atlases import value_noise as _value_noise
     from .materials import srgb8
 
     name = stem(row.texture)

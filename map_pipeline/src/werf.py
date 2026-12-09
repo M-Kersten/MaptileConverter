@@ -254,7 +254,7 @@ def generate_brick_texture(work_dir: Path, *, px_per_m: int = 128, size_m: float
     """Plain old brick, `size_m` square, for the sides and arches of bridges."""
     from PIL import Image
 
-    from .facade import relief_to_normal_map
+    from .atlases import relief_to_normal_map
 
     n = int(size_m * px_per_m)
     colour = _brick(n, n, px_per_m)
@@ -274,7 +274,7 @@ def generate_werf_texture(work_dir: Path, *, px_per_m: int = 128) -> tuple[Path,
     """
     from PIL import Image
 
-    from .facade import relief_to_normal_map
+    from .atlases import relief_to_normal_map
 
     w, h = int(TILE_W_M * px_per_m), int(TILE_H_M * px_per_m)
     colour = _brick(w, h, px_per_m).copy()
