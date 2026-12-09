@@ -199,9 +199,20 @@ Found in the review, with pictures, at eye level (1.7 m):
 
 ## 4. Contract v1
 
-Phase 1 turns this section into code and tests. Until Phase 1 is merged this
-is a draft and the phase may change it. After that, a change to the contract
-goes through the orchestrator and is written here.
+Phase 1 turned this section into code and tests (Gate 1, 2026-12-09). A
+change to the contract now goes through the orchestrator and is written here.
+
+Where the code stands at Gate 1:
+
+| Part | In code | Still to come |
+|---|---|---|
+| 4.1 Materials | `src/materials.py`, 58 rows; `blender/scene/materials.table_material`; `tests/test_materials.py` | the atlas materials `M_facade*`, `M_fence`, `M_furniture`, `M_rail`, `M_structure`, `M_tree` and their PNGs go with packages A, B and C |
+| 4.2 Library | `tools/build_library.py`, `src/polyhaven.py` | |
+| 4.3 UVs | the curb generator's kerbs | metres on the ground layers, barriers, water edges, bridges, rails (A), walls and roofs (B) |
+| 4.4 Model | `Pand_<BAG id>` with `bag_id`, `build_year` | `function`, `archetype` (B); `Furniture_<kind>` under `Street furniture` (C) |
+| 4.5 Placements | `src/placements.py`: key list, schema check, stable ids, trees | furniture, conifers, landmarks; `trees.json` goes (C) |
+| 4.6 Metadata | `contract`, `materials_used`, an empty `review_spots` | the six spots (C) |
+| 4.7 Unity | | package D |
 
 ### 4.1 Materials
 
@@ -982,6 +993,8 @@ Report at each gate with numbers and pictures. Keep going between gates.
 | 2026-12-09 | P1.2 library tool | 8ae6b0e | `tools/build_library.py` (317 lines) and `src/polyhaven.py` (80), the one Poly Haven fetcher; `src/textures.py` 286 to 179. Library at 1k: 35 sets (33 Poly Haven, 2 drawn cutouts), 107 files, 141 MB; cold build 85 s, warm 25 s offline. Gaps filled: `Beplanting` wood_chips, `Dak_Sedum` concrete_moss, `Schutting` weathered_planks, `Haag` forest_leaves_03 tinted green, `Geluidsscherm` concrete, `Hout` weathered_brown_planks. `Gevel_Damwand` and `Roldeur` moved from the red box_profile_metal_sheet to the grey corrugated_iron_03. Flat colours of 32 rows now come from their textures. Tests: 465 run, 0 failed, 5 skipped. Golden builds unchanged. Open for P1.3: the means of `Gras` (brownish), `Fietspad` (dark), `Beton` and `Beton_Geel` (grey) are far from their flat colours; tints get tuned on the pictures. |
 | 2026-12-09 | P1.3 review tool with the library | 318855d | `tools/review_render.py` 316 to 478 lines: `--library` (table materials as Principled from the library, UV0 times 1/size_m), `review_spots` from metadata, `--board`. Tests: 470 run, 0 failed, 5 skipped. Renders at the baseline spots: centrum 398 s, woonwijk 293, bedrijven 224, nieuwbouw 285; boards in `work/_review/p13/`. Only the kerbs (curb generator, metre UVs) show texture at true scale; the ground layers still carry the photo UV (0.0025 per metre) and show smeared colour; quay walls and jetties sit at 0.5 UV per metre, twice true size. Tints set on a swatch render: `Fietspad` (2.5, 0.6, 0.5), `Gras` (0.24, 0.55, 0.24), `Beton` (1.7, 2.0, 2.5), `Beton_Geel` (1.6, 1.6, 0.85), `Klinkers_Grijs` (0.95, 1.25, 1.9), `Bosgrond` 0.45, `Zand` (1.4, 1.4, 1.3). `Grind` and `Dak_Grind` moved to `floor_pebbles_01`: `gravel_ground_01` ships an sRGB normal map. For package D: tints are linear and may exceed 1. |
 | 2026-12-09 | P1.4 manifest skeleton | ff57892 | `src/placements.py` (234 lines): 8 tree keys, 15 furniture keys, the landmark pattern, `problems()` as the schema check, ids from the RD position (crc32, six digits). Origin is the bbox centre, vertical offset the terrain height at the centre, as the scene uses. Golden areas: tree items equal `trees.json` (427, 1,293, 699, 528), every stand-in within 0.5 mm of its placement, ids byte-identical on a second build. Tests: 476 run, 0 failed, 5 skipped. The FBX declares Unity's axes and turns its roots -90 degrees about X; read from the file, Unity will likely see the model turned 180 degrees about Y, which package D checks first (written into its brief). `trees.json` stays until package C. |
+| 2026-12-09 | P1.5 hooks | 4da1c69 | One call per package: `layered.build_ground` and the `*_scene` functions (A), `facades.build_facades` (B, new `src/facades/`), `placements.build_placements` (C, a stage of its own, returns the review spots). Blender builders take `(scene, work_dir, out_dir)` and make their own materials; barriers moved into `blender/scene/structures.py` (A). Atlas generators moved to `src/atlases.py`, deleted when nothing uses them. Metadata gains `contract`, `materials_used`, `review_spots`; config gains `buildings.landmarks`. `pipeline.py` 1,070 to 949 lines, `blender/scene/main.py` 332 to 241. +1,231, -945. Tests: 479 run, 0 failed, 5 skipped. Golden output identical apart from the three metadata fields. |
+| 2026-12-09 | Gate 1 | see above | The contract section matches the code; the table at the top of section 4 says what each Phase 2 package still owes. Python outside tests 25,903 lines (the tool, the table, the manifest and the hooks added 1,017 since Gate 0). Board of the golden areas dressed with the library: `work/_review/p13/`. Package D can start on a machine with Unity 6000.7. |
 
 ---
 
