@@ -1721,22 +1721,18 @@ class TestOfflineBuilds(unittest.TestCase):
 
     def test_sign_faces_come_from_their_cache_offline(self):
         """Commons faces are cached for every area under work/_signs, not
-        downloaded per area. Offline, a face that is neither there nor known
-        to be missing on Commons stops the run."""
+        downloaded per area. Offline Commons is not asked: what it has not
+        cached is drawn, as it was by the online run."""
         from PIL import Image
 
         from src.sign_faces import CommonsClient
 
-        (self.tmp / "missing.json").write_text('["Nederlands verkeersbord X9.svg"]')
         client = CommonsClient(self.tmp, pause_s=0.0)
         Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(client._cached("Nederlands verkeersbord C2.svg"))
 
         self.http_util.keep_downloads(self.tmp / "area", offline=True)
         self.assertIsNotNone(client.get(["Nederlands verkeersbord C2.svg"]))
-        self.assertIsNone(client.get(["Nederlands verkeersbord X9.svg"]))
-        with self.assertRaises(SystemExit) as caught:
-            client.get(["Nederlands verkeersbord C3.svg"])
-        self.assertIn(str(client._cached("Nederlands verkeersbord C3.svg")), str(caught.exception))
+        self.assertIsNone(client.get(["Nederlands verkeersbord C3.svg"]))
         self.network.assert_not_called()
 
 

@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, NoReturn
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import requests
@@ -143,17 +143,6 @@ def kept_path(url: str, params: dict[str, Any] | None = None) -> Path | None:
     return _downloads / f"{name}-{digest}"
 
 
-def missing_download(path: Path, description: str) -> NoReturn:
-    # SystemExit rather than ServiceError: several stages carry on with less
-    # when a download fails (no surface model, no road network, a drawn wall
-    # instead of a photo), and an offline build doing that would quietly
-    # differ from the online build it is meant to repeat.
-    raise SystemExit(
-        f"--offline: {path} is missing ({description}). "
-        "Run once without --offline to download it."
-    )
-
-
 def cache_is_fresh(path: Path, max_age_days: float) -> bool:
     """Whether a cached file may stand in for a download.
 
@@ -167,7 +156,14 @@ def cache_is_fresh(path: Path, max_age_days: float) -> bool:
 
 def _read_kept(path: Path, description: str) -> requests.Response:
     if not path.is_file():
-        missing_download(path, description)
+        # SystemExit rather than ServiceError: several stages carry on with
+        # less when a download fails (no surface model, no road network, a
+        # drawn wall instead of a photo), and an offline build doing that
+        # would quietly differ from the online build it is meant to repeat.
+        raise SystemExit(
+            f"--offline: {path} is missing ({description}). "
+            "Run once without --offline to download it."
+        )
     response = requests.Response()
     response.status_code = 200
     response._content = path.read_bytes()
@@ -393,7 +389,6 @@ __all__ = [
     "keep_downloads",
     "kept_path",
     "looks_like_xml",
-    "missing_download",
     "preflight",
     "probe_targets",
     "retry_call",

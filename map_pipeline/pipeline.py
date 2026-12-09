@@ -921,6 +921,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     keep_downloads(work_dir, offline=args.offline)
     if args.offline:
         LOG.info("offline: every download is read back from %s", work_dir / "_downloads")
+    # The surface model is fetched once per run by whoever needs it first,
+    # and the trees stage fetches it again over the terrain's wider window.
+    # Left from an earlier run, that wider one would reach the water levels
+    # first, and a rebuild would not repeat the build it rebuilds.
+    (work_dir / "ahn_dsm.tif").unlink(missing_ok=True)
 
     if not args.skip_preflight and not args.offline:
         # Cheaper to ask now than to find out at stage five. Only the sources

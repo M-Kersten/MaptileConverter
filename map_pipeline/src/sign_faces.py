@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .http_util import is_offline, missing_download
+from .http_util import is_offline
 
 LOG = logging.getLogger(__name__)
 
@@ -257,15 +257,14 @@ class CommonsClient:
                     return image
                 except OSError:
                     path.unlink(missing_ok=True)
-        if not self.enabled:
+        # Offline Commons is not asked. A face it has not cached was drawn
+        # by the run that asked too: Commons lacks it, or had stopped
+        # answering (it refuses this pipeline's address often enough).
+        if not self.enabled or is_offline():
             return None
         for name in names:
             if name in self._missing or self.given_up:
                 continue
-            if is_offline():
-                # Every face a run fetched is in the cache, and every name
-                # Commons lacks is in the missing list; this is neither.
-                missing_download(self._cached(name), f"Commons artwork {name!r}")
             payload = self._download(name)
             if payload is None:
                 continue
