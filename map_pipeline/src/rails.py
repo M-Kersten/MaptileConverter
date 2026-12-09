@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .atlases import generate_rail_texture
 from .bgt import fetch_current
 from .geo import BBox
 
@@ -585,6 +586,23 @@ def save_rails(rails: RailSet, path: Path) -> Path:
     return path
 
 
+def rail_scene(rails: RailSet, work_dir: Path) -> dict:
+    """The `rails` section of `scene.json`, with the track saved for it;
+    empty when the area has no track."""
+    if not (len(rails.ballast_tris) or len(rails.rail_tris)):
+        return {}
+    save_rails(rails, work_dir / "rails.npz")
+    texture = generate_rail_texture(work_dir)
+    return {
+        "file": "rails.npz",
+        "texture": texture.name,
+        "kind_names": {str(k): v for k, v in KIND_NAMES.items()},
+        # Metres of track one tile of the atlas covers, which is what puts
+        # the sleepers at roughly their real spacing.
+        "tile_length_m": 2.0,
+    }
+
+
 __all__ = [
     "DEFAULT_STEP_M",
     "KIND_METRO",
@@ -602,5 +620,6 @@ __all__ = [
     "deck_from_dsm",
     "densify",
     "offset_normals",
+    "rail_scene",
     "save_rails",
 ]

@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 from src.geo import BBox, GeoContext
-from src.placements import KEYS, problems, tree_size, write_placements
-from src.trees import Tree
+from src.placements import KEYS, build_placements, problems, tree_size, write_placements
+from src.trees import Tree, TreeSet
 from tests.helpers import REPO_ROOT
 
 ASSETS = REPO_ROOT.parent / "docs" / "ASSETS.md"
@@ -92,6 +92,30 @@ class ManifestTest(unittest.TestCase):
             (entry["x"], entry["y"], entry["z"]), (90.986, round(4.428 - OFFSET, 3), -122.373)
         )
         self.assertEqual((entry["key"], entry["h"], entry["w"]), ("tree.deciduous.l", 15.13, 7.86))
+
+
+class StageTest(unittest.TestCase):
+    def test_an_area_without_trees_gets_an_empty_manifest(self):
+        """Unity reads the manifest whatever the area holds: no trees is an
+        empty list of items, not a missing file."""
+        from types import SimpleNamespace
+
+        from src.buildings import BuildingSet
+        from src.furniture import FurnitureSet
+        from src.surfaces import SurfaceSet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spots = build_placements(
+                Path(tmp), GEO, terrain=SimpleNamespace(center_z_nap=OFFSET),
+                trees=TreeSet(), furniture=FurnitureSet(), buildings=BuildingSet(),
+                surfaces=SurfaceSet(),
+            )
+            data = json.loads((Path(tmp) / "placements.json").read_text(encoding="utf-8"))
+            self.assertFalse((Path(tmp) / "trees.json").exists())
+        self.assertEqual(problems(data), [])
+        self.assertEqual(data["items"], [])
+        self.assertEqual(data["ground_z_offset_nap"], OFFSET)
+        self.assertEqual(spots, [])
 
 
 class AssetsTest(unittest.TestCase):

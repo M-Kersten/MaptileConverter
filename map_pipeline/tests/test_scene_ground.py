@@ -157,6 +157,7 @@ class TestLayeredInBlender(unittest.TestCase):
              "LAYER_ROLES"},
             {"build_mesh_object": build_mesh_object, "_Layer": _Layer,
              "table_material": lambda name: f"material {name}",
+             "aerial_material": lambda scene, out_dir: "aerial",
              "load_curb_generator": lambda: curb_group,
              "_kerb_group": kerb_group},
         )
@@ -171,7 +172,7 @@ class TestLayeredInBlender(unittest.TestCase):
                 "walkway_material": "", "curb_material": "Beton",
             },
         }
-        summary = namespace["build_layered"](scene, self.folder, "aerial")
+        summary = namespace["build_layered"](scene, self.folder, self.folder)
         return summary, {obj.name: obj for obj in made}
 
     def test_the_ground_once_in_pieces(self):

@@ -44,6 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .atlases import furniture_atlas_uv, generate_fence_texture, generate_furniture_texture
 from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .rails import clip_line_to_bbox, densify, offset_normals
@@ -1383,6 +1384,26 @@ def save_barriers(barriers: BarrierSet, path: Path) -> Path:
     return path
 
 
+def barrier_scene(barriers: BarrierSet, work_dir: Path, barriers_cfg: dict) -> dict:
+    """The `barriers` section of `scene.json`; empty when there are none.
+
+    The see-through kinds wear a fence texture with real holes, alpha-clipped:
+    a fence is mostly holes, and the atlas has none. The rest wear a patch of
+    the furniture atlas.
+    """
+    if not len(barriers):
+        return {}
+    atlas = generate_furniture_texture(work_dir)
+    fence = generate_fence_texture(work_dir)
+    return {
+        "file": "barriers.npz",
+        "texture": fence.name,
+        "fence_tile_m": float(barriers_cfg.get("fence_tile_m", 2.5)),
+        "atlas": atlas.name,
+        "atlas_uv": furniture_atlas_uv(),
+    }
+
+
 __all__ = [
     "AREA_STYLES",
     "COLLECTIONS",
@@ -1391,6 +1412,7 @@ __all__ = [
     "BarrierSet",
     "BarrierStyle",
     "apply_height_override",
+    "barrier_scene",
     "build_barriers",
     "collision_style",
     "feature_type",

@@ -711,7 +711,6 @@ class TestCollisionLayer(unittest.TestCase):
     @staticmethod
     def _write_scene(work_dir: Path, extra_export: dict) -> Path:
         """A minimal real call to `write_scene_description`."""
-        from src.config import DEFAULTS
         from src.elevation import TerrainResult
         from src.export import write_scene_description
         from src.geo import BBox, GeoContext
@@ -731,25 +730,18 @@ class TestCollisionLayer(unittest.TestCase):
             layer_name="Actueel_ortho25", layer_title="Luchtfoto",
             source="wms",
         )
-        facade = work_dir / "facade_00.png"
-        facade.write_bytes(b"")
         (work_dir / "aerial.png").write_bytes(b"")
         return write_scene_description(
             name="test",
             geo=GeoContext.from_bbox(bbox),
             terrain=terrain,
             aerial=aerial,
-            facade_paths=[(facade, None)],
-            # The real defaults, not a hand-rolled subset: a stub that
-            # happens to carry the keys this function reads today is a stub
-            # that breaks the next time it reads one more.
-            facade_cfg=DEFAULTS["facade"],
-            buildings_cfg=DEFAULTS["buildings"],
             export_cfg={
                 "fbx_name": "model.fbx", "aerial_name": "aerial.png",
                 **extra_export,
             },
             work_dir=work_dir,
+            facade={}, trees={}, furniture={}, barriers={}, rails={}, structures={},
             layered={"file": "layered.npz"},
         )
 

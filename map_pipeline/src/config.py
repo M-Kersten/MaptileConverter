@@ -9,11 +9,12 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .facade import MAX_LOOKS_PER_ERA
+from .facades import check_settings as check_facade_settings
 from .geo import BBox, GeoContext, parse_bbox, validate_bbox
 from .materials import ROWS as MATERIAL_ROWS
 
@@ -142,6 +143,9 @@ DEFAULTS: dict[str, Any] = {
         # which keeps the model bounded without cutting geometry open.
         # "intersect" keeps every building the API returns.
         "clip_mode": "centroid",
+        # BAG pand ids, as 16-digit strings, of buildings that stay a plain
+        # block for a hand-made model to replace in Unity.
+        "landmarks": [],
     },
     "facade": {
         # One storey per texture tile vertically, so windows line up per floor
@@ -491,7 +495,6 @@ def detail_settings(detail: str, side_m: float) -> dict:
 
 def default_prefix(name: str) -> str:
     """Object-name prefix from an area name: "hazeldonk_west" -> "Hazeldonk_West"."""
-    import re
     import unicodedata
 
     # Accents dropped rather than the letters: "Café" -> "Cafe".
@@ -658,28 +661,7 @@ def load_config(path: str | Path) -> PipelineConfig:
             native_aerial,
         )
 
-    variants = int(merged["facade"]["variants"])
-    if variants < 1:
-        raise ValueError(f"facade.variants must be at least 1, got {variants}")
-    merged["facade"]["variants"] = variants
-
-    looks = int(merged["facade"]["looks_per_era"])
-    if looks < 1:
-        raise ValueError(
-            f"facade.looks_per_era must be at least 1, got {looks}"
-        )
-    if looks > MAX_LOOKS_PER_ERA:
-        # Clamped rather than refused: the extra textures would be duplicates
-        # of earlier ones, so the only cost of asking for them is memory.
-        LOG.warning(
-            "facade.looks_per_era %d is above the %d the palettes can fill; "
-            "using %d",
-            looks,
-            MAX_LOOKS_PER_ERA,
-            MAX_LOOKS_PER_ERA,
-        )
-        looks = MAX_LOOKS_PER_ERA
-    merged["facade"]["looks_per_era"] = looks
+    check_facade_settings(merged["facade"])
 
     clip_mode = str(merged["buildings"]["clip_mode"]).strip().lower()
     if clip_mode not in ("centroid", "intersect"):
@@ -687,6 +669,16 @@ def load_config(path: str | Path) -> PipelineConfig:
             f"buildings.clip_mode must be 'centroid' or 'intersect', got {clip_mode!r}"
         )
     merged["buildings"]["clip_mode"] = clip_mode
+    landmarks = merged["buildings"]["landmarks"]
+    malformed = (
+        [landmarks] if not isinstance(landmarks, list)
+        else [i for i in landmarks if not (isinstance(i, str) and re.fullmatch(r"\d{16}", i))]
+    )
+    if malformed:
+        raise ValueError(
+            "buildings.landmarks must be a list of BAG pand ids, each a string "
+            f"of 16 digits, got {malformed[0]!r}"
+        )
 
     layered = merged["layered"]
     for key in ("tolerance_m", "square_m"):

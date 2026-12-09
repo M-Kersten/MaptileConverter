@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .atlases import generate_structure_texture
 from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .surfaces import clip_ring_to_bbox
@@ -652,6 +653,20 @@ def save_structures(structures: StructureSet, path: Path) -> Path:
     return path
 
 
+def structure_scene(structures: StructureSet, work_dir: Path) -> dict:
+    """The `structures` section of `scene.json`, with the bridges and
+    tunnels saved for it; empty when the area has none."""
+    if not len(structures.tris):
+        return {}
+    save_structures(structures, work_dir / "structures.npz")
+    texture = generate_structure_texture(work_dir)
+    return {
+        "file": "structures.npz",
+        "texture": texture.name,
+        "kind_names": {str(k): v for k, v in KIND_NAMES.items()},
+    }
+
+
 __all__ = [
     "KIND_DECK",
     "deck_corner_heights",
@@ -669,5 +684,6 @@ __all__ = [
     "deck_surface",
     "extrude_ring",
     "save_structures",
+    "structure_scene",
     "tunnel_depth_profile",
 ]

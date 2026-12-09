@@ -184,14 +184,19 @@ def _blender_mesh_calls():
         "build_mesh_object": record,
         "make_material": lambda *a, **k: "M",
         "make_textured_material": lambda *a, **k: "M",
+        "make_cutout_material": lambda *a, **k: "M",
         "table_material": lambda *a, **k: "M",
+        "place_texture": lambda work_dir, out_dir, name, *a: out_dir / name,
     }
     # Pull in every helper and table the builders lean on, module by module.
     for node in ast.parse(_scene_source()).body:
         if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign)):
             continue
-        # Stubbed above, and the real ones need bpy.
-        if getattr(node, "name", None) in ("build_mesh_object", "table_material"):
+        # Stubbed above, and the real ones need bpy or a real texture.
+        if getattr(node, "name", None) in (
+            "build_mesh_object", "table_material", "make_textured_material",
+            "make_cutout_material", "place_texture",
+        ):
             continue
         try:
             exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102 - our own source
@@ -238,6 +243,9 @@ def _blender_mesh_calls():
              rail_tris=triangles, rail_kind=np.zeros(n, np.int32),
              rail_uv=rng.uniform(0, 1, (n * 3, 2)))
 
+    # Each builder makes its material only when its texture is there.
+    for texture in ("t.png", "f.png", "fence.png", "s.png", "r.png"):
+        (folder / texture).write_bytes(b"")
     scene = {
         "origin_rd": [100.0, 100.0],
         "ground_z_offset_nap": 0.0,
@@ -245,18 +253,20 @@ def _blender_mesh_calls():
         "trees": {"file": "trees.npz", "texture": "t.png"},
         "furniture": {"file": "furniture.npz", "texture": "f.png",
                       "atlas_uv": {}},
-        "barriers": {"file": "barriers.npz", "texture": "f.png"},
-        "structures": {"file": "structures.npz", "kind_names": {"0": "bridge"}},
-        "rails": {"file": "rails.npz", "kind_names": {"0": "track"}},
+        "barriers": {"file": "barriers.npz", "texture": "fence.png",
+                     "atlas": "f.png", "atlas_uv": {}},
+        "structures": {"file": "structures.npz", "texture": "s.png",
+                       "kind_names": {"0": "bridge"}},
+        "rails": {"file": "rails.npz", "texture": "r.png", "kind_names": {"0": "track"}},
         "export": {"collision": True, "collision_tree_crowns": True},
     }
 
     for name, args in (
-        ("build_trees", (scene, folder, "M")),
-        ("build_furniture", (scene, folder, "M")),
-        ("build_barriers", (scene, folder, "M")),
-        ("build_structures", (scene, folder, "M")),
-        ("build_rails", (scene, folder, "M")),
+        ("build_trees", (scene, folder, folder)),
+        ("build_furniture", (scene, folder, folder)),
+        ("build_barriers", (scene, folder, folder)),
+        ("build_structures", (scene, folder, folder)),
+        ("build_rails", (scene, folder, folder)),
         ("build_collision", (scene, folder)),
     ):
         function = namespace.get(name)

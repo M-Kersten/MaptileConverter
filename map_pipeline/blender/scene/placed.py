@@ -1,4 +1,4 @@
-"""What stands on the ground: trees, street furniture, walls and fences."""
+"""What stands on the ground: trees and street furniture."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import bpy
 import numpy as np
 
 from scene.common import build_mesh_object, log
+from scene.export import place_texture
+from scene.materials import make_textured_material
 
 
 # ---------------------------------------------------------------------------
@@ -252,7 +254,7 @@ def _tree_group_mesh(members, fields, origin, rng=None):
     return np.vstack(all_verts), np.vstack(all_faces), np.vstack(all_uvs)
 
 
-def build_trees(scene: dict, work_dir: Path, tree_material):
+def build_trees(scene: dict, work_dir: Path, out_dir: Path):
     """Every tree its own object: an instance of one of a few shared shapes.
 
     Solid geometry rather than crossed billboards, so nothing depends on alpha
@@ -270,7 +272,14 @@ def build_trees(scene: dict, work_dir: Path, tree_material):
     detector is good and not perfect, so the found ones stay their own group
     and a bad patch can be deleted together without touching a surveyed tree.
     """
-    tree_file = scene.get("trees", {}).get("file")
+    section = scene.get("trees", {})
+    texture = section.get("texture")
+    if not texture or not (work_dir / texture).is_file():
+        return []
+    tree_material = make_textured_material(
+        "M_tree", place_texture(work_dir, out_dir, texture), roughness=0.85
+    )
+    tree_file = section.get("file")
     if not tree_file or not (work_dir / tree_file).is_file():
         return []
 
@@ -487,128 +496,22 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg):
     return []
 
 
-def build_barriers(scene: dict, work_dir: Path, material, fence_material=None):
-    """Walls, fences and hedges, one object per BGT type.
-
-    Split by type rather than delivered as one mesh, because that is the
-    difference between "a wall" and "every wall": a designer can hide the
-    fences to see the plots, swap the hedge material for a real one, or put
-    the quay walls on their own collision layer without selecting anything by
-    hand. Nearly all of them share one material, so the split costs nothing to
-    draw; the see-through ones get a second, alpha-clipped one, because a fence
-    is mostly holes and a solid slab reads as a hoarding.
-    """
-    barriers_file = scene.get("barriers", {}).get("file")
-    if not barriers_file or not (work_dir / barriers_file).is_file():
-        return []
-
-    data = np.load(work_dir / barriers_file)
-    vertices = data["vertices"]
-    triangles = data["triangles"]
-    if len(triangles) == 0:
-        return []
-
-    kind = data["kind"]
-    kind_names = [str(n) for n in data["kind_names"]]
-    material_of = data["material"]
-    material_names = [str(n) for n in data["material_names"]]
-
-    uv = data["uv"] if "uv" in data.files else None
-    cutout = (
-        {str(n) for n in data["see_through"]} if "see_through" in data.files else set()
-    )
-    tile_m = float(scene.get("barriers", {}).get("fence_tile_m", 2.5))
-    table = scene.get("furniture", {}).get("atlas_uv") or {}
-    origin_x, origin_y = scene["origin_rd"]
-    z_offset = float(scene["ground_z_offset_nap"])
-    local = vertices - np.array([origin_x, origin_y, z_offset])
-
-    objects = []
-    total = 0
-    for index, name in enumerate(kind_names):
-        mask = kind == index
-        if not mask.any():
-            continue
-        part = triangles[mask]
-        # Only the vertices this type actually uses, renumbered, so each
-        # object carries its own buffer rather than a slice of everyone's.
-        used = np.unique(part)
-        renumber = np.zeros(len(local), dtype=np.int64)
-        renumber[used] = np.arange(len(used))
-        corners = local[used]
-        loops, sizes = _barrier_faces(renumber[part])
-        n_faces = len(sizes)
-
-        see_through = name in cutout and fence_material is not None and uv is not None
-        if see_through:
-            # Metres in the file, tiles here: a fence four hundred metres long
-            # gets four hundred metres of uprights rather than eight stretched
-            # across the whole run.
-            loop_uv = uv[used][loops].copy()
-            loop_uv[:, 0] /= tile_m      # U tiles along the run; V does not
-        else:
-            patch = np.asarray(
-                table.get(material_names[int(material_of[mask][0])], (0.125, 0.75)),
-                dtype=np.float64,
-            )
-            loop_uv = np.tile(patch, (len(loops), 1))
-
-        objects.append(
-            build_mesh_object(
-                f"Barriers_{name}",
-                corners,
-                loops,
-                np.concatenate([[0], np.cumsum(sizes)[:-1]]),
-                sizes,
-                loop_uv,
-                np.zeros(n_faces),
-                [fence_material if see_through else material],
-                shade_smooth=False,
-            )
-        )
-        total += n_faces
-
-    log(
-        f"barriers: {len(objects)} kinds, {total} faces from {len(triangles)} triangles "
-        f"({', '.join(kind_names)})"
-    )
-    return objects
-
-
-def _barrier_faces(triangles):
-    """Barrier triangles joined back into the quads they were cut from.
-
-    The barriers stage writes every quad -- a wall's side, a rung across its
-    top -- as the pair (a, b, c), (a, c, d), so a pair is found by its
-    indices, not guessed from its shape; anything else stays a triangle.
-    Returns the face corners in order and the face sizes.
-    """
-    t = np.asarray(triangles, dtype=np.int64).reshape(-1, 3)
-    if not len(t):
-        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
-    pairs = np.zeros(len(t), dtype=bool)
-    pairs[:-1] = (t[:-1, 0] == t[1:, 0]) & (t[:-1, 2] == t[1:, 1])
-    loops, sizes = [], []
-    i, n = 0, len(t)
-    while i < n:
-        if pairs[i]:
-            loops.extend([t[i, 0], t[i, 1], t[i, 2], t[i + 1, 2]])
-            sizes.append(4)
-            i += 2
-        else:
-            loops.extend(t[i].tolist())
-            sizes.append(3)
-            i += 1
-    return np.asarray(loops, dtype=np.int64), np.asarray(sizes, dtype=np.int64)
-
-
-def build_furniture(scene: dict, work_dir: Path, material):
+def build_furniture(scene: dict, work_dir: Path, out_dir: Path):
     """Street furniture as small groups of boxes, one shape per BGT type.
 
     Every piece shares one material and one atlas, so a couple of thousand
     objects cost one draw call rather than a couple of thousand.
     """
-    furniture_file = scene.get("furniture", {}).get("file")
+    section = scene.get("furniture", {})
+    texture = section.get("texture")
+    if not texture or not (work_dir / texture).is_file():
+        return None
+    # One material for the furniture and the barriers: the atlas covers a
+    # brick wall and a wooden bench alike.
+    material = make_textured_material(
+        "M_furniture", place_texture(work_dir, out_dir, texture), roughness=0.55
+    )
+    furniture_file = section.get("file")
     if not furniture_file or not (work_dir / furniture_file).is_file():
         return None
 

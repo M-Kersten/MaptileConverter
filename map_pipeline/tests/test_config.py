@@ -33,6 +33,25 @@ class TestConfig(unittest.TestCase):
             path.write_text(json.dumps({**area, "layered": {"curb": {"walkway_material": "Klinkers_Grijs"}}}))
             self.assertEqual(load_config(path).layered["curb"]["walkway_material"], "Klinkers_Grijs")
 
+    def test_a_landmark_must_be_a_bag_pand_id(self):
+        """Sixteen digits, as a string: a number loses the leading zero of
+        every Amsterdam id, and a short one matches no building."""
+        area = {
+            "name": "landmarks",
+            "bbox": {"crs": "EPSG:28992", "xmin": 136000, "ymin": 455000,
+                     "xmax": 137000, "ymax": 456000},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "landmarks.json"
+            for bad in (["0344100000021385", "034410000002138"], [344100000021385],
+                        "0344100000021385", ["NL.IMBAG.Pand.0344100000021385"]):
+                path.write_text(json.dumps({**area, "buildings": {"landmarks": bad}}))
+                with self.subTest(landmarks=bad), self.assertRaisesRegex(ValueError, "landmarks"):
+                    load_config(path)
+            path.write_text(json.dumps({**area, "buildings": {"landmarks": ["0344100000021385"]}}))
+            self.assertEqual(load_config(path).buildings["landmarks"], ["0344100000021385"])
+        self.assertEqual(load_config(REPO_ROOT / "config.json").buildings["landmarks"], [])
+
     def test_an_old_config_still_loads_and_says_what_changed(self):
         """A config written for the adaptive terrain and the old road mesher
         loads, and every setting that now does nothing is named, with what

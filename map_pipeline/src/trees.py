@@ -23,6 +23,7 @@ from typing import Any, Iterator
 import numpy as np
 import requests
 
+from .atlases import generate_tree_texture
 from .elevation import NODATA_CUTOFF, fetch_dtm_geotiff
 from .geo import BBox
 from .http_util import ServiceError, get_with_retry
@@ -1054,6 +1055,15 @@ def save_trees(trees: TreeSet, path: Path) -> Path:
     return path
 
 
+def tree_scene(trees: TreeSet, work_dir: Path, trees_cfg: dict) -> dict:
+    """The `trees` section of `scene.json`: the stand-ins and their atlas;
+    empty without trees, or with `trees.geometry` off."""
+    if not len(trees) or not bool(trees_cfg["geometry"]):
+        return {}
+    texture = generate_tree_texture(work_dir, size_px=int(trees_cfg["texture_px"]))
+    return {"file": "trees.npz", "texture": texture.name}
+
+
 def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.json") -> Path:
     """Write the spawn list Unity can instantiate prefabs from.
 
@@ -1098,5 +1108,6 @@ __all__ = [
     "build_trees",
     "iter_bgt_pages",
     "save_trees",
+    "tree_scene",
     "write_tree_list",
 ]

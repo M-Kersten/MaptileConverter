@@ -1,4 +1,9 @@
-"""The buildings: one object each, with facade and photo material slots."""
+"""The buildings: one object each, with facade and photo material slots.
+
+`build_buildings` gets the whole scene description, the work dir and the
+output dir: the facade stage (`src/facades/`) writes what it needs into the
+`facade` section and the work dir, and nothing else has to pass it on.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +12,8 @@ from pathlib import Path
 import numpy as np
 
 from scene.common import _weld_corners, build_mesh_object, log, planar_uv
+from scene.export import place_texture
+from scene.materials import aerial_material, make_textured_material
 
 
 def wall_uvs(
@@ -30,14 +37,53 @@ def wall_uvs(
     return np.column_stack([u, v])
 
 
-def build_buildings(
-    scene: dict,
-    work_dir: Path,
-    facade_materials: list,
-    aerial_material,
-    ground_materials: list | None = None,
-):
+def facade_materials(scene: dict, work_dir: Path, out_dir: Path) -> tuple[list, list]:
+    """The painted walls, one material per facade texture: those of the walls,
+    and those of the ground storey, which are written last."""
+    facade = scene["facade"]
+    normals = facade.get("normal_files") or [None] * len(facade["files"])
+    textures = [
+        (
+            place_texture(work_dir, out_dir, name),
+            place_texture(work_dir, out_dir, normal) if normal else None,
+        )
+        for name, normal in zip(facade["files"], normals)
+    ]
+    n_ground = int(facade.get("ground_variants", 0))
+    walls = textures[: len(textures) - n_ground] if n_ground else textures
+    grounds = textures[len(textures) - n_ground :] if n_ground else []
+    wall_materials = [
+        make_textured_material(
+            # Named after the texture, so the slot says which era and which
+            # look it is -- "M_facade_04_historic_1" rather than
+            # "M_facade_04". With three looks an area carries seventeen wall
+            # materials, and a designer reassigning one has to be able to tell
+            # them apart in a list.
+            "M_facade"
+            if len(walls) == 1
+            else f"M_facade_{colour.stem.replace('facade_', '')}",
+            colour,
+            roughness=0.75,
+            normal_path=normal,
+        )
+        for colour, normal in walls
+    ]
+    ground_materials = [
+        make_textured_material(
+            f"M_facade_{colour.stem.replace('facade_', '')}",
+            colour,
+            roughness=0.6,
+            normal_path=normal,
+        )
+        for colour, normal in grounds
+    ]
+    return wall_materials, ground_materials
+
+
+def build_buildings(scene: dict, work_dir: Path, out_dir: Path):
     """One object per building, with facade and aerial material slots."""
+    wall_materials, ground_materials = facade_materials(scene, work_dir, out_dir)
+    photo = aerial_material(scene, out_dir)
     data = np.load(work_dir / scene["buildings"]["file"])
     wall_tris = data["wall_tris"]
     roof_tris = data["roof_tris"]
@@ -135,8 +181,8 @@ def build_buildings(
         bays = np.maximum(1.0, np.round(wall_height_m / bay_height))
         effective_floor = np.where(special, wall_height_m / bays, effective_floor)
 
-    materials = list(facade_materials) + [aerial_material]
-    aerial_slot = len(facade_materials)
+    materials = list(wall_materials) + [photo]
+    aerial_slot = len(wall_materials)
     ground_slot_base = len(materials)
     if has_ground:
         materials.extend(ground_materials)
@@ -176,9 +222,9 @@ def build_buildings(
 
     material_indices = np.empty(n_walls + n_roofs + n_grounds, dtype=np.int32)
     if n_walls:
-        if style_index is not None and len(facade_materials) > 1:
+        if style_index is not None and len(wall_materials) > 1:
             material_indices[:n_walls] = np.clip(
-                style_index[wall_owner], 0, len(facade_materials) - 1
+                style_index[wall_owner], 0, len(wall_materials) - 1
             )
         else:
             material_indices[:n_walls] = 0

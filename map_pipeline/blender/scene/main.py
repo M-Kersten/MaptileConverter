@@ -6,7 +6,7 @@ Runs two ways, and figures out which on its own:
     python  blender/scene/main.py --work W --out O     # with the pip `bpy`
 
 All the CityJSON and raster work already happened upstream. This script only
-reads ``scene.json``, two npz files and the textures, so it stays thin and needs
+reads ``scene.json``, the npz files and the textures, so it stays thin and needs
 no GUI add-on.
 
 Axes: Blender is built here as X = RD easting, Y = RD northing, Z = NAP height.
@@ -14,9 +14,12 @@ The FBX exporter's Unity preset (forward -Z, up Y) turns that into Unity's
 X = east, Y = up, Z = north.
 
 The builders are the modules beside this one: `materials`, `ground`,
-`buildings`, `placed` (trees, furniture, barriers), `structures` (harbour,
-rails, bridges and tunnels), `collision` and `export`, with what they
-share in `common`. They import each other as `scene.<module>`.
+`buildings`, `placed` (trees, furniture), `structures` (harbour, rails,
+bridges and tunnels, barriers), `collision` and `export`, with what they
+share in `common`. They import each other as `scene.<module>`. Each builder
+gets the whole scene description, the work dir it reads and the output dir
+its textures go to, and makes its own materials: what a stage of the
+pipeline writes, its builder reads, without passing through here.
 """
 
 from __future__ import annotations
@@ -39,8 +42,8 @@ from scene.buildings import build_buildings  # noqa: E402
 from scene.collision import build_collision, reused_colliders  # noqa: E402
 from scene.common import _Layer, log  # noqa: E402
 from scene.export import (  # noqa: E402
-    copy_textures,
     export_fbx,
+    place_texture,
     save_blend,
     write_web_view,
 )
@@ -48,15 +51,10 @@ from scene.ground import (  # noqa: E402
     _layered_summary,
     _terrain_summary,
     build_layered,
-    build_water,
+    build_waterside,
 )
-from scene.materials import (  # noqa: E402
-    make_cutout_material,
-    make_textured_material,
-    table_material,
-)
-from scene.placed import build_barriers, build_furniture, build_trees  # noqa: E402
-from scene.structures import build_harbour, build_rails, build_structures  # noqa: E402
+from scene.placed import build_furniture, build_trees  # noqa: E402
+from scene.structures import build_barriers, build_rails, build_structures  # noqa: E402
 
 
 def parse_args(argv: list[str]) -> tuple[Path, Path]:
@@ -109,118 +107,29 @@ def main() -> int:
     log(f"building scene {scene['name']!r}")
     reset_scene()
 
-    aerial_texture, facade_textures, extra_textures = copy_textures(
-        scene, work_dir, out_dir
+    # The photo beside the FBX, under the name the export gives it.
+    place_texture(
+        work_dir, out_dir, scene["aerial"]["file"], scene["export"]["aerial_name"]
     )
-
-    # Ground-storey textures are written last, so they are the trailing entries.
-    n_ground = int(scene["facade"].get("ground_variants", 0))
-    wall_textures = facade_textures[: len(facade_textures) - n_ground] if n_ground else facade_textures
-    ground_textures = facade_textures[len(facade_textures) - n_ground :] if n_ground else []
-
-    aerial_material = make_textured_material("M_aerial", aerial_texture, roughness=0.9)
-    facade_materials = [
-        make_textured_material(
-            # Named after the texture, so the slot says which era and which
-            # look it is -- "M_facade_04_historic_1" rather than
-            # "M_facade_04". With three looks an area carries seventeen wall
-            # materials, and a designer reassigning one has to be able to tell
-            # them apart in a list.
-            "M_facade"
-            if len(wall_textures) == 1
-            else f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.75,
-            normal_path=normal,
-        )
-        for colour, normal in wall_textures
-    ]
-    ground_materials = [
-        make_textured_material(
-            f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.6,
-            normal_path=normal,
-        )
-        for colour, normal in ground_textures
-    ]
 
     # Each layer its own collection in the .blend and its own parent in the
     # FBX, so Unity's hierarchy reads Buildings > Pand_... rather than a flat
     # list of two thousand names. The ground first: the coarse terrain, and
     # the roads, walkways and grass as objects of their own in it.
-    layered = build_layered(scene, work_dir, aerial_material)
+    layered = build_layered(scene, work_dir, out_dir)
     with _Layer("Buildings", "Buildings"):
-        build_buildings(
-            scene, work_dir, facade_materials, aerial_material, ground_materials
-        )
-
-    if scene["layered"].get("water_surface", True):
-        # The modellers' ground in flat colours, its water too: one object,
-        # at the levels read from the survey plus any tide set in the config.
-        # Move it up or down in Blender for another tide.
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        # One object, so no empty to group it under (it would share its name).
-        with _Layer(f"{prefix}_Water"):
-            water = build_water(
-                scene,
-                work_dir,
-                table_material("Water"),
-                name=f"{prefix}_Water",
-                offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
-                file=str(scene["layered"].get("water_file") or "surfaces.npz"),
-            )
-            if water is not None:
-                water["maptile_role"] = "water"
-                layered["water_object"] = water.name
-    if scene["layered"].get("harbour"):
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
-            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
-
-    if "tree" in extra_textures:
-        with _Layer("Trees", "Trees"):
-            build_trees(
-                scene,
-                work_dir,
-                make_textured_material("M_tree", extra_textures["tree"], roughness=0.85),
-            )
-
-    if "furniture" in extra_textures:
-        # One material for both: the atlas covers a brick wall and a wooden
-        # bench alike, and sharing it keeps the whole streetscape to one draw.
-        furniture_material = make_textured_material(
-            "M_furniture", extra_textures["furniture"], roughness=0.55
-        )
-        with _Layer("Street furniture"):
-            build_furniture(scene, work_dir, furniture_material)
-        with _Layer("Barriers", "Barriers"):
-            build_barriers(
-                scene,
-                work_dir,
-                furniture_material,
-                make_cutout_material("M_fence", extra_textures["fence"], roughness=0.6)
-                if "fence" in extra_textures
-                else None,
-            )
-
-    if "rail" in extra_textures:
-        with _Layer("Rail", "Rails"):
-            build_rails(
-                scene,
-                work_dir,
-                make_textured_material("M_rail", extra_textures["rail"], roughness=0.7),
-            )
-
-    if "structure" in extra_textures:
-        with _Layer("Structures", "Structures"):
-            build_structures(
-                scene,
-                work_dir,
-                make_textured_material(
-                    "M_structure", extra_textures["structure"], roughness=0.8
-                ),
-            )
+        build_buildings(scene, work_dir, out_dir)
+    build_waterside(scene, work_dir, layered)
+    with _Layer("Trees", "Trees"):
+        build_trees(scene, work_dir, out_dir)
+    with _Layer("Street furniture"):
+        build_furniture(scene, work_dir, out_dir)
+    with _Layer("Barriers", "Barriers"):
+        build_barriers(scene, work_dir, out_dir)
+    with _Layer("Rail", "Rails"):
+        build_rails(scene, work_dir, out_dir)
+    with _Layer("Structures", "Structures"):
+        build_structures(scene, work_dir, out_dir)
 
     # After everything visible, because the proxies are built from the same
     # intermediates and the log reads better with them at the end.

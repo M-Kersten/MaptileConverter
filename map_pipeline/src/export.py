@@ -16,6 +16,10 @@ from .geo import GeoContext, rd_bbox_to_wgs84
 
 LOG = logging.getLogger(__name__)
 
+# The version of the output contract (docs/PLAN.md, section 4) this pipeline
+# writes.
+CONTRACT = 1
+
 ATTRIBUTION = {
     "buildings": (
         "3DBAG by the 3D geoinformation research group, TU Delft, and Kadaster "
@@ -56,15 +60,23 @@ def build_metadata(
     lod: str,
     ahn_model: str,
     trees=None,
+    materials_used: list[str] = (),
+    review_spots: list[dict] = (),
     extra: dict[str, Any] | None = None,
 ) -> dict:
-    """Assemble the metadata document."""
+    """Assemble the metadata document.
+
+    `materials_used` is every material in the model, as the Blender stage
+    reported it; `review_spots` the eye-level camera spots of the placements
+    stage, `{x, y, z, yaw}` in Unity coordinates.
+    """
     bbox = geo.bbox
     wgs = rd_bbox_to_wgs84(bbox)
     center_lon, center_lat = geo.to_wgs84(*bbox.center)
 
     metadata: dict[str, Any] = {
         "name": name,
+        "contract": CONTRACT,
         "crs": "EPSG:28992",
         "bbox_rd": [round(v, 3) for v in bbox.as_list()],
         "origin_rd": [round(geo.origin_x, 3), round(geo.origin_y, 3)],
@@ -74,6 +86,8 @@ def build_metadata(
         "aerial_layer": aerial.layer_title,
         "lod": lod,
         "unity_axis": "X=east, Y=up(NAP), Z=north",
+        "review_spots": list(review_spots),
+        "materials_used": list(materials_used),
         # Everything below is additive: the fields above are the documented
         # contract, these make the output self-describing.
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -146,43 +160,35 @@ def write_metadata(metadata: dict, out_dir: Path, filename: str) -> Path:
     return path
 
 
-def _atlas_uv() -> dict[str, list[float]]:
-    """The furniture atlas as a name to UV-centre map, for the scene file."""
-    from .facade import FURNITURE_PATCHES, furniture_uv
-
-    return {name: list(furniture_uv(name)) for name, *_rest in FURNITURE_PATCHES}
-
-
 def write_scene_description(
     *,
     name: str,
     geo: GeoContext,
     terrain,
     aerial,
-    facade_paths: list[tuple[Path, Path | None]],
-    facade_cfg: dict,
-    buildings_cfg: dict,
     export_cfg: dict,
     work_dir: Path,
-    tree_texture: Path | None = None,
-    furniture_texture: Path | None = None,
-    furniture_cfg: dict | None = None,
-    fence_texture: Path | None = None,
-    barriers_cfg: dict | None = None,
-    rail_texture: Path | None = None,
-    rail_kind_names: dict | None = None,
-    structure_texture: Path | None = None,
-    structure_kind_names: dict | None = None,
-    ground_variants: int = 0,
+    facade: dict,
+    trees: dict,
+    furniture: dict,
+    barriers: dict,
+    rails: dict,
+    structures: dict,
     layered: dict,
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
     Keeping the heavy parsing on this side is what lets ``blender/scene/`` stay a
     thin reader instead of depending on a CityJSON add-on inside Blender.
+
+    Each stage makes its own section, and an empty one means the stage made
+    nothing: `facade` from `facades.build_facades`, `trees` from
+    `trees.tree_scene`, `furniture` from `furniture.furniture_scene`,
+    `barriers` from `barriers.barrier_scene`, `rails` from `rails.rail_scene`,
+    `structures` from `structures.structure_scene` and `layered` from
+    `layered.ground_scene`. The Blender builder of each reads it.
     """
     local = geo.local_bbox()
-    furniture_cfg = furniture_cfg or {}
     scene = {
         "name": name,
         "origin_rd": [geo.origin_x, geo.origin_y],
@@ -198,81 +204,12 @@ def write_scene_description(
             "bbox_local": local.as_list(),
             "size_px": aerial.size_px,
         },
-        "facade": {
-            "files": [colour.name for colour, _ in facade_paths],
-            "normal_files": [
-                normal.name if normal else None for _, normal in facade_paths
-            ],
-            "tile_width_m": float(facade_cfg["tile_width_m"]),
-            "floor_height_m": float(facade_cfg["floor_height_m"]),
-            "variants": len(facade_paths),
-            "ground_floor": bool(facade_cfg.get("ground_floor", False)),
-            "ground_variants": int(ground_variants),
-            "ground_floor_height_m": float(
-                facade_cfg.get("ground_floor_height_m", 3.6)
-            ),
-            "monumental_tile_m": float(facade_cfg.get("monumental_tile_m", 7.0)),
-            "monumental_bay_m": float(facade_cfg.get("monumental_bay_m", 9.0)),
-            "industrial_tile_m": float(facade_cfg.get("industrial_tile_m", 9.0)),
-            "industrial_bay_m": float(facade_cfg.get("industrial_bay_m", 6.0)),
-        },
-        "trees": (
-            {"file": "trees.npz", "texture": tree_texture.name}
-            if tree_texture is not None
-            else {}
-        ),
-        "furniture": (
-            {
-                "file": "furniture.npz",
-                "texture": furniture_texture.name,
-                "lamp_height_m": float(furniture_cfg.get("lamp_height_m", 5.0)),
-                "bollard_height_m": float(furniture_cfg.get("bollard_height_m", 0.9)),
-                "bench_length_m": float(furniture_cfg.get("bench_length_m", 1.8)),
-                # Where each material sits in the atlas. Passed rather than
-                # hard-coded on both sides, because the Blender script only
-                # gets what is bundled for it and two copies of a UV table is
-                # two copies to get wrong.
-                "atlas_uv": _atlas_uv(),
-            }
-            if furniture_texture is not None
-            else {}
-        ),
-        # Barriers share the furniture atlas, so they are gated on the same
-        # texture existing rather than on one of their own.
-        "barriers": (
-            {
-                "file": "barriers.npz",
-                # The alpha-clipped fence texture, not the furniture atlas:
-                # a fence is mostly holes and the atlas has none.
-                "texture": fence_texture.name,
-                "fence_tile_m": float(
-                    (barriers_cfg or {}).get("fence_tile_m", 2.5)
-                ),
-            }
-            if fence_texture is not None
-            else {}
-        ),
-        "rails": (
-            {
-                "file": "rails.npz",
-                "texture": rail_texture.name,
-                "kind_names": rail_kind_names or {},
-                # Metres of track one tile of the atlas covers, which is what
-                # puts the sleepers at roughly their real spacing.
-                "tile_length_m": 2.0,
-            }
-            if rail_texture is not None
-            else {}
-        ),
-        "structures": (
-            {
-                "file": "structures.npz",
-                "texture": structure_texture.name,
-                "kind_names": structure_kind_names or {},
-            }
-            if structure_texture is not None
-            else {}
-        ),
+        "facade": facade,
+        "trees": trees,
+        "furniture": furniture,
+        "barriers": barriers,
+        "rails": rails,
+        "structures": structures,
         "export": {
             "fbx_name": export_cfg["fbx_name"],
             "aerial_name": export_cfg["aerial_name"],
@@ -286,10 +223,7 @@ def write_scene_description(
                 export_cfg.get("collision_tree_crowns", True)
             ),
         },
-        # The ground as the modellers build it: the coarse terrain with
-        # roads, walkways and grass as their own objects in it, and the
-        # walkways carry the curb generator.
-        "layered": dict(layered),
+        "layered": layered,
     }
 
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -326,6 +260,7 @@ def write_attribution(out_dir: Path) -> Path:
 
 __all__ = [
     "ATTRIBUTION",
+    "CONTRACT",
     "build_metadata",
     "write_attribution",
     "write_metadata",

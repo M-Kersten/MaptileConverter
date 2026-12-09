@@ -16,7 +16,8 @@ from scene.common import (
     log,
     planar_uv,
 )
-from scene.materials import table_material
+from scene.materials import aerial_material, table_material
+from scene.structures import build_harbour
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +69,34 @@ def build_water(scene: dict, work_dir: Path, material, name: str, file: str,
     bodies = len(data["water_levels"]) if "water_levels" in data.files else 0
     log(f"water: {bodies} bodies, {n_triangles} triangles")
     return obj
+
+
+def build_waterside(scene: dict, work_dir: Path, layered: dict) -> None:
+    """The water surface and the harbour, each in a layer of its own, after
+    the buildings as they have always come in the file. What was made goes
+    into `layered`, the ground's part of the summary."""
+    cfg = scene["layered"]
+    prefix = str(cfg.get("prefix") or "Area")
+    if cfg.get("water_surface", True):
+        # The modellers' ground in flat colours, its water too: one object,
+        # at the levels read from the survey plus any tide set in the config.
+        # Move it up or down in Blender for another tide. One object, so no
+        # empty to group it under (it would share its name).
+        with _Layer(f"{prefix}_Water"):
+            water = build_water(
+                scene,
+                work_dir,
+                table_material("Water"),
+                name=f"{prefix}_Water",
+                offset_m=float(cfg.get("water_level_offset_m", 0.0)),
+                file=str(cfg.get("water_file") or "surfaces.npz"),
+            )
+            if water is not None:
+                water["maptile_role"] = "water"
+                layered["water_object"] = water.name
+    if cfg.get("harbour"):
+        with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
+            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
 
 
 # How many of the lowest and the highest layer vertices the summary lists.
@@ -420,7 +449,7 @@ def _faces_subset(vertices, loops, starts, sizes, faces):
     return vertices[used].copy(), local.ravel(), local_starts, face_sizes, used
 
 
-def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
+def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     """The ground as one sheet in pieces: the terrain, roads, walkways, grass.
 
     Every face of the ground is in exactly one object. The terrain object
@@ -452,6 +481,7 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
     _GROUND.update(vertices=vertices, loops=loops, starts=starts, sizes=sizes)
 
     materials = {name: table_material(name) for name in material_names}
+    photo = aerial_material(scene, out_dir)
 
     # ---- the terrain: the ground no layer covers ---------------------------
     bare = np.flatnonzero((face_object < 0) | (face_layer == 0))
@@ -467,7 +497,7 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
             local_sizes,
             planar_uv(points[local][:, :2], bbox_local),
             np.zeros(len(local_sizes)),
-            [aerial_material],
+            [photo],
             shade_smooth=True,
         )
         terrain["maptile_role"] = "terrain"

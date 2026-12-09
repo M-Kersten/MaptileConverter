@@ -31,7 +31,13 @@ def make_textured_material(
     this survives the trip into Unity as an albedo map. A normal map, when given,
     goes through a Normal Map node, which the FBX exporter writes to the
     material's bump slot.
+
+    Made once per name and shared, as `table_material` is: the furniture and
+    the barriers both wear the furniture atlas.
     """
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
     material = new_node_material(name)
     nodes = material.node_tree.nodes
     links = material.node_tree.links
@@ -75,6 +81,14 @@ def make_textured_material(
             break
 
     return material
+
+
+def aerial_material(scene: dict, out_dir: Path):
+    """The photo, `M_aerial`, from its copy beside the FBX: one material per
+    area, on the ground that no layer covers and on the roofs."""
+    return make_textured_material(
+        "M_aerial", out_dir / scene["export"]["aerial_name"], roughness=0.9
+    )
 
 
 def make_cutout_material(name: str, image_path: Path, roughness: float):

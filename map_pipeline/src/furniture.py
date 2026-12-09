@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .atlases import furniture_atlas_uv, generate_furniture_texture
 from .bgt import fetch_current
 from .geo import BBox
 
@@ -196,6 +197,22 @@ def save_furniture(furniture: FurnitureSet, path: Path) -> Path:
     return path
 
 
+def furniture_scene(furniture: FurnitureSet, work_dir: Path, furniture_cfg: dict) -> dict:
+    """The `furniture` section of `scene.json`: the stand-ins, their sizes
+    and the atlas; empty when the area has none."""
+    if not len(furniture):
+        return {}
+    texture = generate_furniture_texture(work_dir)
+    return {
+        "file": "furniture.npz",
+        "texture": texture.name,
+        "lamp_height_m": float(furniture_cfg.get("lamp_height_m", 5.0)),
+        "bollard_height_m": float(furniture_cfg.get("bollard_height_m", 0.9)),
+        "bench_length_m": float(furniture_cfg.get("bench_length_m", 1.8)),
+        "atlas_uv": furniture_atlas_uv(),
+    }
+
+
 __all__ = [
     "KIND_ART",
     "KIND_BENCH",
@@ -215,5 +232,6 @@ __all__ = [
     "WANTED",
     "FurnitureSet",
     "build_furniture",
+    "furniture_scene",
     "save_furniture",
 ]

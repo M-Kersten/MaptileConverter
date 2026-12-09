@@ -29,12 +29,15 @@ stage.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from .elevation import mesh_survey_error
+from .harbour import HarbourSet, build_harbour
 from .terrain_mesh import (
     GRID_SIZE,
     TerrainMesh,
@@ -651,6 +654,115 @@ def _objects(face_layer, *, prefix):
     return face_object, names, layers
 
 
+# ---------------------------------------------------------------------------
+# The stage, and what it hands the Blender stage
+# ---------------------------------------------------------------------------
+
+
+def build_ground(
+    bbox,
+    work_dir: Path,
+    *,
+    layered_cfg: dict,
+    surfaces_cfg: dict,
+    terrain,
+    surfaces,
+    level_dsm=None,
+) -> tuple[LayeredGround, HarbourSet]:
+    """The terrain and ground layers stage, and the harbour along its water.
+
+    The modellers' ground: a coarse terrain within tolerance of the survey,
+    the roads, walkways and grass lying on it as objects of their own. Built
+    before anything is placed, which then stands on whichever layer is under
+    it, so `terrain.mesh` and `terrain.layers` become this ground and both are
+    saved. `layered_cfg` and `surfaces_cfg` are the config's sections,
+    `level_dsm` the surface model the water levels were read from.
+    """
+    curb = layered_cfg["curb"]
+    ground = build_layered_ground(
+        terrain,
+        surfaces.areas,
+        prefix=str(layered_cfg["prefix"]),
+        tolerance_m=float(layered_cfg["tolerance_m"]),
+        outline_m=float(layered_cfg["outline_m"]),
+        walkway_raise_m=(
+            float(curb["height_m"]) - float(curb["height_offset_curb_m"])
+            if layered_cfg.get("kerbs", True)
+            else 0.0
+        ),
+        # Carved in as ditches and canals; no water surface is drawn.
+        water=surfaces.water,
+        quays=surfaces.quays,
+        ditch_depth_m=float(layered_cfg["ditch_depth_m"]),
+        square_m=float(layered_cfg["square_m"]),
+    )
+    terrain.mesh = ground.mesh
+    terrain.layers = ground
+    ground.save(work_dir)
+    error = mesh_survey_error(terrain, tolerance_m=float(layered_cfg["tolerance_m"]))
+    if error:
+        terrain.survey_error = error
+        LOG.info(
+            "terrain within %.3f m of the survey on 95%% of the ground, %.3f m on 99%%",
+            error["p95_m"],
+            error["p99_m"],
+        )
+    terrain.save(work_dir)
+
+    harbour = HarbourSet()
+    if surfaces.water and bool(layered_cfg.get("harbour", True)):
+        # Quay faces, jetties, pontoons and mooring posts, at the water
+        # levels the surfaces read and the ground just built.
+        harbour = build_harbour(
+            bbox,
+            work_dir,
+            water=surfaces.water,
+            quays=surfaces.quays,
+            surface_at=ground.surface_at,
+            dsm_path=level_dsm,
+            fetch_kwargs={
+                "page_limit": int(surfaces_cfg["page_limit"]),
+                "timeout": float(surfaces_cfg["timeout_s"]),
+                "max_retries": int(surfaces_cfg["max_retries"]),
+                "max_pages": int(surfaces_cfg["max_pages"]),
+            },
+        )
+    return ground, harbour
+
+
+def ground_scene(layered_cfg: dict, ground: LayeredGround, harbour: HarbourSet) -> dict:
+    """The `layered` section of `scene.json`: what the Blender stage needs to
+    build the ground, the water and the harbour."""
+    curb = layered_cfg["curb"]
+    return {
+        "file": "layered_ground.npz",
+        "prefix": str(layered_cfg["prefix"]),
+        "kerbs": bool(layered_cfg.get("kerbs", True)),
+        # The curb generator's own inputs, by the names its interface uses.
+        "curb": {
+            "Width": float(curb["width_m"]),
+            "Height": float(curb["height_m"]),
+            "Height Offset Curb": float(curb["height_offset_curb_m"]),
+            "Curb Slant": float(curb["slant"]),
+            "Bevel": float(curb["bevel_m"]),
+            "Bevel Inner": float(curb["bevel_inner_m"]),
+            "Walkway Height Offset": float(curb["walkway_height_offset_m"]),
+            "Bevel Curb Outer": bool(curb["bevel_curb_outer"]),
+            "Bevel Curb Inner": bool(curb["bevel_curb_inner"]),
+            "Smooth by Angle": math.radians(float(curb["smooth_angle_deg"])),
+        },
+        "water_surface": bool(layered_cfg.get("water_surface", True)),
+        "harbour": "harbour.npz" if len(harbour) else "",
+        "water_level_offset_m": float(layered_cfg.get("water_level_offset_m", 0.0)),
+        "walkway_material": str(curb.get("walkway_material") or ""),
+        "curb_material": str(curb.get("curb_material") or "Beton"),
+        "stats": {
+            k: v for k, v in ground.stats.items()
+            if k in ("faces", "vertices", "quad_share", "grid_error_max_m")
+        },
+    }
+
+
 __all__ = [
     "GRASS",
     "GroundArea",
@@ -661,7 +773,9 @@ __all__ = [
     "ROAD",
     "TERRAIN",
     "WALKWAY",
+    "build_ground",
     "build_layered_ground",
     "classify",
+    "ground_scene",
     "object_name",
 ]

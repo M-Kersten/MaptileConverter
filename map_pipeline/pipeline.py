@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
 import shutil
 import subprocess
@@ -39,16 +38,10 @@ if __name__ == "__main__":
         raise SystemExit(2)
 
 from src.bgt import use_cache as bgt_cache  # noqa: E402
-from src.harbour import HarbourSet, build_harbour  # noqa: E402
 from src.buildings import build_buildings  # noqa: E402
 from src.config import PipelineConfig, load_config  # noqa: E402
-from src.elevation import (  # noqa: E402
-    build_terrain,
-    ensure_dsm,
-    mesh_survey_error,
-    raster_sampler,
-)
-from src.layered import build_layered_ground  # noqa: E402
+from src.elevation import build_terrain, ensure_dsm, raster_sampler  # noqa: E402
+from src.layered import build_ground, ground_scene  # noqa: E402
 from src.export import (  # noqa: E402
     build_metadata,
     write_attribution,
@@ -62,34 +55,20 @@ from src.sources import (  # noqa: E402
     enabled_sources,
     health_targets,
 )
-from src.facade import (  # noqa: E402
-    LookPlan,
-    generate_facade_textures,
-    generate_fence_texture,
-    generate_furniture_texture,
-    generate_rail_texture,
-    generate_structure_texture,
-    generate_tree_texture,
-)
-from src.barriers import BarrierSet, build_barriers  # noqa: E402
-from src.furniture import FurnitureSet, build_furniture  # noqa: E402
+from src.facades import build_facades  # noqa: E402
+from src.barriers import BarrierSet, barrier_scene, build_barriers  # noqa: E402
+from src.furniture import FurnitureSet, build_furniture, furniture_scene  # noqa: E402
 from src.imagery import build_aerial  # noqa: E402
-from src.rails import KIND_NAMES as RAIL_KIND_NAMES  # noqa: E402
-from src.rails import RailSet, build_rails, save_rails  # noqa: E402
-from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
+from src.rails import RailSet, build_rails, rail_scene  # noqa: E402
 from src.structures import (  # noqa: E402
     StructureSet,
     build_structures,
     deck_surface,
-    save_structures,
+    structure_scene,
 )
-from src.placements import write_placements  # noqa: E402
+from src.placements import build_placements  # noqa: E402
 from src.surfaces import build_surfaces, write_land_cover  # noqa: E402
-from src.trees import (  # noqa: E402
-    TreeSet,
-    build_trees,
-    write_tree_list,
-)
+from src.trees import TreeSet, build_trees, tree_scene  # noqa: E402
 from src.usage import UsageSet, fetch_usage  # noqa: E402
 from src.checks.aerial import check_aerial  # noqa: E402
 from src.checks.barriers import check_barriers  # noqa: E402
@@ -446,6 +425,17 @@ def run_blender_stage(
     )
 
 
+def _blender_summary(work_dir: Path) -> dict:
+    """What the Blender stage says it built, or nothing without a readable one."""
+    path = work_dir / "blender_summary.json"
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        return {}
+
+
 def _collision_metadata(work_dir: Path) -> dict:
     """The collision block for metadata.json, read back from Blender's summary.
 
@@ -454,48 +444,8 @@ def _collision_metadata(work_dir: Path) -> dict:
     off, contributes nothing and the key stays out of the metadata entirely
     rather than appearing empty.
     """
-    path = work_dir / "blender_summary.json"
-    if not path.is_file():
-        return {}
-    try:
-        summary = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    collision = summary.get("collision") or {}
+    collision = _blender_summary(work_dir).get("collision") or {}
     return {"collision": collision} if collision.get("objects") else {}
-
-
-def layered_scene(config: PipelineConfig, ground, harbour=None) -> dict:
-    """What the Blender stage needs to build the modellers' ground."""
-    settings = config.layered
-    curb = settings["curb"]
-    return {
-        "file": "layered_ground.npz",
-        "prefix": str(settings["prefix"]),
-        "kerbs": bool(settings.get("kerbs", True)),
-        # The curb generator's own inputs, by the names its interface uses.
-        "curb": {
-            "Width": float(curb["width_m"]),
-            "Height": float(curb["height_m"]),
-            "Height Offset Curb": float(curb["height_offset_curb_m"]),
-            "Curb Slant": float(curb["slant"]),
-            "Bevel": float(curb["bevel_m"]),
-            "Bevel Inner": float(curb["bevel_inner_m"]),
-            "Walkway Height Offset": float(curb["walkway_height_offset_m"]),
-            "Bevel Curb Outer": bool(curb["bevel_curb_outer"]),
-            "Bevel Curb Inner": bool(curb["bevel_curb_inner"]),
-            "Smooth by Angle": math.radians(float(curb["smooth_angle_deg"])),
-        },
-        "water_surface": bool(settings.get("water_surface", True)),
-        "harbour": "harbour.npz" if harbour is not None and len(harbour) else "",
-        "water_level_offset_m": float(settings.get("water_level_offset_m", 0.0)),
-        "walkway_material": str(curb.get("walkway_material") or ""),
-        "curb_material": str(curb.get("curb_material") or "Beton"),
-        "stats": {
-            k: v for k, v in ground.stats.items()
-            if k in ("faces", "vertices", "quad_share", "grid_error_max_m")
-        },
-    }
 
 
 def run(config: PipelineConfig, args: argparse.Namespace) -> int:
@@ -576,10 +526,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         config.structures["bridges"] or config.structures["tunnels"]
     )
 
-    # Seven fixed stages, plus the optional sources, plus Blender. The ground
+    # Eight fixed stages, plus the optional sources, plus Blender. The ground
     # is made of the BGT surfaces, so they are fetched even with water and
     # land cover both off.
-    total = 7 + sum(
+    total = 8 + sum(
         (
             want_trees, want_furniture, want_barriers,
             want_usage, want_rails, want_structures,
@@ -638,72 +588,21 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             config.bbox,
             work_dir,
             buildings_cfg=config.buildings,
-            terrain_sampler=terrain.sample,
-            facade_variants=int(config.facade["variants"]),
-            ground_floor_height_m=(
-                float(config.facade["ground_floor_height_m"])
-                if config.facade["ground_floor"]
-                else None
-            ),
-            usage=usage if len(usage) else None,
             facade_cfg=config.facade,
+            terrain_sampler=terrain.sample,
+            usage=usage,
         )
 
-    harbour = HarbourSet()
     with Stage("terrain and ground layers", next_step(), total):
-        # The modellers' ground: a coarse terrain within tolerance of the
-        # survey, the roads, walkways and grass lying on it as objects of
-        # their own. Built before anything is placed, which then stands on
-        # whichever layer is under it.
-        settings = config.layered
-        curb = settings["curb"]
-        ground_layers = build_layered_ground(
-            terrain,
-            surfaces.areas,
-            prefix=str(settings["prefix"]),
-            tolerance_m=float(settings["tolerance_m"]),
-            outline_m=float(settings["outline_m"]),
-            walkway_raise_m=(
-                float(curb["height_m"]) - float(curb["height_offset_curb_m"])
-                if settings.get("kerbs", True)
-                else 0.0
-            ),
-            # Carved in as ditches and canals; no water surface is drawn.
-            water=surfaces.water,
-            quays=surfaces.quays,
-            ditch_depth_m=float(settings["ditch_depth_m"]),
-            square_m=float(settings["square_m"]),
+        ground_layers, harbour = build_ground(
+            config.bbox,
+            work_dir,
+            layered_cfg=config.layered,
+            surfaces_cfg=config.surfaces,
+            terrain=terrain,
+            surfaces=surfaces,
+            level_dsm=level_dsm,
         )
-        terrain.mesh = ground_layers.mesh
-        terrain.layers = ground_layers
-        ground_layers.save(work_dir)
-        error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]))
-        if error:
-            terrain.survey_error = error
-            LOG.info(
-                "terrain within %.3f m of the survey on 95%% of the ground, "
-                "%.3f m on 99%%",
-                error["p95_m"],
-                error["p99_m"],
-            )
-        terrain.save(work_dir)
-        if surfaces.water and bool(settings.get("harbour", True)):
-            # Quay faces, jetties, pontoons and mooring posts, at the
-            # water levels just read and the ground just built.
-            harbour = build_harbour(
-                config.bbox,
-                work_dir,
-                water=surfaces.water,
-                quays=surfaces.quays,
-                surface_at=ground_layers.surface_at,
-                dsm_path=level_dsm,
-                fetch_kwargs={
-                    "page_limit": int(config.surfaces["page_limit"]),
-                    "timeout": float(config.surfaces["timeout_s"]),
-                    "max_retries": int(config.surfaces["max_retries"]),
-                    "max_pages": int(config.surfaces["max_pages"]),
-                },
-            )
 
     # The top of every bridge deck, for the things that stand on one: a tree in
     # a planter on a station deck, a parapet along a canal bridge. Read once,
@@ -729,7 +628,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             )
 
     trees = TreeSet()
-    tree_texture = None
+    tree_section: dict = {}
     if want_trees:
         with Stage("trees (BGT points, AHN heights)", next_step(), total):
             trees = build_trees(
@@ -746,18 +645,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
                 ),
             )
-            if len(trees):
-                write_tree_list(trees, config.geo, out_dir)
-                write_placements(
-                    out_dir, config.geo, terrain.center_z_nap, trees=trees.trees
-                )
-                if bool(config.trees["geometry"]):
-                    tree_texture = generate_tree_texture(
-                        work_dir, size_px=int(config.trees["texture_px"])
-                    )
+            tree_section = tree_scene(trees, work_dir, config.trees)
 
     furniture = FurnitureSet()
-    furniture_texture = None
+    furniture_section: dict = {}
     if want_furniture:
         with Stage("street furniture (BGT)", next_step(), total):
             furniture = build_furniture(
@@ -766,11 +657,22 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 furniture_cfg=config.furniture,
                 terrain=terrain,
             )
-            if len(furniture):
-                furniture_texture = generate_furniture_texture(work_dir)
+            furniture_section = furniture_scene(furniture, work_dir, config.furniture)
+
+    with Stage("placements", next_step(), total):
+        review_spots = build_placements(
+            out_dir,
+            config.geo,
+            terrain=terrain,
+            trees=trees,
+            furniture=furniture,
+            buildings=buildings,
+            surfaces=surfaces,
+            landmarks=config.buildings["landmarks"],
+        )
 
     barriers = BarrierSet()
-    fence_texture = None
+    barrier_section: dict = {}
     if want_barriers:
         with Stage("walls, fences and hedges (BGT)", next_step(), total):
             # A parapet on a bridge stands on its deck, not on the ground (or
@@ -792,28 +694,19 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 surface_at=surface_at,
                 buildings=buildings,
             )
-            # Shares the furniture atlas: the same eight flat patches cover a
-            # brick wall and a wooden bench, and one texture is one material.
-            if len(barriers):
-                if furniture_texture is None:
-                    furniture_texture = generate_furniture_texture(work_dir)
-                # Its own texture, with real holes in it: a fence drawn on the
-                # opaque atlas is a hoarding.
-                fence_texture = generate_fence_texture(work_dir)
+            barrier_section = barrier_scene(barriers, work_dir, config.barriers)
 
     rails = RailSet()
-    rail_texture = None
+    rail_section: dict = {}
     if want_rails:
         with Stage("railways (BGT)", next_step(), total):
             rails = build_rails(
                 config.bbox, work_dir, rails_cfg=config.rails, terrain=terrain
             )
-            if len(rails.ballast_tris) or len(rails.rail_tris):
-                save_rails(rails, work_dir / "rails.npz")
-                rail_texture = generate_rail_texture(work_dir)
+            rail_section = rail_scene(rails, work_dir)
 
     structures = StructureSet()
-    structure_texture = None
+    structure_section: dict = {}
     if want_structures:
         with Stage("bridges and tunnels (BGT)", next_step(), total):
             # A bridge deck is a hard surface the surface model sees, so its
@@ -839,24 +732,17 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # Railings along the sides of decks over water.
                 water=surfaces.water,
             )
-            if len(structures.tris):
-                save_structures(structures, work_dir / "structures.npz")
-                structure_texture = generate_structure_texture(work_dir)
+            structure_section = structure_scene(structures, work_dir)
 
-    with Stage("facade textures", next_step(), total):
-        facade_cfg = dict(config.facade)
-        facade_cfg["ground_by_function"] = bool(len(usage))
-        # The look allocation the buildings were numbered against. Generating
-        # a different set here would put the wrong wall on every building
-        # after the first era whose count changed.
-        plan = (
-            LookPlan(buildings.facade_looks) if buildings.facade_looks else None
-        )
-        facade_paths = generate_facade_textures(
-            work_dir, facade_cfg=facade_cfg, plan=plan
-        )
-        ground_variants = (
-            (2 if len(usage) else 1) if config.facade["ground_floor"] else 0
+    with Stage("facades", next_step(), total):
+        facade_section = build_facades(
+            buildings,
+            usage=usage,
+            surfaces=surfaces,
+            aerial=aerial,
+            work_dir=work_dir,
+            facade_cfg=config.facade,
+            buildings_cfg=config.buildings,
         )
 
     with Stage("scene description", next_step(), total):
@@ -865,24 +751,15 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             geo=config.geo,
             terrain=terrain,
             aerial=aerial,
-            facade_paths=facade_paths,
-            facade_cfg=config.facade,
-            buildings_cfg=config.buildings,
             export_cfg=config.export,
             work_dir=work_dir,
-            tree_texture=tree_texture,
-            furniture_texture=furniture_texture,
-            furniture_cfg=config.furniture,
-            fence_texture=fence_texture,
-            barriers_cfg=config.barriers,
-            rail_texture=rail_texture,
-            rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
-            structure_texture=structure_texture,
-            structure_kind_names={
-                str(k): v for k, v in STRUCTURE_KIND_NAMES.items()
-            },
-            ground_variants=ground_variants,
-            layered=layered_scene(config, ground_layers, harbour),
+            facade=facade_section,
+            trees=tree_section,
+            furniture=furniture_section,
+            barriers=barrier_section,
+            rails=rail_section,
+            structures=structure_section,
+            layered=ground_scene(config.layered, ground_layers, harbour),
         )
 
     if not args.skip_blender:
@@ -902,6 +779,8 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             lod=str(config.buildings["lod"]),
             ahn_model=str(config.terrain["ahn_model"]),
             trees=trees,
+            materials_used=_blender_summary(work_dir).get("materials") or [],
+            review_spots=review_spots,
             extra={
                 "surfaces": surfaces.stats(),
                 "street_furniture": furniture.stats(),

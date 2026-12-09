@@ -584,15 +584,15 @@ class TestFacadeLooks(unittest.TestCase):
         self.assertEqual(plan.total_slots, 20)
         self.assertLess(max(967 / 12, 240 / 3), 100)
 
-    def test_the_pipeline_hands_the_plan_to_the_texture_stage(self):
+    def test_the_facade_stage_is_handed_the_plan(self):
         """Both sides have to use one allocation. The buildings stage
         measures it; the facade stage has to be given it rather than
         recomputing from config and hoping they agree."""
         import inspect
 
-        import pipeline
+        from src import facades
 
-        source = inspect.getsource(pipeline.run)
+        source = inspect.getsource(facades.build_facades)
         self.assertIn("LookPlan(buildings.facade_looks)", source)
         self.assertIn("plan=plan", source)
 

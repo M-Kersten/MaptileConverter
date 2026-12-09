@@ -168,41 +168,12 @@ def write_web_view(work_dir: Path, out_dir: Path, blend: Path) -> dict:
         return {}
 
 
-def copy_textures(
-    scene: dict, work_dir: Path, out_dir: Path
-) -> tuple[Path, list[tuple[Path, Path | None]], dict[str, Path]]:
-    """Place the textures beside the FBX before the materials reference them."""
+def place_texture(work_dir: Path, out_dir: Path, name: str, as_name: str = "") -> Path:
+    """Copy a texture from the work dir to beside the FBX, where the materials
+    reference it, and return the copy. `as_name` renames it on the way."""
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    def copy(name: str) -> Path:
-        src = work_dir / name
-        dst = out_dir / name
-        if src.resolve() != dst.resolve():
-            shutil.copyfile(src, dst)
-        return dst
-
-    aerial_src = work_dir / scene["aerial"]["file"]
-    aerial_dst = out_dir / scene["export"]["aerial_name"]
-    if aerial_src.resolve() != aerial_dst.resolve():
-        shutil.copyfile(aerial_src, aerial_dst)
-
-    normals = scene["facade"].get("normal_files") or [None] * len(
-        scene["facade"]["files"]
-    )
-    facades = [
-        (copy(name), copy(normal) if normal else None)
-        for name, normal in zip(scene["facade"]["files"], normals)
-    ]
-
-    extras: dict[str, Path] = {}
-    for key, section in (
-        ("tree", "trees"),
-        ("furniture", "furniture"),
-        ("fence", "barriers"),
-        ("rail", "rails"),
-        ("structure", "structures"),
-    ):
-        name = scene.get(section, {}).get("texture")
-        if name and (work_dir / name).is_file():
-            extras[key] = copy(name)
-    return aerial_dst, facades, extras
+    source = work_dir / name
+    copy = out_dir / (as_name or name)
+    if source.resolve() != copy.resolve():
+        shutil.copyfile(source, copy)
+    return copy

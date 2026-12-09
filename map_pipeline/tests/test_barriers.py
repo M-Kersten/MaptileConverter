@@ -335,7 +335,7 @@ class TestStreetDetail(unittest.TestCase):
         A style naming a patch that is not there would take the fallback UV and
         paint a hedge in dark metal."""
         from src.barriers import AREA_STYLES, LINE_STYLES
-        from src.facade import FURNITURE_PATCHES, furniture_uv
+        from src.atlases import FURNITURE_PATCHES, furniture_uv
 
         available = {name for name, *_rest in FURNITURE_PATCHES}
         for style in (*LINE_STYLES.values(), *AREA_STYLES.values()):
@@ -349,7 +349,7 @@ class TestStreetDetail(unittest.TestCase):
         the top, metal read hedge: the green canopy roof at Utrecht Centraal."""
         from PIL import Image
 
-        from src.facade import FURNITURE_PATCHES, furniture_uv, generate_furniture_texture
+        from src.atlases import FURNITURE_PATCHES, furniture_uv, generate_furniture_texture
 
         with tempfile.TemporaryDirectory() as tmp:
             image = np.asarray(Image.open(generate_furniture_texture(Path(tmp))), dtype=float)
@@ -370,7 +370,7 @@ class TestStreetDetail(unittest.TestCase):
 
     def test_blenders_fallback_atlas_table_matches(self):
         """The Blender stage keeps its own copy of the table for an older scene file."""
-        from src.facade import FURNITURE_PATCHES, furniture_uv
+        from src.atlases import FURNITURE_PATCHES, furniture_uv
 
         source = _scene_source()
         for name, *_rest in FURNITURE_PATCHES:
@@ -777,7 +777,7 @@ class TestStreetDetail(unittest.TestCase):
 
         from PIL import Image
 
-        from src.facade import generate_fence_texture
+        from src.atlases import generate_fence_texture
 
         with tempfile.TemporaryDirectory() as folder:
             path = generate_fence_texture(Path(folder), size_px=128)

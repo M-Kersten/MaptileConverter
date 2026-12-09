@@ -1216,13 +1216,19 @@ def build_buildings(
     work_dir: Path,
     *,
     buildings_cfg: dict,
+    facade_cfg: dict,
     terrain_sampler: Callable[[Any, Any], Any] | None = None,
-    facade_variants: int = 1,
-    ground_floor_height_m: float | None = None,
     usage=None,
-    facade_cfg: dict | None = None,
 ) -> BuildingSet:
-    """Fetch, clean, ground, and cache the buildings for `bbox`."""
+    """Fetch, clean, ground, and cache the buildings for `bbox`.
+
+    `buildings_cfg` and `facade_cfg` are the config's `buildings` and
+    `facade` sections.
+    """
+    facade_variants = int(facade_cfg["variants"])
+    ground_floor_height_m = (
+        float(facade_cfg["ground_floor_height_m"]) if facade_cfg["ground_floor"] else None
+    )
     result = fetch_buildings(
         bbox, buildings_cfg=buildings_cfg, work_dir=work_dir
     )
@@ -1273,9 +1279,7 @@ def build_buildings(
     if ground_floor_height_m:
         apply_ground_floor_split(result, ground_floor_height_m)
 
-    style_index, plan = assign_facade_slots(
-        result, facade_variants, facade_cfg or {}
-    )
+    style_index, plan = assign_facade_slots(result, facade_variants, facade_cfg)
     result.facade_looks = plan.per_era
     if plan.wall_slots > facade_variants:
         busiest = max(

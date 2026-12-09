@@ -184,11 +184,43 @@ def write_placements(out_dir: Path, geo, ground_z_offset_nap: float, *, trees=()
     # One item per line: a diff between two runs reads item by item.
     head = json.dumps({k: v for k, v in data.items() if k != "items"}, allow_nan=False)
     lines = ",\n".join(json.dumps(i, allow_nan=False) for i in data["items"])
+    body = f"\n{lines}\n" if lines else ""
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / FILE_NAME
-    path.write_text(f'{head[:-1]}, "items": [\n{lines}\n]}}\n', encoding="utf-8")
+    path.write_text(f'{head[:-1]}, "items": [{body}]}}\n', encoding="utf-8")
     LOG.info("wrote %s (%d items)", path, len(data["items"]))
     return path
+
+
+def build_placements(
+    out_dir: Path,
+    geo,
+    *,
+    terrain,
+    trees,
+    furniture,
+    buildings,
+    surfaces,
+    landmarks: Sequence[str] = (),
+) -> list[dict]:
+    """The placements stage: write `placements.json`, and return the review
+    spots for `metadata.json` (contract 4.6).
+
+    Runs after the trees and the street furniture, whether or not the area
+    has any. `terrain` is the `TerrainResult` (`center_z_nap` is the model's
+    vertical origin, `layers` the ground as built), `trees` the `TreeSet`,
+    `furniture` the `FurnitureSet`, `buildings` the `BuildingSet` (footprints
+    and BAG ids), `surfaces` the `SurfaceSet` (the BGT road polygons in
+    `roads` and `areas`), and `landmarks` the BAG ids of
+    `buildings.landmarks`. Writes `trees.json` beside it while that file
+    lasts. Today the manifest holds the trees and there are no review spots.
+    """
+    if len(trees):
+        from .trees import write_tree_list
+
+        write_tree_list(trees, geo, out_dir)
+    write_placements(out_dir, geo, terrain.center_z_nap, trees=trees.trees)
+    return []
 
 
 def _is(value, kind) -> bool:
