@@ -2,7 +2,45 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
+
+
+class TestMaterialsCheck(unittest.TestCase):
+    """The materials on the faces held against the table (docs/PLAN.md, 4.1)."""
+
+    def _materials_check(self, used):
+        """The check as check_export runs it, on a summary that says `used`."""
+        from src.checks.common import CheckReport
+        from src.checks.export import check_export
+        from src.geo import BBox
+
+        report = CheckReport()
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            summary = {"bounds_local": {"x": [-200.0, 200.0], "y": [-200.0, 200.0]},
+                       "materials_used": used}
+            (work / "blender_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            check_export(report, work, work_dir=work, bbox=BBox(0.0, 0.0, 400.0, 400.0),
+                         fbx_name="model.fbx", aerial_name="aerial.png",
+                         metadata_name="metadata.json")
+        (check,) = [c for c in report.checks if c.name == "materials_in_table"]
+        return check
+
+    def test_the_table_and_the_photo_pass(self):
+        self.assertTrue(self._materials_check(["Asfalt", "Beton", "Gras", "M_aerial"]).passed)
+
+    def test_a_name_outside_the_table_is_a_warning_with_the_name(self):
+        """Today's textured materials are outside the table until their
+        packages replace them, so this warns rather than fails."""
+        check = self._materials_check(["Asfalt", "M_aerial", "M_facade_04_historic_1", "M_tree"])
+        self.assertFalse(check.passed)
+        self.assertEqual(check.severity, "warning")
+        self.assertIn("2 of the 4", check.detail)
+        self.assertIn("M_facade_04_historic_1, M_tree", check.detail)
+        self.assertNotIn("M_aerial", check.detail)
 
 
 class TestCentringCheck(unittest.TestCase):

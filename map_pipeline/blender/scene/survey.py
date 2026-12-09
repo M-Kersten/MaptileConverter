@@ -11,7 +11,7 @@ import numpy as np
 from common import build_mesh_object, log, planar_uv
 from export import _triangulate_on_export
 from ground import _load_surfaces
-from materials import make_plain_material
+from materials import flat_material
 
 
 def _water_bed_grid(scene: dict, work_dir: Path, shape=None) -> np.ndarray | None:
@@ -101,7 +101,7 @@ def build_roads(scene: dict, work_dir: Path, make_material):
         if code not in materials:
             label = str(names.get(str(code), f"class_{code}"))
             if label == "kerb":
-                materials[code] = make_plain_material("M_road_kerb", (0.42, 0.42, 0.40), 0.8)
+                materials[code] = flat_material("Beton")
             else:
                 materials[code] = make_material(f"M_road_{label.replace('road_', '')}")
         return materials[code]

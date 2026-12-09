@@ -1,10 +1,19 @@
-"""The scene's materials: Principled BSDFs, textured, cut out or plain."""
+"""The scene's materials: the table's flat ones, and the textured ones of today
+that their packages are still to replace (docs/PLAN.md, 4.1)."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
+
+# The material table is src/materials.py. It holds nothing outside the
+# standard library, so Blender's own Python reads it as well as the pip
+# module's: map_pipeline/ goes on the path right after the scene's folder.
+sys.path.insert(1, str(Path(__file__).resolve().parents[2]))
+from src.materials import MATERIALS  # noqa: E402
 
 
 def new_node_material(name: str):
@@ -110,17 +119,57 @@ def make_cutout_material(name: str, image_path: Path, roughness: float):
     return material
 
 
-# The layered style's water: a dark, slightly green harbour blue.
-WATER_RGB = (0.018, 0.045, 0.05)
+def flat_material(name: str):
+    """The material `name` as the table's row draws it in Blender, made once.
 
-
-def make_plain_material(name: str, colour, roughness: float):
-    """An untextured Principled BSDF: a kerb is grey concrete, not photo."""
+    Its colour and roughness; a cutout (a mesh fence, a railing) at half
+    opacity, since its pattern lives only in the library. Every flat material
+    in the scene comes from here, so a name is one look in the whole model.
+    A name the table does not hold stops the build.
+    """
+    material = bpy.data.materials.get(name)
+    if material is not None:
+        return material
+    row = MATERIALS.get(name)
+    if row is None:
+        raise LookupError(f"no material {name!r} in the table, src/materials.py")
+    alpha = 0.5 if row.kind == "cutout" else 1.0
     material = new_node_material(name)
     bsdf = material.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
-        bsdf.inputs["Base Color"].default_value = (*colour, 1.0)
+        bsdf.inputs["Base Color"].default_value = (*row.rgb, 1.0)
         if "Roughness" in bsdf.inputs:
-            bsdf.inputs["Roughness"].default_value = roughness
-    material.diffuse_color = (*colour, 1.0)
+            bsdf.inputs["Roughness"].default_value = row.roughness
+        if alpha < 1.0 and "Alpha" in bsdf.inputs:
+            bsdf.inputs["Alpha"].default_value = alpha
+    material.diffuse_color = (*row.rgb, alpha)
+    if alpha < 1.0:
+        # Blended rather than dithered, in EEVEE as it is now and as it was.
+        for attribute, value in (("surface_render_method", "BLENDED"),
+                                 ("blend_method", "BLEND")):
+            if hasattr(material, attribute):
+                setattr(material, attribute, value)
+                break
     return material
+
+
+def materials_on_faces() -> list[str]:
+    """The names of the materials the model's faces carry, sorted.
+
+    Read off every mesh as evaluated, modifiers and all, because that is what
+    the FBX gets: the kerbs exist only as the curb generator's output, and
+    their material is in no slot of the walkway they are built on. A slot no
+    face uses does not count.
+    """
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    used = set()
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        mesh = obj.evaluated_get(depsgraph).data
+        slots = np.zeros(len(mesh.polygons), dtype=np.int32)
+        mesh.polygons.foreach_get("material_index", slots)
+        for slot in np.unique(slots).tolist():
+            if slot < len(mesh.materials) and mesh.materials[slot] is not None:
+                used.add(mesh.materials[slot].name)
+    return sorted(used)

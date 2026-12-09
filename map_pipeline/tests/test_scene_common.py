@@ -110,12 +110,12 @@ def _blender_mesh_calls():
         "build_mesh_object": record,
         "make_material": lambda *a, **k: "M",
         "make_textured_material": lambda *a, **k: "M",
-        "make_plain_material": lambda *a, **k: "M",
+        "flat_material": lambda *a, **k: "M",
     }
     # Pull in every helper the builders lean on, in file order.
     for match in re.finditer(r"\ndef (\w+)\(.*?\n(?=\ndef |\n# ---|\Z)", source, re.S):
         # Stubbed above, and the real ones need bpy.
-        if match.group(1) in ("build_mesh_object", "make_plain_material"):
+        if match.group(1) in ("build_mesh_object", "flat_material"):
             continue
         try:
             exec(match.group(0), namespace)  # noqa: S102 - our own source

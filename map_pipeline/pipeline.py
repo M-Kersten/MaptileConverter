@@ -475,13 +475,13 @@ def run_blender_stage(
     )
 
 
-def _collision_metadata(work_dir: Path) -> dict:
-    """The collision block for metadata.json, read back from Blender's summary.
+def _blender_metadata(work_dir: Path) -> dict:
+    """What metadata.json takes from Blender's summary: the materials on the
+    model's faces, and the collision block.
 
     Read back rather than rebuilt from the config, so it reports what the FBX
-    actually holds. A run with `--skip-blender`, or one where the proxies were
-    off, contributes nothing and the key stays out of the metadata entirely
-    rather than appearing empty.
+    actually holds. A run with `--skip-blender` contributes nothing; one where
+    the proxies were off has no collision key at all rather than an empty one.
     """
     path = work_dir / "blender_summary.json"
     if not path.is_file():
@@ -490,8 +490,9 @@ def _collision_metadata(work_dir: Path) -> dict:
         summary = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    found = {key: summary[key] for key in ("materials_used",) if key in summary}
     collision = summary.get("collision") or {}
-    return {"collision": collision} if collision.get("objects") else {}
+    return {**found, "collision": collision} if collision.get("objects") else found
 
 
 def layered_scene(config: PipelineConfig, ground, harbour=None) -> dict:
@@ -518,8 +519,8 @@ def layered_scene(config: PipelineConfig, ground, harbour=None) -> dict:
         "water_surface": bool(settings.get("water_surface", True)),
         "harbour": "harbour.npz" if harbour is not None and len(harbour) else "",
         "water_level_offset_m": float(settings.get("water_level_offset_m", 0.0)),
-        "walkway_material": str(curb.get("walkway_material") or ""),
-        "curb_material": str(curb.get("curb_material") or "Beton"),
+        "walkway_material": curb["walkway_material"],
+        "curb_material": curb["curb_material"],
         "stats": {
             k: v for k, v in ground.stats.items()
             if k in ("faces", "vertices", "quad_share", "grid_error_max_m")
@@ -1054,11 +1055,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     ),
                 },
                 "building_function": usage.stats(),
-                # What to collide with, which is a question about the FBX and
-                # so belongs next to it rather than in work/. Read back from
-                # the Blender stage's own summary: this says what was drawn,
-                # not what was asked for.
-                **_collision_metadata(work_dir),
+                # The materials on the faces, and what to collide with: both
+                # questions about the FBX, so they belong next to it rather
+                # than in work/. Read back from the Blender stage's own
+                # summary: this says what was drawn, not what was asked for.
+                **_blender_metadata(work_dir),
             },
         )
         write_metadata(metadata, out_dir, str(config.export["metadata_name"]))

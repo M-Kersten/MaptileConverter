@@ -16,6 +16,10 @@ from .geo import GeoContext, rd_bbox_to_wgs84
 
 LOG = logging.getLogger(__name__)
 
+# The version of the output contract this pipeline writes: docs/PLAN.md,
+# section 4.
+CONTRACT = 1
+
 ATTRIBUTION = {
     "buildings": (
         "3DBAG by the 3D geoinformation research group, TU Delft, and Kadaster "
@@ -68,6 +72,7 @@ def build_metadata(
     center_lon, center_lat = geo.to_wgs84(*bbox.center)
 
     metadata: dict[str, Any] = {
+        "contract": CONTRACT,
         "name": name,
         "crs": "EPSG:28992",
         "bbox_rd": [round(v, 3) for v in bbox.as_list()],
@@ -372,6 +377,7 @@ def write_attribution(out_dir: Path) -> Path:
 
 __all__ = [
     "ATTRIBUTION",
+    "CONTRACT",
     "build_metadata",
     "write_attribution",
     "write_metadata",

@@ -22,7 +22,8 @@ output/<area_name>/
 │                    tunnels, water, buildings, trees, furniture, cars, boats
 ├── maptile_tools.py Blender add-on: fit the ground under edited roads, re-export
 ├── aerial.png       aerial ortho of the same area
-├── metadata.json    bbox, origin offset, CRS, source versions
+├── metadata.json    bbox, origin offset, CRS, source versions, the contract
+│                    version and the materials on the faces
 ├── trees.json       tree positions and heights, for spawning Unity prefabs
 ├── vehicles.json    car and boat positions and headings, same idea
 ├── landcover.png    surface class per pixel, registered to the same bbox
@@ -503,6 +504,7 @@ src/rails.py       railway, tram and metro track from BGT spoor
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/export.py      metadata.json and the Blender scene description
+src/materials.py   the material table: every name a face may carry, and its look
 src/checks/        the headless checks, one file per subject
 blender/scene/     builds the scene, assigns materials, saves .blend, exports FBX
 blender/maptile_tools.py  the Blender add-on shipped beside the model
@@ -514,14 +516,17 @@ ui/viewer.js       the 3D view: WebGL2, reads what web_export.py writes
 ```
 
 The heavy CityJSON and raster work all happens on the Python side.
-`blender/scene/` only reads `scene.json`, the npz intermediates and the
-textures, so nothing depends on a GUI add-on being present in headless mode.
+`blender/scene/` only reads `scene.json`, the npz intermediates, the
+textures and the material table, so nothing depends on a GUI add-on being
+present in headless mode.
 
 **The Blender scripts may only import what Blender itself bundles** — `bpy`,
 `numpy`, `mathutils` and the standard library. When Blender is a real
 application rather than the pip module it runs its own Python, where none of
 this pipeline's dependencies exist. Anything else, triangulation included,
-belongs in `src/` with its result passed through the intermediate files. A test
+belongs in `src/` with its result passed through the intermediate files. The
+one file of `src/` the scene build reads is the material table,
+`src/materials.py`, which needs nothing but the standard library. A test
 enforces this statically, because running the pipeline here cannot catch it: the
 pip-`bpy` path shares the caller's interpreter, so every import resolves.
 
@@ -793,9 +798,10 @@ How it is built (`src/layered.py`):
 
   `Asfalt`, `Bakstenen`, `Beton`, `Beton_Geel` and `Gras` are the modellers'
   own materials, colours included; `Fietspad` and `Verharding` are the two
-  surfaces their square did not need. A green polygon of at most 2,500 m² with
-  paving round at least 90% of its edge is an island: a walkway, so it gets
-  kerbs, still green on top. Parts on bridges and in tunnels
+  surfaces their square did not need. Each is a row of the material table,
+  `src/materials.py`, as is every flat colour in the model. A green polygon
+  of at most 2,500 m² with paving round at least 90% of its edge is an
+  island: a walkway, so it gets kerbs, still green on top. Parts on bridges and in tunnels
   (`relatieve_hoogteligging` not 0) are left to the structures stage. BGT
   water (`waterdeel`) is a region of terrain of its own, cut into the ground,
   with a flat water surface over it (see *Water* below).
@@ -1349,8 +1355,8 @@ The rest are faces with five or more corners, mostly at junctions and where a
 kerb meets a rung at a T, which no cut can avoid.
 
 **Kerbs are real.** Footways stand `surfaces.kerb_m` (10 cm) above the
-carriageway, with a vertical kerb face between them in its own material,
-`M_road_kerb`. The open edge of the network — where a road runs off the area, or
+carriageway, with a vertical kerb face between them in `Beton`, like the
+layered style's kerbs. The open edge of the network — where a road runs off the area, or
 a path ends in grass — gets a 35 cm skirt down into the ground so nothing shows
 daylight at a grazing angle.
 

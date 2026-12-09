@@ -155,7 +155,7 @@ class TestLayeredInBlender(unittest.TestCase):
              "planar_uv", "LAYER_ROAD", "LAYER_MOTORWAY", "LAYER_WALKWAY", "LAYER_GRASS",
              "LAYER_ROLES"},
             {"build_mesh_object": build_mesh_object, "_Layer": _Layer,
-             "make_plain_material": lambda name, rgb, rough: f"material {name}",
+             "flat_material": lambda name: f"material {name}",
              "load_curb_generator": lambda: curb_group,
              "_kerb_group": kerb_group},
         )

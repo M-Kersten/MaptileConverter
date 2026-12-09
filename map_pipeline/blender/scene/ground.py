@@ -11,7 +11,7 @@ import numpy as np
 
 from common import _Layer, build_mesh_object, log, planar_uv
 from export import _triangulate_on_export
-from materials import make_plain_material
+from materials import flat_material
 
 # ---------------------------------------------------------------------------
 # Terrain and water
@@ -457,12 +457,7 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
     _GROUND.clear()
     _GROUND.update(vertices=vertices, loops=loops, starts=starts, sizes=sizes)
 
-    materials = {
-        name: make_plain_material(name, tuple(rgb), float(rough))
-        for name, rgb, rough in zip(
-            material_names, data["material_rgb"], data["material_roughness"]
-        )
-    }
+    materials = {name: flat_material(name) for name in material_names}
 
     # ---- the terrain: the ground no layer covers ---------------------------
     bare = np.flatnonzero((face_object < 0) | (face_layer == 0))
@@ -580,11 +575,9 @@ def _layer_objects(
     made = []
     bbox_local = scene["aerial"]["bbox_local"]
     curb_settings = dict(cfg.get("curb") or {})
-    curb_material = materials.get(str(cfg.get("curb_material") or "Beton"))
-    if curb_material is None:
-        curb_material = make_plain_material(str(cfg.get("curb_material")), (0.8, 0.8, 0.8), 0.5)
+    curb_material = flat_material(str(cfg["curb_material"]))
     walkway_name = str(cfg.get("walkway_material") or "")
-    walkway_material = materials.get(walkway_name) if walkway_name else None
+    walkway_material = flat_material(walkway_name) if walkway_name else None
     for index, name in enumerate(names):
         layer = layers[index]
         if not name or not only(layer):

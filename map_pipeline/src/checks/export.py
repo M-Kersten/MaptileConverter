@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from ..geo import BBox
+from ..materials import AERIAL, MATERIALS
 from .common import CheckReport
 
 
@@ -74,6 +75,26 @@ def check_export(
             f"within the {allowed_x:.1f} x {allowed_y:.1f} m the overhang allows",
         )
         check_web_view(report, work_dir, summary.get("web_view"), blend_name)
+        check_materials(report, summary.get("materials_used", []))
+
+
+def check_materials(report: CheckReport, used: list[str]) -> None:
+    """Every material on the model's faces is a row of the material table, or
+    the photo (docs/PLAN.md, 4.1).
+
+    A warning, with the names: until the packages have replaced them, the
+    textured materials of today are outside the table by design.
+    """
+    outside = sorted(set(used) - set(MATERIALS) - {AERIAL})
+    report.add(
+        "materials_in_table",
+        not outside,
+        f"the {len(used)} materials on the faces are in the table or the photo"
+        if not outside
+        else f"{len(outside)} of the {len(used)} materials on the faces are not "
+        f"in the table: {', '.join(outside)}",
+        severity="warning",
+    )
 
 
 def check_web_view(
@@ -219,4 +240,5 @@ def check_fbx_reimport(report: CheckReport, fbx_path: Path, bbox: BBox) -> None:
 __all__ = [
     "check_export",
     "check_fbx_reimport",
+    "check_materials",
 ]

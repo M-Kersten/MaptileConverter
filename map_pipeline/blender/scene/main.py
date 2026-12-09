@@ -6,8 +6,8 @@ Runs two ways, and figures out which on its own:
     python  blender/scene/main.py --work W --out O        # with the pip `bpy`
 
 All the CityJSON and raster work already happened upstream. This script only
-reads ``scene.json``, two npz files and the textures, so it stays thin and needs
-no GUI add-on.
+reads ``scene.json``, the npz files, the textures and the material table
+(``src/materials.py``), so it stays thin and needs no GUI add-on.
 
 Axes: Blender is built here as X = RD easting, Y = RD northing, Z = NAP height.
 The FBX exporter's Unity preset (forward -Z, up Y) turns that into Unity's
@@ -33,10 +33,10 @@ from common import _Layer, log
 from export import copy_textures, export_fbx, save_blend, write_web_view
 from ground import _layered_summary, _terrain_summary, build_layered, build_water
 from materials import (
-    WATER_RGB,
+    flat_material,
     make_cutout_material,
-    make_plain_material,
     make_textured_material,
+    materials_on_faces,
 )
 from placed import build_furniture, build_trees
 from structures import (
@@ -169,7 +169,7 @@ def main() -> int:
             water = build_water(
                 scene,
                 work_dir,
-                make_plain_material("Water", WATER_RGB, 0.08),
+                flat_material("Water"),
                 name=f"{prefix}_Water",
                 offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
                 file=str(scene["layered"].get("water_file") or "surfaces.npz"),
@@ -291,6 +291,9 @@ def main() -> int:
         },
         "objects": [obj.name for obj in bpy.context.scene.objects],
         "materials": [m.name for m in bpy.data.materials],
+        # What the faces carry, which metadata.json passes on and the checks
+        # hold against the material table.
+        "materials_used": materials_on_faces(),
         "collision": {
             "objects": collision,
             # The layers with no proxy, and which object to collide with

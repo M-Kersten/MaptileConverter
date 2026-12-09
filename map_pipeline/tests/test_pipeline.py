@@ -104,3 +104,24 @@ class TestChoosingBlender(unittest.TestCase):
         version = pipeline.pip_bpy_version()
         self.assertTrue(version is None or isinstance(version, tuple))
         self.assertNotIn("bpy", sys.modules)
+
+
+class TestBlenderMetadata(unittest.TestCase):
+    """What metadata.json takes from the Blender stage's summary."""
+
+    def test_the_materials_on_the_faces_are_passed_on(self):
+        """The names the faces carry, not every material the file holds."""
+        import json
+
+        import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            summary = {"materials": ["Asfalt", "Beton", "Gras", "M_aerial"],
+                       "materials_used": ["Asfalt", "Gras", "M_aerial"],
+                       "collision": {"objects": {}}}
+            (work / "blender_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            self.assertEqual(
+                pipeline._blender_metadata(work),
+                {"materials_used": ["Asfalt", "Gras", "M_aerial"]},
+            )

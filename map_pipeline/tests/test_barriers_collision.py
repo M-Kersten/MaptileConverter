@@ -767,7 +767,7 @@ class TestCollisionLayer(unittest.TestCase):
             (work / "blender_summary.json").write_text(
                 json.dumps({"collision": block}), encoding="utf-8"
             )
-            got = pipeline._collision_metadata(work)
+            got = pipeline._blender_metadata(work)
         self.assertEqual(got, {"collision": block})
 
     def test_no_collision_block_when_there_are_no_colliders(self):
@@ -780,15 +780,15 @@ class TestCollisionLayer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             # No Blender run at all, e.g. --skip-blender.
-            self.assertEqual(pipeline._collision_metadata(work), {})
+            self.assertEqual(pipeline._blender_metadata(work), {})
             for summary in ({}, {"collision": {}}, {"collision": {"objects": {}}}):
                 (work / "blender_summary.json").write_text(
                     json.dumps(summary), encoding="utf-8"
                 )
-                self.assertEqual(pipeline._collision_metadata(work), {})
+                self.assertEqual(pipeline._blender_metadata(work), {})
             # And a half-written summary is not worth failing a run over.
             (work / "blender_summary.json").write_text("{ truncated", encoding="utf-8")
-            self.assertEqual(pipeline._collision_metadata(work), {})
+            self.assertEqual(pipeline._blender_metadata(work), {})
 
     def test_the_pipeline_puts_the_block_in_the_metadata(self):
         import inspect
@@ -796,7 +796,7 @@ class TestCollisionLayer(unittest.TestCase):
         import pipeline
 
         source = inspect.getsource(pipeline.run)
-        self.assertIn("_collision_metadata(work_dir)", source)
+        self.assertIn("_blender_metadata(work_dir)", source)
 
     def test_the_barrier_stats_report_the_collider(self):
         """metadata.json carries barriers.stats(), which is where the thickness

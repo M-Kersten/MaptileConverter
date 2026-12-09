@@ -15,6 +15,7 @@ from typing import Any
 
 from .facade import MAX_LOOKS_PER_ERA
 from .geo import BBox, GeoContext, parse_bbox, validate_bbox
+from .materials import MATERIALS
 
 LOG = logging.getLogger(__name__)
 
@@ -815,6 +816,10 @@ def load_config(path: str | Path) -> PipelineConfig:
         raise ValueError(
             "layered.curb.height_offset_curb_m must be between 0 and the kerb height"
         )
+    for key, empty_ok in (("curb_material", False), ("walkway_material", True)):
+        material = curb[key] = str(curb.get(key) or "")  # empty: each walkway its own
+        if material not in MATERIALS and (material or not empty_ok):
+            raise ValueError(f"layered.curb.{key} is {material!r}, not a name in src/materials.py")
 
     return PipelineConfig(
         name=name,

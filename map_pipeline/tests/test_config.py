@@ -126,6 +126,20 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.layered["tolerance_m"], 0.25)
         self.assertEqual(config.layered["curb"]["height_m"], 0.15)
 
+    def test_the_kerb_and_walkway_materials_are_rows_of_the_table(self):
+        """A name src/materials.py does not hold stops the run as the config
+        is read, with the key and the name, not halfway through Blender."""
+        base = {"name": "x", "bbox": self.BBOX}
+        config = self._load({**base, "layered": {"curb": {"walkway_material": "Klinkers_Grijs"}}})
+        self.assertEqual(config.name, "x")
+        self.assertEqual(config.layered["curb"]["walkway_material"], "Klinkers_Grijs")
+        self.assertEqual(config.layered["curb"]["curb_material"], "Beton")
+        for key, bad in (("curb_material", "Graniet"), ("curb_material", ""),
+                         ("walkway_material", "M_aerial")):
+            with self.subTest(key=key, bad=bad), self.assertRaises(ValueError) as caught:
+                self._load({**base, "layered": {"curb": {key: bad}}})
+            self.assertIn(f"layered.curb.{key} is {bad!r}", str(caught.exception))
+
     def test_an_area_name_makes_a_clean_prefix(self):
         from src.config import default_prefix
 
