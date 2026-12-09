@@ -1,9 +1,10 @@
-"""The ground: the water, the terrain and the layers that are pieces of it
-(roads, walkways and grass, with their kerbs), and the summaries of what
-was drawn, which the checks read back.
+"""The ground: the terrain and the layers that are pieces of it (roads,
+walkways and grass, with their kerbs).
 
-main.py calls `add_ground`, first, and `add_waterside`, after the buildings:
-each places its textures beside the FBX and makes its own materials.
+main.py calls `add_ground`, first, and `add_waterside` (`waterside.py`),
+after the buildings: each places its textures beside the FBX and makes its
+own materials. The summaries of what was drawn, which the checks read back,
+are in `ground_summary.py`; main.py reads both through this module.
 """
 
 from __future__ import annotations
@@ -22,230 +23,9 @@ from scene.common import (
 )
 from scene.export import place_texture
 from scene.materials import aerial_material, make_textured_material, srgb_to_linear, table_material
+from scene.ground_summary import _GROUND, _layered_summary, _terrain_summary  # noqa: F401
+from scene.waterside import add_waterside  # noqa: F401 - main.py calls it from here
 from src.materials import material as table_row
-from scene.structures import _guardrail_summary, build_harbour, build_werf
-
-
-def build_water(scene: dict, work_dir: Path, material, name: str, file: str,
-                offset_m: float = 0.0):
-    """Flat surfaces over the BGT water outlines, one level per body.
-
-    The outlines were triangulated upstream, where the triangulation library
-    lives. This script only gets what Blender itself bundles. `offset_m`
-    raises or lowers every level: a tide.
-    """
-    data = np.load(work_dir / file) if (work_dir / file).is_file() else None
-    if data is None or "water_tris" not in data.files:
-        return None
-
-    triangles = data["water_tris"]
-    if len(triangles) == 0:
-        return None
-
-    origin_x, origin_y = scene["origin_rd"]
-    z_offset = float(scene["ground_z_offset_nap"])
-
-    local = triangles.copy()
-    local[:, :, 0] -= origin_x
-    local[:, :, 1] -= origin_y
-    local[:, :, 2] -= z_offset - float(offset_m)
-
-    corners = local.reshape(-1, 3)
-    n_triangles = len(local)
-
-    # UV in metres so a tiling water texture keeps a constant wave scale.
-    uvs = np.column_stack([corners[:, 0] / 8.0, corners[:, 1] / 8.0])
-
-    obj = build_mesh_object(
-        name,
-        corners,
-        np.arange(n_triangles * 3),
-        np.arange(0, n_triangles * 3, 3),
-        np.full(n_triangles, 3),
-        uvs,
-        np.zeros(n_triangles),
-        [material],
-        shade_smooth=False,
-    )
-    bodies = len(data["water_levels"]) if "water_levels" in data.files else 0
-    log(f"water: {bodies} bodies, {n_triangles} triangles")
-    return obj
-
-
-# How many of the lowest and the highest layer vertices the summary lists.
-EXTREMES = 50
-
-
-def _layered_summary(layered: dict) -> dict:
-    """What the modifiers actually made of the layers, for the checks.
-
-    Faces per walkway object once evaluated, so a check can tell kerbs from a
-    flat outline; and how high every evaluated vertex of every layer stands
-    above the ground, by role, so it can tell a road lying on the ground from
-    one that floats or sinks, and a kerb at its height from a runaway one.
-    """
-    from mathutils import Vector
-    from mathutils.bvhtree import BVHTree
-    from mathutils.geometry import barycentric_transform
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    tree = None
-    if _GROUND:
-        # The whole ground as built, laid flat, so the nearest point of it is
-        # the point straight below, edge of the area included; the height is
-        # then read off the same triangle standing up. The layers are part of
-        # it, so a road reads 0 above it and a kerb its own height.
-        g_vertices, g_starts, g_sizes = _GROUND["vertices"], _GROUND["starts"], _GROUND["sizes"]
-        g_loops = _GROUND["loops"]
-        fans = g_sizes - 2
-        face = np.repeat(np.arange(len(g_sizes)), fans)
-        step = np.arange(int(fans.sum())) - np.repeat(np.cumsum(fans) - fans, fans) + 1
-        first = g_starts[face]
-        tris = [tuple(t) for t in np.column_stack(
-            [g_loops[first], g_loops[first + step], g_loops[first + step + 1]]
-        ).tolist()]
-        standing = [Vector(p) for p in g_vertices.tolist()]
-        flat = [Vector((p.x, p.y, 0.0)) for p in standing]
-        tree = BVHTree.FromPolygons(flat, tris)
-
-    def height_on(surface, x, y):
-        """The height of a (tree, flat, standing, triangles) surface straight below."""
-        on_tree, on_flat, on_standing, on_tris = surface
-        point, _, index, _ = on_tree.find_nearest(Vector((x, y, 0.0)))
-        if index is None:
-            return None
-        a, b, c = on_tris[index]
-        return barycentric_transform(
-            point, on_flat[a], on_flat[b], on_flat[c],
-            on_standing[a], on_standing[b], on_standing[c],
-        ).z
-
-    def own_surface(obj):
-        """An object's own faces as built, laid flat, as `height_on` reads them.
-
-        A kerb is put back at the height of the walkway straight below it,
-        or of its nearest edge where it stands just past it -- on a quay, at
-        the quay top, not the canal bed under it -- so that is what it is
-        measured against.
-        """
-        mesh = obj.data
-        mesh.calc_loop_triangles()
-        matrix = obj.matrix_world
-        up = [matrix @ v.co for v in mesh.vertices]
-        down = [Vector((p.x, p.y, 0.0)) for p in up]
-        faces = [tuple(t.vertices) for t in mesh.loop_triangles]
-        return BVHTree.FromPolygons(down, faces), down, up, faces
-
-    raw, evaluated = 0, 0
-    heights: dict[str, list] = {}
-    missed: dict[str, int] = {}
-    beyond: dict[str, float] = {}
-    for name in layered.get("objects", []):
-        obj = bpy.data.objects.get(name)
-        if obj is None:
-            continue
-        role = str(obj.get("maptile_role", "ground"))
-        holder = obj.evaluated_get(depsgraph)
-        mesh = holder.to_mesh()
-        try:
-            if role == "walkway":
-                raw += len(obj.data.polygons)
-                evaluated += len(mesh.polygons)
-            if tree is None:
-                continue
-            co = np.empty(len(mesh.vertices) * 3)
-            mesh.vertices.foreach_get("co", co)
-            matrix = np.asarray(obj.matrix_world)
-            world = co.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
-            # How far the modifiers carried anything past the object's own
-            # outline: a runaway kerb mitre shows here and nowhere else.
-            own = np.empty(len(obj.data.vertices) * 3)
-            obj.data.vertices.foreach_get("co", own)
-            own = own.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
-            if len(own) and len(world):
-                past = max(
-                    float((own[:, :2].min(axis=0) - world[:, :2].min(axis=0)).max()),
-                    float((world[:, :2].max(axis=0) - own[:, :2].max(axis=0)).max()),
-                    0.0,
-                )
-                beyond[role] = max(beyond.get(role, 0.0), past)
-            # Straight up from the ground the layer is part of: a road or a
-            # lawn reads 0, a walkway its kerb.
-            surface = own_surface(obj) if role == "walkway" else (tree, flat, standing, tris)
-            for x, y, z in world:
-                ground = height_on(surface, x, y)
-                if ground is None:
-                    missed[role] = missed.get(role, 0) + 1
-                    continue
-                gap = z - ground
-                if not np.isfinite(gap):
-                    missed[role] = missed.get(role, 0) + 1
-                    continue
-                heights.setdefault(role, []).append(gap)
-        finally:
-            holder.to_mesh_clear()
-    guardrail = {}
-    rail = bpy.data.objects.get(str(layered.get("guardrail_object") or ""))
-    if rail is not None and tree is not None:
-        guardrail = _guardrail_summary(rail, (tree, flat, standing, tris), height_on)
-    above = {
-        role: {
-            "min_m": round(float(np.min(values)), 4),
-            "max_m": round(float(np.max(values)), 4),
-            "vertices": len(values),
-            # The extremes, so a check can count how many miss its band.
-            "lowest_m": [round(float(v), 4) for v in np.sort(values)[:EXTREMES]],
-            "highest_m": [round(float(v), 4) for v in np.sort(values)[::-1][:EXTREMES]],
-            "missed": missed.get(role, 0),
-            "beyond_outline_m": round(beyond.get(role, 0.0), 3),
-        }
-        for role, values in heights.items()
-        if values
-    }
-    return {
-        "walkway_faces": raw,
-        "walkway_faces_evaluated": evaluated,
-        "height_above_terrain": above,
-        **({"guardrail": guardrail} if guardrail else {}),
-    }
-
-
-def _terrain_summary(names: list[str]) -> dict:
-    """Vertex and face counts of the ground as built, for the checks to read.
-
-    `names` is every object the ground is made of: their faces are added up
-    and their vertices counted once per place, since two objects meeting
-    along an edge each carry its vertices.
-    """
-    objects = [bpy.context.scene.objects.get(n) for n in names]
-    objects = [o for o in objects if o is not None and o.type == "MESH"]
-    if not objects:
-        return {}
-    faces = quads = 0
-    places = []
-    for obj in objects:
-        mesh = obj.data
-        totals = np.empty(len(mesh.polygons), dtype=np.int64)
-        mesh.polygons.foreach_get("loop_total", totals)
-        faces += len(totals)
-        quads += int((totals == 4).sum())
-        co = np.empty(len(mesh.vertices) * 3)
-        mesh.vertices.foreach_get("co", co)
-        matrix = np.asarray(obj.matrix_world)
-        places.append(co.reshape(-1, 3)[:, :2] @ matrix[:2, :2].T + matrix[:2, 3])
-    places = np.concatenate(places)
-    vertices = (
-        len(places) if len(objects) == 1
-        else len(np.unique(np.rint(places * 1000.0).astype(np.int64), axis=0))
-    )
-    return {
-        "vertices": int(vertices),
-        "faces": int(faces),
-        "quads": int(quads),
-        # A grid is quads, every adaptive mesh is triangles. One number tells
-        # you which of the two the model actually contains.
-        "triangles": int(faces - quads),
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -408,11 +188,6 @@ def _weighted_normals(obj, keep_sharp: bool) -> None:
     modifier.keep_sharp = keep_sharp
 
 
-# The whole ground, terrain and layers together, in
-# scene coordinates: what `_layered_summary` measures each layer against now
-# that no one object holds all of it.
-_GROUND = {}  # type: dict
-
 
 def _faces_subset(vertices, loops, starts, sizes, faces):
     """The given faces as a mesh of their own: points, loops, starts, sizes,
@@ -452,42 +227,6 @@ def add_ground(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     # The photographed paving, which the bridges' decks wear too.
     scene["_paving"] = _paving_beside(scene, work_dir, out_dir)
     return build_layered(scene, work_dir, aerial_material(scene, out_dir))
-
-
-def add_waterside(scene: dict, work_dir: Path, out_dir: Path) -> dict:
-    """The walls of the werven, the water and the harbour, each in a layer of
-    its own, after the buildings as they have always come in the file.
-    Returns what they add to the ground's block of the summary."""
-    layered: dict = {}
-    werf_entry = scene["layered"].get("werf") or {}
-    if werf_entry.get("file") and (work_dir / werf_entry["file"]).is_file():
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer(f"{prefix}_Werven"):
-            build_werf(scene, work_dir, out_dir, werf_entry, name=f"{prefix}_Werfmuren")
-
-    if scene["layered"].get("water_surface", True):
-        # The modellers' ground in flat colours, its water too: one object,
-        # at the levels read from the survey plus any tide set in the config.
-        # Move it up or down in Blender for another tide.
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        # One object, so no empty to group it under (it would share its name).
-        with _Layer(f"{prefix}_Water"):
-            water = build_water(
-                scene,
-                work_dir,
-                table_material("Water"),
-                name=f"{prefix}_Water",
-                file=str(scene["layered"].get("water_file") or "surfaces.npz"),
-                offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
-            )
-            if water is not None:
-                water["maptile_role"] = "water"
-                layered["water_object"] = water.name
-    if scene["layered"].get("harbour"):
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
-            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
-    return layered
 
 
 def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
