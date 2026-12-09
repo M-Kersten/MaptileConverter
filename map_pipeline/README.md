@@ -407,6 +407,9 @@ python pipeline.py --config config.json --blender /Applications/Blender.app
 
 Useful flags: `--skip-blender` runs the data stages only, `--verbose` turns on
 debug logging, `--skip-reimport-check` drops the FBX round-trip check.
+`--offline` rebuilds an area without the network, from what an earlier run
+downloaded (every response is kept in `work/<area>/_downloads/`); it stops and
+names the file when one is missing.
 
 ```bash
 python tests/test_pipeline.py            # includes live checks against PDOK/3DBAG

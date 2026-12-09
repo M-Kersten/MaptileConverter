@@ -1618,6 +1618,128 @@ class TestServiceFailures(unittest.TestCase):
         self.assertIn("buildings (3DBAG)", down[0])
 
 
+class TestOfflineBuilds(unittest.TestCase):
+    """`--offline` builds from what an earlier run downloaded, or stops."""
+
+    URL = "https://api.3dbag.nl/collections/pand/items"
+
+    def setUp(self):
+        import unittest.mock as mock
+
+        from src import http_util
+
+        self.http_util = http_util
+        self.addCleanup(http_util.keep_downloads, None)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.network = mock.patch.object(http_util.requests, "get").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def _serve(self, body: bytes):
+        import requests
+
+        response = requests.Response()
+        response.status_code = 200
+        response._content = body
+        self.network.return_value = response
+
+    def test_a_download_is_kept_and_read_back_offline(self):
+        http_util = self.http_util
+        self._serve(b'{"features": [1, 2]}')
+        http_util.keep_downloads(self.tmp)
+        http_util.get_with_retry(self.URL, params={"limit": 2}, description="3DBAG page 0")
+        kept = http_util.kept_path(self.URL, {"limit": 2})
+        self.assertEqual(kept.parent, self.tmp / "_downloads")
+        self.assertEqual(kept.read_bytes(), b'{"features": [1, 2]}')
+
+        self.network.reset_mock()
+        http_util.keep_downloads(self.tmp, offline=True)
+        response = http_util.get_with_retry(
+            self.URL, params={"limit": 2}, description="3DBAG page 0"
+        )
+        self.assertEqual(response.json(), {"features": [1, 2]})
+        self.network.assert_not_called()
+        # Another page of the same service is another download, not this one.
+        with self.assertRaises(SystemExit):
+            http_util.get_with_retry(
+                self.URL, params={"limit": 2, "offset": 2}, description="3DBAG page 0"
+            )
+
+    def test_a_missing_download_stops_the_build_and_names_the_file(self):
+        """A stage that carries on without its download online must not
+        offline: the model would quietly differ from the online one."""
+        from src.elevation import ensure_dsm
+
+        self.http_util.keep_downloads(self.tmp, offline=True)
+        with self.assertRaises(SystemExit) as caught:
+            ensure_dsm(
+                BBox(136500, 455700, 136900, 456100),
+                self.tmp,
+                wcs_url="https://service.pdok.nl/rws/ahn/wcs/v1_0",
+            )
+        message = str(caught.exception)
+        self.assertIn(str(self.tmp / "_downloads" / "service_pdok_nl_rws_ahn_wcs_v1_0-"), message)
+        self.assertIn("without --offline", message)
+        self.network.assert_not_called()
+
+    def test_offline_a_service_answers_when_its_downloads_were_kept(self):
+        """The 3DBAG probe offline must send the buildings where the online
+        run took them: to the API when it answered, else to the tiles."""
+        http_util = self.http_util
+        http_util.keep_downloads(self.tmp, offline=True)
+        self.assertFalse(http_util.check_reachable("https://api.3dbag.nl/collections/pand")[0])
+
+        self._serve(b'{"features": []}')
+        http_util.keep_downloads(self.tmp)
+        http_util.get_with_retry(self.URL, params={"limit": 2})
+        self.network.reset_mock()
+        http_util.keep_downloads(self.tmp, offline=True)
+        self.assertTrue(http_util.check_reachable("https://api.3dbag.nl/collections/pand")[0])
+        self.assertFalse(http_util.check_reachable("https://data.3dbag.nl/api/BAG3D/wfs")[0])
+        self.network.assert_not_called()
+
+    def test_offline_takes_a_cache_whatever_its_age(self):
+        """An expired cache is fetched again online; offline it is all there
+        is, because the run that filled it may have kept no download."""
+        from src.osm import tile_elements
+
+        area = BBox(136500, 455700, 136600, 455800)
+        self._serve(
+            b'<osm><node id="1" lat="52.09" lon="5.12">'
+            b'<tag k="amenity" v="bench"/></node></osm>'
+        )
+        tile_elements(area, cache_dir=self.tmp, pause_s=0.0)
+        for cached in self.tmp.glob("*.json.gz"):
+            os.utime(cached, (time.time() - 90 * 86400,) * 2)
+
+        self.network.reset_mock()
+        self.http_util.keep_downloads(self.tmp, offline=True)
+        elements, _ = tile_elements(area, cache_dir=self.tmp, max_age_days=30.0, pause_s=0.0)
+        self.assertEqual([e["id"] for e in elements], [1])
+        self.network.assert_not_called()
+
+    def test_sign_faces_come_from_their_cache_offline(self):
+        """Commons faces are cached for every area under work/_signs, not
+        downloaded per area. Offline, a face that is neither there nor known
+        to be missing on Commons stops the run."""
+        from PIL import Image
+
+        from src.sign_faces import CommonsClient
+
+        (self.tmp / "missing.json").write_text('["Nederlands verkeersbord X9.svg"]')
+        client = CommonsClient(self.tmp, pause_s=0.0)
+        Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(client._cached("Nederlands verkeersbord C2.svg"))
+
+        self.http_util.keep_downloads(self.tmp / "area", offline=True)
+        self.assertIsNotNone(client.get(["Nederlands verkeersbord C2.svg"]))
+        self.assertIsNone(client.get(["Nederlands verkeersbord X9.svg"]))
+        with self.assertRaises(SystemExit) as caught:
+            client.get(["Nederlands verkeersbord C3.svg"])
+        self.assertIn(str(client._cached("Nederlands verkeersbord C3.svg")), str(caught.exception))
+        self.network.assert_not_called()
+
+
 class TestShadowCasting(unittest.TestCase):
     """Shadows cast from the geometry the model already has.
 
@@ -7467,6 +7589,27 @@ class TestBag3dTiles(unittest.TestCase):
         self.assertTrue(_extent_misses(south, bbox))
         # No extent means it cannot be ruled out, so it has to be parsed.
         self.assertFalse(_extent_misses(None, bbox))
+
+    def test_a_tile_reads_whether_or_not_it_arrived_gzipped(self):
+        """data.3dbag.nl sends Content-Encoding: gzip, so requests hands the
+        tile over as plain JSON; a tile from elsewhere may still be gzip."""
+        import gzip
+
+        from src.bag3d_tiles import read_tile
+        from src.buildings import BuildingSet
+        from src.geo import BBox
+
+        document = json.dumps({
+            "transform": {"scale": [1, 1, 1], "translate": [0, 0, 0]},
+            "CityObjects": {"far": {"type": "Building", "geographicalExtent": [0, 0, 0, 1, 1, 1]}},
+            "vertices": [],
+        }).encode()
+        bbox = BBox(136000, 455000, 137000, 456000)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, payload in (("plain", document), ("packed", gzip.compress(document))):
+                path = Path(tmp) / f"{name}.city.json.gz"
+                path.write_bytes(payload)
+                self.assertEqual(read_tile(path, bbox, "2.2", BuildingSet(lod="2.2")), 1)
 
     def test_an_unknown_source_name_is_refused(self):
         from src.buildings import fetch_buildings

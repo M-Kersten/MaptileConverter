@@ -304,6 +304,83 @@ class MapillarySearchTests(unittest.TestCase):
         self.assertEqual(session.headers["Authorization"], "OAuth MLY|1|abc")
 
 
+class MapillaryOfflineTests(unittest.TestCase):
+    """What a run fetched from Mapillary is kept, and an offline run builds
+    from it without the network: the search, the signed image URLs and the
+    pixels. No token is needed; every response here is made up."""
+
+    def setUp(self) -> None:
+        from unittest import mock
+
+        from src import http_util
+
+        self.http_util = http_util
+        self.addCleanup(http_util.keep_downloads, None)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        # The pixels come from a CDN, asked without the session.
+        self.cdn = mock.patch.object(http_util.requests, "get").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def _fetch(self, session, cache: str) -> list:
+        from src.geo import wgs84_bbox_to_rd
+        from src.mapillary import download_images, fetch_image_metadata, photo_from_record
+
+        area = wgs84_bbox_to_rd(BBox(5.120, 52.089, 5.1225, 52.0915))
+        records = fetch_image_metadata(area, session=session, cache_dir=self.tmp / cache / "search")
+        photos = [photo_from_record(r) for r in records]
+        return download_images(photos, self.tmp / cache / "images", session=session)
+
+    def test_search_urls_and_pixels_are_read_back_offline(self) -> None:
+        from dataclasses import replace
+        from unittest import mock
+
+        import requests
+        from PIL import Image
+
+        from src.mapillary import download_images
+
+        pixels = io.BytesIO()
+        Image.new("RGB", (64, 48), (90, 80, 70)).save(pixels, "JPEG")
+        signed = "https://scontent.example/m1/v/t6/abc.jpg?stp=s2048x1536&oh=00_sig1"
+
+        class Graph(_FakeSession):
+            def get(self, url, params=None, timeout=None, headers=None):
+                if url.endswith("/images"):
+                    return super().get(url, params, timeout, headers)
+                return _FakeResponse({i: {"thumb_2048_url": signed} for i in params["ids"].split(",")})
+
+        cdn_response = requests.Response()
+        cdn_response.status_code = 200
+        cdn_response._content = pixels.getvalue()
+        self.cdn.return_value = cdn_response
+
+        work = self.tmp / "work"
+        self.http_util.keep_downloads(work)
+        online = self._fetch(Graph([(5.1210721408681, 52.089703259779)]), "online")
+        self.assertEqual(len(online), 1)
+        self.assertTrue(online[0].path)
+        self.assertEqual(self.http_util.kept_path(signed).read_bytes(), pixels.getvalue())
+
+        # Offline, with caches of its own: everything comes from the kept
+        # downloads, and nothing is asked of Mapillary or its CDN.
+        self.http_util.keep_downloads(work, offline=True)
+        self.cdn.reset_mock()
+        nobody = mock.Mock(get=mock.Mock(side_effect=AssertionError("network")))
+        offline = self._fetch(nobody, "offline")
+        self.assertEqual(Path(offline[0].path).read_bytes(), Path(online[0].path).read_bytes())
+        self.assertEqual(offline[0].camera, online[0].camera)
+        self.cdn.assert_not_called()
+        nobody.get.assert_not_called()
+
+        # A photo the online run never fetched stops the run, by name.
+        stranger = replace(online[0], id="mly_999", path="")
+        with self.assertRaises(SystemExit) as caught:
+            download_images([stranger], self.tmp / "offline" / "images", session=nobody)
+        self.assertIn(str(work / "_downloads" / "graph_mapillary_com-"), str(caught.exception))
+
+
 def _jpeg(path: Path, size=(400, 300), *, exif=None, xmp: bytes | None = None) -> Path:
     from PIL import Image
 

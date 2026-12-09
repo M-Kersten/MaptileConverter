@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
@@ -47,7 +46,7 @@ from .camera import (
     rotation_from_heading,
 )
 from .geo import BBox, rd_bbox_to_wgs84
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError, cache_is_fresh, get_with_retry
 from .photos import (
     POSE_GPS_COMPASS,
     POSE_GPS_ONLY,
@@ -196,10 +195,8 @@ def fetch_image_metadata(
 
     def ask(tile: BBox) -> list[dict]:
         cached = cache_dir / f"{_tile_key(tile)}.json" if cache_dir else None
-        if cached is not None and cached.is_file():
-            age_days = (time.time() - cached.stat().st_mtime) / 86400.0
-            if age_days <= max_age_days:
-                return json.loads(cached.read_text(encoding="utf-8"))
+        if cached is not None and cache_is_fresh(cached, max_age_days):
+            return json.loads(cached.read_text(encoding="utf-8"))
         response = get_with_retry(
             f"{api_url.rstrip('/')}/images",
             params={
@@ -372,7 +369,7 @@ def fetch_map_features(
     found: dict[str, dict] = {}
     for tile in _tiles(rd_bbox_to_wgs84(bbox_rd)):
         cached = cache_dir / f"features_{_tile_key(tile)}.json" if cache_dir else None
-        if cached is not None and cached.is_file() and (time.time() - cached.stat().st_mtime) / 86400.0 <= 30.0:
+        if cached is not None and cache_is_fresh(cached, 30.0):
             records = json.loads(cached.read_text(encoding="utf-8"))
         else:
             response = get_with_retry(

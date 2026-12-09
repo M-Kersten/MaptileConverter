@@ -180,8 +180,12 @@ def read_tile(path: Path, bbox: BBox, lod: str, result) -> int:
     """
     from .buildings import _extract_feature, decode_vertices
 
-    with gzip.open(path, "rb") as handle:
-        document = json.load(handle)
+    payload = path.read_bytes()
+    # data.3dbag.nl sends its tiles with Content-Encoding: gzip, which
+    # requests undoes on the way in, so a tile is kept as plain JSON.
+    if payload[:2] == b"\x1f\x8b":
+        payload = gzip.decompress(payload)
+    document = json.loads(payload)
 
     transform = document.get("transform")
     if not transform:

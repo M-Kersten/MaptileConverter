@@ -46,7 +46,7 @@ from pathlib import Path
 import numpy as np
 
 from .geo import BBox
-from .http_util import get_with_retry, short_error
+from .http_util import cache_is_fresh, get_with_retry, short_error
 from .sign_faces import (
     SHAPE_PLATE,
     SHAPE_RECT,
@@ -192,7 +192,7 @@ def fetch_register(
     """
     cache_dir = Path(cache_dir)
     path = cache_dir / f"{code}.json.gz"
-    if path.is_file() and (time.time() - path.stat().st_mtime) < cache_days * 86400:
+    if cache_is_fresh(path, cache_days):
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             features = json.load(handle)
         LOG.info("NDW %s: %d signs (cached)", code, len(features))

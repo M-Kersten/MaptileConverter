@@ -69,7 +69,7 @@ from src.export import (  # noqa: E402
     write_metadata,
     write_scene_description,
 )
-from src.http_util import host_of, probe_targets  # noqa: E402
+from src.http_util import host_of, keep_downloads, probe_targets  # noqa: E402
 from src.sources import (  # noqa: E402
     BY_ID,
     down_sources,
@@ -265,6 +265,8 @@ def write_timings(
             ),
             "barriers": bool(config.barriers["enabled"]),
             "usage": bool(config.usage["enabled"]),
+            # Read back from disk, so no guide to how long a build takes.
+            "offline": bool(args.offline) if args is not None else False,
             # Rendering previews costs more than every data stage put together,
             # and it happens outside the timed stages, so calibration needs to
             # know whether it ran.
@@ -915,7 +917,12 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     active = enabled_sources(config.as_dict())
     LOG.info("sources: %s", ", ".join(source.label for source in active))
 
-    if not args.skip_preflight:
+    # Keep every download, so a later --offline run can build from them.
+    keep_downloads(work_dir, offline=args.offline)
+    if args.offline:
+        LOG.info("offline: every download is read back from %s", work_dir / "_downloads")
+
+    if not args.skip_preflight and not args.offline:
         # Cheaper to ask now than to find out at stage five. Only the sources
         # this run actually uses are checked, and only once per host.
         LOG.info("checking the services this run needs")
@@ -2286,6 +2293,13 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-preflight",
         action="store_true",
         help="do not check the data services are reachable before starting",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="build from what an earlier run downloaded into work/<area>/, "
+        "without the network; a missing download stops the run. "
+        "Implies --skip-preflight",
     )
     parser.add_argument(
         "--out",

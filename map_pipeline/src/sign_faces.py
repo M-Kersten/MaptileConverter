@@ -36,6 +36,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .http_util import is_offline, missing_download
+
 LOG = logging.getLogger(__name__)
 
 COMMONS_THUMB = (
@@ -260,6 +262,10 @@ class CommonsClient:
         for name in names:
             if name in self._missing or self.given_up:
                 continue
+            if is_offline():
+                # Every face a run fetched is in the cache, and every name
+                # Commons lacks is in the missing list; this is neither.
+                missing_download(self._cached(name), f"Commons artwork {name!r}")
             payload = self._download(name)
             if payload is None:
                 continue

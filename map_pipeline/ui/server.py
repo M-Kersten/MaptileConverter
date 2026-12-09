@@ -240,7 +240,7 @@ def measured_speed_factor() -> tuple[float, int]:
             continue
         if actual <= 0 or any(stage.get("failed") for stage in record.get("stages", [])):
             continue
-        if drivers.get("skip_blender"):
+        if drivers.get("skip_blender") or drivers.get("offline"):
             continue  # not a comparable run
         # Older records predate the flag; a run with no stages did no work,
         # which is what a preflight abort looks like.
@@ -315,6 +315,8 @@ def stage_history(max_age: float = 300.0) -> dict:
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
             if not record.get("completed") or total <= 0 or not stages:
+                continue
+            if (record.get("drivers") or {}).get("offline"):
                 continue
             if any(stage.get("failed") for stage in stages):
                 continue

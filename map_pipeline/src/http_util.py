@@ -2,13 +2,21 @@
 
 All three data sources are public services that occasionally rate-limit or time
 out. One retry helper with backoff keeps that handling in a single place.
+
+Every download also goes through here, so this is where a run keeps what it
+downloaded and where an offline run reads it back.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
+import threading
 import time
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, Callable, NoReturn
+from urllib.parse import urlsplit
 
 import requests
 
@@ -86,8 +94,6 @@ def looks_like_xml(payload: bytes) -> bool:
 
 def extract_service_exception(payload: bytes) -> str:
     """Pull the readable message out of an OGC exception document."""
-    import re
-
     text = payload.decode("utf-8", errors="replace")
     # The tag name has to end at the match, otherwise <ServiceException...>
     # also matches the enclosing <ServiceExceptionReport ...> and the message
@@ -101,6 +107,82 @@ def extract_service_exception(payload: bytes) -> str:
         if match:
             return " ".join(match.group(1).split())
     return " ".join(text.split())[:400]
+
+
+# Each response a run downloads is kept under its work directory, named for
+# the request. With `_offline` set, requests are answered from there and the
+# network is never touched, so a rebuild of an area gives the same model
+# without asking any service anything.
+_downloads: Path | None = None
+_offline = False
+
+
+def keep_downloads(work_dir: Path | None, *, offline: bool = False) -> None:
+    """Keep every download under `work_dir`; with `offline`, read them back instead."""
+    global _downloads, _offline
+    _downloads = None if work_dir is None else Path(work_dir) / "_downloads"
+    _offline = offline and _downloads is not None
+
+
+def is_offline() -> bool:
+    return _offline
+
+
+def kept_path(url: str, params: dict[str, Any] | None = None) -> Path | None:
+    """Where the response to this request is kept, or None when nothing is.
+
+    Named for the full URL alone: the start of its host and path to read, and
+    a digest of the whole to tell the pages and tiles of one service apart.
+    """
+    if _downloads is None:
+        return None
+    full_url = requests.Request("GET", url, params=params).prepare().url or url
+    digest = hashlib.sha1(full_url.encode("utf-8")).hexdigest()[:16]
+    parts = urlsplit(full_url)
+    name = re.sub(r"[^A-Za-z0-9]+", "_", parts.netloc + parts.path).strip("_")[:80]
+    return _downloads / f"{name}-{digest}"
+
+
+def missing_download(path: Path, description: str) -> NoReturn:
+    # SystemExit rather than ServiceError: several stages carry on with less
+    # when a download fails (no surface model, no road network, a drawn wall
+    # instead of a photo), and an offline build doing that would quietly
+    # differ from the online build it is meant to repeat.
+    raise SystemExit(
+        f"--offline: {path} is missing ({description}). "
+        "Run once without --offline to download it."
+    )
+
+
+def cache_is_fresh(path: Path, max_age_days: float) -> bool:
+    """Whether a cached file may stand in for a download.
+
+    Offline its age does not matter: there is nothing newer to be had, and
+    the download it replaced may never have been kept.
+    """
+    if not path.is_file():
+        return False
+    return _offline or (time.time() - path.stat().st_mtime) <= max_age_days * 86400.0
+
+
+def _read_kept(path: Path, description: str) -> requests.Response:
+    if not path.is_file():
+        missing_download(path, description)
+    response = requests.Response()
+    response.status_code = 200
+    response._content = path.read_bytes()
+    response.encoding = "utf-8"
+    return response
+
+
+def _keep(path: Path, content: bytes) -> None:
+    # Through a temporary name, so an interrupted run cannot leave half a
+    # response for an offline run to trust. One per thread: the roof windows
+    # are fetched by several at once.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f"{path.name}.{threading.get_ident()}.part")
+    staging.write_bytes(content)
+    staging.replace(path)
 
 
 def get_with_retry(
@@ -117,7 +199,14 @@ def get_with_retry(
 
     Retries on transport errors, on 5xx and 429, and — when `expect_binary` is
     set — on OGC exception documents returned under HTTP 200.
+
+    What it returns is kept (see `keep_downloads`); offline, the kept copy is
+    returned instead, and a request with none stops the run.
     """
+    kept = kept_path(url, params)
+    if _offline:
+        return _read_kept(kept, description)
+
     http = session or requests
     delay = 2.0
     last_error: Exception | None = None
@@ -177,6 +266,8 @@ def get_with_retry(
                 # A service exception is a rejected request, not a flaky one.
                 raise ServiceError(f"{description} was refused: {message}")
             else:
+                if kept is not None:
+                    _keep(kept, response.content)
                 return response
 
         if attempt < max_retries:
@@ -205,6 +296,14 @@ def check_reachable(url: str, timeout: float = 8.0) -> tuple[bool, str]:
     404 or a 400, proves the host is up and answering, which is all the caller
     needs to know before committing to a long run.
     """
+    if _offline:
+        # The kept downloads stand in for the service: it answers when an
+        # earlier run kept something from it. So a stage with a fallback
+        # takes the one the online run took, such as 3DBAG's tiles when its
+        # API was down.
+        host = re.sub(r"[^A-Za-z0-9]+", "_", host_of(url)).strip("_")
+        kept = any(_downloads.glob(f"{host}_*"))
+        return kept, "downloads kept" if kept else "no downloads kept"
     try:
         response = requests.get(
             url,
@@ -284,12 +383,17 @@ __all__ = [
     "ServiceError",
     "ServiceUnreachable",
     "USER_AGENT",
+    "cache_is_fresh",
     "check_reachable",
     "extract_service_exception",
     "get_with_retry",
     "host_of",
+    "is_offline",
     "is_unreachable",
+    "keep_downloads",
+    "kept_path",
     "looks_like_xml",
+    "missing_download",
     "preflight",
     "probe_targets",
     "retry_call",

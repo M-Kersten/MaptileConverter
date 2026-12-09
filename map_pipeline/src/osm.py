@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from .geo import BBox, rd_bbox_to_wgs84
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError, cache_is_fresh, get_with_retry
 
 LOG = logging.getLogger(__name__)
 
@@ -245,7 +245,7 @@ def tile_elements(
     for tile in _tiles(rd_bbox_to_wgs84(bbox_rd)):
         key = "_".join(f"{v:.5f}" for v in tile.as_tuple())
         cached = cache_dir / f"{CACHE_VERSION}_{key}.json.gz"
-        if cached.is_file() and (time.time() - cached.stat().st_mtime) / 86400.0 <= max_age_days:
+        if cache_is_fresh(cached, max_age_days):
             with gzip.open(cached, "rt", encoding="utf-8") as handle:
                 elements = json.load(handle)
         else:
