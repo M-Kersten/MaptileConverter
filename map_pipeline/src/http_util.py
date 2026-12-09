@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urlsplit
 
 import requests
@@ -351,29 +351,6 @@ def preflight(services: dict[str, str], timeout: float = 8.0) -> list[str]:
     ]
 
 
-def retry_call(
-    func: Callable[[], Any],
-    *,
-    max_retries: int = 4,
-    description: str = "call",
-) -> Any:
-    """Run `func` with the same backoff policy as :func:`get_with_retry`."""
-    delay = 2.0
-    last_error: Exception | None = None
-    for attempt in range(1, max_retries + 1):
-        try:
-            return func()
-        except Exception as exc:  # noqa: BLE001 - retry policy is deliberate
-            last_error = exc
-            LOG.warning(
-                "%s attempt %d/%d failed: %s", description, attempt, max_retries, exc
-            )
-            if attempt < max_retries:
-                time.sleep(delay)
-                delay *= 2
-    raise ServiceError(f"{description} failed after {max_retries} attempts") from last_error
-
-
 __all__ = [
     "CONNECT_TIMEOUT_S",
     "ServiceError",
@@ -391,6 +368,5 @@ __all__ = [
     "looks_like_xml",
     "preflight",
     "probe_targets",
-    "retry_call",
     "short_error",
 ]

@@ -54,34 +54,6 @@ COVERAGE_IDS = {"DTM": "dtm_05m", "DSM": "dsm_05m"}
 MAX_COVERAGE_PX = 4000
 
 
-class HeightRaster:
-    """Heights on a regular raster over the bbox, NaN where nothing is.
-
-    What the road surface looks like from above: where a road is, this says
-    how high its top is; everywhere else it says nothing, and whoever asks
-    falls back to the ground.
-    """
-
-    def __init__(self, values: np.ndarray, bbox: BBox):
-        self.values = np.asarray(values, dtype=np.float64)
-        self.bbox = bbox
-        rows, cols = self.values.shape
-        self.cell_x = bbox.width / cols
-        self.cell_y = bbox.height / rows
-
-    def __call__(self, x, y):
-        x = np.asarray(x, dtype=np.float64)
-        y = np.asarray(y, dtype=np.float64)
-        rows, cols = self.values.shape
-        col = np.floor((x - self.bbox.xmin) / self.cell_x).astype(np.int64)
-        # Raster rows run north-down.
-        row = np.floor((self.bbox.ymax - y) / self.cell_y).astype(np.int64)
-        inside = (col >= 0) & (col < cols) & (row >= 0) & (row < rows)
-        out = np.full(np.broadcast(x, y).shape, np.nan)
-        out[inside] = self.values[row[inside], col[inside]]
-        return out
-
-
 @dataclass
 class TerrainResult:
     """The height grid plus everything needed to place and check it."""
@@ -96,22 +68,18 @@ class TerrainResult:
     geotiff_path: Path | None
     coverage_id: str
     resolution_m: float
-    # The grid as surveyed, before anything was pushed down under a road.
-    # `heights` is what the model shows; this is what the ground is.
+    # The grid as surveyed, before anything was pushed down. `heights` is
+    # what the model shows; this is what the ground is.
     measured: np.ndarray | None = None
-    # The top of the road surface, once the roads are built. See `surface`.
-    road_top: HeightRaster | None = None
-    # Grid vertices lowered under the road surface, and by how much at most.
-    conformed: dict | None = None
     # How far the grid strays from every surveyed pixel it was built from.
     survey_error: dict | None = None
-    # The terrain as the model draws it: a mesh whose edges follow the
-    # outlines on the ground (see terrain_mesh.py). Until it is built, the
-    # grid is what is drawn.
+    # The ground as the model draws it: a mesh whose edges follow the
+    # outlines on it (`layered`). Until it is built, the grid is what is
+    # drawn.
     mesh: object | None = None
-    # In the modellers' style, the roads, walkways and grass lying on the
-    # terrain (`layered.LayeredGround`). Everything placed on the model then
-    # stands on the layer at its spot. See `surface`.
+    # The roads, walkways and grass that are pieces of that ground
+    # (`layered.LayeredGround`). Everything placed on the model then stands
+    # on the layer at its spot. See `surface`.
     layers: object | None = None
 
     @property
@@ -125,8 +93,8 @@ class TerrainResult:
     def sample(self, x, y):
         """The surveyed ground at RD coordinates, bilinear, clamped to the grid.
 
-        Not lowered under the roads: this is the ground as measured, which is
-        what a road, a building or a check wants to know about.
+        Not lowered anywhere: this is the ground as measured, which is what a
+        building or a check wants to know about.
         """
         grid = self.measured if self.measured is not None else self.heights
         return _bilinear_on_grid(grid, self.xs, self.ys, x, y)
@@ -148,19 +116,15 @@ class TerrainResult:
     def surface(self, x, y):
         """The top of whatever the model shows at RD coordinates.
 
-        On a road that is the road. Everywhere else it is the terrain exactly
-        as it is drawn (`ground`), so a lamp post or a tree trunk stands on the
-        face it will be seen standing on rather than on a curve between them.
-        In the modellers' style it is whichever layer lies there: the road,
-        the raised walkway, the grass.
+        Whichever layer lies there -- the road, the raised walkway, the grass
+        -- and elsewhere the terrain exactly as it is drawn (`ground`), so a
+        lamp post or a tree trunk stands on the face it will be seen standing
+        on rather than on a curve between them.
         """
         ground = self.ground(x, y)
-        if self.layers is not None:
-            top = np.asarray(self.layers.surface_at(x, y), dtype=np.float64)
-            return np.where(np.isfinite(top), top, ground)
-        if self.road_top is None:
+        if self.layers is None:
             return ground
-        top = self.road_top(x, y)
+        top = np.asarray(self.layers.surface_at(x, y), dtype=np.float64)
         return np.where(np.isfinite(top), top, ground)
 
     def stats(self) -> dict:
@@ -177,28 +141,9 @@ class TerrainResult:
         }
         if self.survey_error:
             out["error_against_survey"] = dict(self.survey_error)
-        if self.conformed:
-            out["lowered_under_roads"] = dict(self.conformed)
         if self.mesh is not None:
             out["mesh"] = dict(self.mesh.stats)
         return out
-
-    def save(self, work_dir: Path) -> None:
-        """Write the grid the Blender stage builds the terrain from."""
-        np.save(work_dir / "terrain_heights.npy", self.heights.astype(np.float32))
-        np.savez(
-            work_dir / "terrain_grid.npz",
-            heights=self.heights.astype(np.float32),
-            measured=(
-                self.measured if self.measured is not None else self.heights
-            ).astype(np.float32),
-            xs=self.xs,
-            ys=self.ys,
-            bbox=np.asarray(self.bbox.as_list(), dtype=np.float64),
-            center_z_nap=np.float64(self.center_z_nap),
-        )
-        if self.mesh is not None:
-            np.savez(work_dir / "terrain_mesh.npz", **self.mesh.to_npz_fields())
 
 
 def _coverage_id(ahn_model: str) -> str:
@@ -843,7 +788,6 @@ def build_terrain(
             result.survey_error["p95_m"],
             result.survey_error["p99_m"],
         )
-    result.save(work_dir)
     return result
 
 
@@ -891,19 +835,17 @@ def lower_under(
     points: np.ndarray,
     *,
     clearance_m: float,
-    under: str = "the roads",
-    record: bool = True,
+    under: str,
     keep_above=None,
 ) -> dict:
-    """Push the grid down under the road surface, as little as that takes.
+    """Push the ground down under what stands on it, as little as that takes.
 
-    `points` are (x, y, z) samples of the road's underside: wherever there is
-    road, how low it gets. Each one must end up with the terrain as drawn at
-    least `clearance_m` below it.
+    `points` are (x, y, z) samples of the underside of what must clear the
+    ground: the platforms' ballast. Each one must end up with the terrain as
+    drawn at least `clearance_m` below it.
 
     `under` names what the ground gave way to, for the log. The figures are
-    returned, and kept as `terrain.conformed` -- the roads' -- unless
-    `record` is off: the platforms lower the ground too, after the roads.
+    returned.
 
     A point lies in one triangle of the grid, and the terrain there is a
     weighted mix of that triangle's three corners. The smallest lowering that
@@ -913,14 +855,8 @@ def lower_under(
     which clears every point at once: lowering a corner further can only
     lower the terrain at every point that uses it.
 
-    Vertices under the road take more of each correction than those beside
-    it; see HIDDEN_VERTEX_WEIGHT.
-
-    The first version held each vertex below the lowest road anywhere in the
-    four squares round it. That is also safe, and over Bronbeek it dragged
-    about 1,800 vertices beside roads down by more than half a metre, most of
-    them on the embankments of the Europaweg: a vertex at the top of a slope
-    was pulled down to the road at its foot two metres away. This drops 24.
+    Vertices under it take more of each correction than those beside it; see
+    HIDDEN_VERTEX_WEIGHT.
 
     `keep_above(x, y)`, where given, is as low as a vertex may be pushed,
     NaN where it may go anywhere: over a tunnel, its ceiling (the inside of
@@ -930,17 +866,13 @@ def lower_under(
     points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     if terrain.mesh is not None:
         return _lower_mesh_under(
-            terrain, points, clearance_m=clearance_m, under=under, record=record,
-            keep_above=keep_above,
+            terrain, points, clearance_m=clearance_m, under=under, keep_above=keep_above,
         )
     n = terrain.n
     heights = terrain.heights.astype(np.float64)
     if not len(points):
-        stats = {"vertices": 0, "max_m": 0.0, "median_m": 0.0,
-                 "clearance_m": float(clearance_m)}
-        if record:
-            terrain.conformed = stats
-        return stats
+        return {"vertices": 0, "max_m": 0.0, "median_m": 0.0,
+                "clearance_m": float(clearance_m)}
     xs, ys = terrain.xs, terrain.ys
     step_x = (xs[-1] - xs[0]) / (n - 1)
     step_y = (ys[-1] - ys[0]) / (n - 1)
@@ -994,8 +926,6 @@ def lower_under(
     }
     if keep_above is not None:
         stats["held_up"] = held
-    if record:
-        terrain.conformed = stats
     LOG.info(
         "terrain: %d vertices lowered under %s, median %.2f m, %d by "
         "more than half a metre",
@@ -1030,13 +960,12 @@ def _lower_mesh_under(
     points: np.ndarray,
     *,
     clearance_m: float,
-    under: str = "the roads",
-    record: bool = True,
+    under: str,
     keep_above=None,
 ) -> dict:
     """`lower_under` on the terrain mesh: the same correction, its triangles.
 
-    Hidden here means under the road all round: a vertex whose every face is
+    Hidden here means under a road all round: a vertex whose every face is
     ground under a road. The terrain's own outline along the road edge is
     not hidden -- it is where the verge starts -- so it gives way least.
     """
@@ -1076,8 +1005,6 @@ def _lower_mesh_under(
     }
     if keep_above is not None:
         stats["held_up"] = held
-    if record:
-        terrain.conformed = stats
     LOG.info(
         "terrain: %d vertices lowered under %s, median %.2f m; %d by "
         "more than half a metre, %d of them in sight",
@@ -1151,7 +1078,6 @@ def mesh_survey_error(
 
 __all__ = [
     "DEFAULT_GRID_M",
-    "HeightRaster",
     "MAX_PLAUSIBLE_NAP",
     "MIN_PLAUSIBLE_NAP",
     "NODATA_CUTOFF",

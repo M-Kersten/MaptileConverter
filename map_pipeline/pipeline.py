@@ -49,20 +49,12 @@ from src.config import PipelineConfig, load_config  # noqa: E402
 from src.elevation import (  # noqa: E402
     build_terrain,
     ensure_dsm,
-    lower_under,
     mesh_survey_error,
     raster_sampler,
 )
-from src.terrain_mesh import build_terrain_mesh  # noqa: E402
 from src.passages import fetch_passage_areas  # noqa: E402
-from src.layered import build_layered_ground  # noqa: E402
 from src.layered import MOTORWAY, build_layered_ground  # noqa: E402
 from src.nwb import NWB_URL, fetch_centrelines  # noqa: E402
-from src.roads import (  # noqa: E402
-    TERRAIN_CLEARANCE_M,
-    road_top,
-    road_underside,
-)
 from src.export import (  # noqa: E402
     build_metadata,
     write_attribution,
@@ -85,7 +77,6 @@ from src.facade import (  # noqa: E402
     generate_rail_texture,
     generate_structure_texture,
     generate_tree_texture,
-    generate_water_texture,
 )
 from src.barriers import BarrierSet, build_barriers  # noqa: E402
 from src.kit_materials import build_kit_materials  # noqa: E402
@@ -136,13 +127,7 @@ from src.waterworks import fetch_waterworks  # noqa: E402
 from src.doors import door_meshes  # noqa: E402
 from src.landmarks import fetch_landmarks, landmark_meshes, save_landmarks  # noqa: E402
 from src.solar import solar_meshes  # noqa: E402
-from src.surfaces import (  # noqa: E402
-    CLASS_NAMES,
-    SurfaceSet,
-    build_surfaces,
-    save_surfaces,
-    write_land_cover,
-)
+from src.surfaces import build_surfaces, write_land_cover  # noqa: E402
 from src.roofs import RoofAtlas, build_roof_atlas, roof_settings  # noqa: E402
 from src.trees import (  # noqa: E402
     TreeSet,
@@ -255,10 +240,9 @@ def write_timings(
             "usage": bool(config.usage["enabled"]),
             # Read back from disk, so no guide to how long a build takes.
             "offline": bool(args.offline) if args is not None else False,
-            # Rendering previews costs more than every data stage put together,
-            # and it happens outside the timed stages, so calibration needs to
-            # know whether it ran.
-            "preview": bool(args.preview) if args is not None else False,
+            # The photo and model side by side render after the timed stages,
+            # so calibration needs to know whether they ran.
+            "photo_checks": bool(args.photo_checks) if args is not None else False,
             "skip_blender": bool(args.skip_blender) if args is not None else False,
         },
         # A run that stopped at the preflight took seconds and did no work.
@@ -523,55 +507,6 @@ def run_blender_stage(
         f"the Blender stage did not produce {fbx_name}. The traceback above is "
         f"from Blender itself; {error_file} has the full copy."
     )
-
-
-def _open_tunnel_mouths(structures, config, terrain, ground_layers, surfaces, work_dir) -> dict:
-    """Open the ground at every tunnel mouth, and save the ground again.
-
-    The survey style's way. The layered ground knows the mouths before it is
-    built and is cut away behind each instead (`tunnels.mouth_holes`).
-    """
-    import shapely
-
-    from src.tunnels import mouths, open_mouths
-
-    openings = mouths(structures.tunnels, area=shapely.box(*config.bbox.as_list()))
-    if not openings:
-        return {"mouths_opened": 0}
-    counts = {"mouths_opened": len(openings), "ground_faces_cut": 0}
-    if ground_layers is not None:
-        cut = open_mouths(
-            ground_layers.mesh, openings,
-            face_arrays=("face_kind", "face_part", (ground_layers, "face_material"),
-                         (ground_layers, "face_object")),
-        )
-        counts["ground_faces_cut"] += cut["faces_cut"]
-        ground_layers.save(work_dir)
-        terrain.save(work_dir)
-    elif getattr(terrain, "mesh", None) is not None:
-        cut = open_mouths(terrain.mesh, openings, face_arrays=("face_kind", "face_part"))
-        counts["ground_faces_cut"] += cut["faces_cut"]
-        terrain.save(work_dir)
-    roads = getattr(surfaces, "road_mesh", None)
-    if roads is not None and len(roads):
-        cut = open_mouths(
-            roads, openings,
-            face_arrays=("face_class", "face_level", "face_object", "face_kind"),
-            loop_arrays=("loop_uv",),
-        )
-        counts["road_faces_cut"] = cut["faces_cut"]
-        if cut["faces_cut"] or cut["vertices_moved"]:
-            # The checks read the roads as triangles; as they are now.
-            tris, owner = roads.triangles()
-            surfaces.road_tris = tris
-            surfaces.road_tri_class = roads.face_class[owner].astype("int32")
-            surfaces.road_tri_level = roads.face_level[owner].astype("int32")
-            save_surfaces(surfaces, config.bbox, work_dir)
-    LOG.info(
-        "tunnel mouths: %d opened, %d ground faces cut",
-        counts["mouths_opened"], counts["ground_faces_cut"],
-    )
-    return counts
 
 
 def _collision_metadata(work_dir: Path) -> dict:
@@ -972,13 +907,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 "attempt it anyway."
             )
 
-    layered = config.style == "layered"
     want_trees = bool(config.trees["enabled"])
-    # The layered ground is made of the BGT surfaces, so it needs them even
-    # with water and land cover both off.
-    want_surfaces = bool(
-        config.surfaces["water"] or config.surfaces["land_cover"] or layered
-    )
     want_furniture = bool(config.furniture["enabled"] or config.furniture.get("osm"))
     want_signs = bool(config.signs["enabled"])
     # Lights and road paint; the signs are the signs stage's.
@@ -1000,11 +929,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     # aerial as before.
     want_roofs = roof_settings(config.buildings)["metres_per_px"] > 0
 
-    # Five fixed stages, plus the terrain mesh, plus the optional sources,
-    # plus Blender.
-    total = 6 + sum(
+    # Five fixed stages, plus the ground surfaces and the ground, plus the
+    # optional sources, plus Blender.
+    total = 7 + sum(
         (
-            want_trees, want_surfaces, want_furniture, want_signs, want_barriers,
+            want_trees, want_furniture, want_signs, want_barriers,
             want_usage, want_roofs, want_traffic,
             want_rails, want_platforms, want_structures, want_photos,
         )
@@ -1025,97 +954,59 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     with Stage("aerial imagery (PDOK)", next_step(), total):
         aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
 
-    surfaces = SurfaceSet()
     canal_decks = ()
-    water_texture = None
-    level_dsm = None
-    if want_surfaces:
-        with Stage(
-            "ground surfaces (BGT roads, paving and green)"
-            if layered
-            else "ground surfaces (BGT water and land cover)",
-            next_step(),
-            total,
-        ):
-            # A road on a bridge takes its height from the surface model, so
-            # that has to be here before the road geometry is built.
-            deck_dsm = None
-            # The surface model also reads the water levels: the bare-earth
-            # model has next to nothing over water, and what it has is ships.
-            if bool(config.surfaces.get("road_geometry", True)) or bool(
-                config.surfaces.get("water", True)
-            ):
-                bridge_dsm = ensure_dsm(
-                    terrain.bbox,
-                    work_dir,
-                    wcs_url=str(config.terrain["wcs_url"]),
-                    resolution_m=float(config.terrain["resolution_m"]),
-                    timeout=float(config.terrain["timeout_s"]),
-                    max_retries=int(config.terrain["max_retries"]),
-                )
-                level_dsm = bridge_dsm
-                if bridge_dsm and bool(config.surfaces.get("road_geometry", True)):
-                    deck_dsm = raster_sampler(bridge_dsm)
-
-            # The national road network, for where to cut across each street.
-            # A failed fetch is an empty network, not a failed run.
-            network = None
-            if bool(config.surfaces.get("road_geometry", True)):
-                network = fetch_centrelines(
-                    config.bbox,
-                    url=str(config.surfaces.get("nwb_url", NWB_URL)),
-                    timeout=float(config.surfaces["timeout_s"]),
-                    max_retries=int(config.surfaces["max_retries"]),
-                    cache_dir=work_dir / "_bgt",
-                )
-
-            # The survey has no ground on a canal bridge's ramps: AHN files
-            # them with the bridge, and the hole, filled in from all round,
-            # sank every street into the canal at the bridge. Filled from the
-            # street side instead, once the water is known and before the
-            # roads, or anything else, are laid on the ground. And under a
-            # viaduct the ground is the road that runs under it, not the
-            # embankment either side nor the deck the survey read as ground.
-            approaches = {}
-
-            def mend_approaches(water):
-                approaches["decks"] = deck_outlines(
-                    config.bbox, structures_cfg=config.structures, water=water,
-                )
-                filled = fill_approaches(terrain, approaches["decks"], water=water)
-                if filled:
-                    LOG.info("%d terrain nodes on the streets up to bridges filled "
-                             "from the street", filled)
-                if config.structures.get("ground_under_decks", True):
-                    approaches["under"] = fill_under_decks(
-                        terrain, config.bbox, structures_cfg=config.structures, water=water,
-                        dsm_at=deck_dsm or (raster_sampler(level_dsm) if level_dsm else None),
-                    )
-
-            surfaces = build_surfaces(
-                config.bbox,
+    with Stage("ground surfaces (BGT roads, paving and green)", next_step(), total):
+        # The surface model reads the water levels: the bare-earth model has
+        # next to nothing over water, and what it has is ships.
+        level_dsm = None
+        if bool(config.surfaces.get("water", True)):
+            level_dsm = ensure_dsm(
+                terrain.bbox,
                 work_dir,
-                surfaces_cfg=config.surfaces,
-                terrain=terrain,
-                deck_sampler=deck_dsm,
-                network=network,
-                # The modellers' style draws every road, verge and island
-                # polygon as a layer of its own.
-                keep_areas=layered,
-                level_raster=level_dsm,
-                before_roads=(
-                    mend_approaches
-                    if want_structures and config.structures.get("bridges", True)
-                    else None
-                ),
+                wcs_url=str(config.terrain["wcs_url"]),
+                resolution_m=float(config.terrain["resolution_m"]),
+                timeout=float(config.terrain["timeout_s"]),
+                max_retries=int(config.terrain["max_retries"]),
             )
-            canal_decks = approaches.get("decks", ())
-            if surfaces.class_grid is not None:
-                write_land_cover(surfaces, config.bbox, out_dir)
-            # The layered style draws its water in a flat colour of its own,
-            # not the photo texture.
-            if surfaces.water and not layered:
-                water_texture = generate_water_texture(work_dir)
+
+        # The survey has no ground on a canal bridge's ramps: AHN files
+        # them with the bridge, and the hole, filled in from all round,
+        # sank every street into the canal at the bridge. Filled from the
+        # street side instead, once the water is known and before the
+        # ground is built on it. And under a viaduct the ground is the road
+        # that runs under it, not the embankment either side nor the deck
+        # the survey read as ground.
+        approaches = {}
+
+        def mend_approaches(water):
+            approaches["decks"] = deck_outlines(
+                config.bbox, structures_cfg=config.structures, water=water,
+            )
+            filled = fill_approaches(terrain, approaches["decks"], water=water)
+            if filled:
+                LOG.info("%d terrain nodes on the streets up to bridges filled "
+                         "from the street", filled)
+            if config.structures.get("ground_under_decks", True):
+                approaches["under"] = fill_under_decks(
+                    terrain, config.bbox, structures_cfg=config.structures, water=water,
+                    dsm_at=raster_sampler(level_dsm) if level_dsm else None,
+                )
+
+        surfaces = build_surfaces(
+            config.bbox,
+            work_dir,
+            surfaces_cfg=config.surfaces,
+            terrain=terrain,
+            level_raster=level_dsm,
+            with_water=(
+                mend_approaches
+                if want_structures and config.structures.get("bridges", True)
+                else None
+            ),
+        )
+        canal_decks = approaches.get("decks", ())
+        if surfaces.class_grid is not None:
+            write_land_cover(surfaces, config.bbox, out_dir)
 
     usage = UsageSet()
     if want_usage:
@@ -1194,7 +1085,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 layer_name=aerial.layer_name,
             )
 
-    ground_layers = None
     harbour = HarbourSet()
     werf = None
     werf_files = None
@@ -1203,197 +1093,159 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     early_tunnels = None
     mouth_list = []
     mouths_cut = None
-    if layered:
-        with Stage("terrain and ground layers", next_step(), total):
-            # The modellers' ground: a coarse terrain within tolerance of the
-            # survey, the roads, walkways and grass lying on it as objects of
-            # their own. Built before anything is placed, which then stands on
-            # whichever layer is under it.
-            settings = config.layered
-            curb = settings["curb"]
-            # The bare-earth survey as fetched, before any smoothing: only the
-            # DTM is bare earth, a DSM would read every parked car as a kerb.
-            dtm_tif = work_dir / f"ahn_{str(config.terrain['ahn_model']).lower()}.tif"
-            if str(config.terrain["ahn_model"]).upper() != "DTM":
-                dtm_tif = work_dir / "ahn_dtm.tif"
-            # The tunnels' mouths, before the ground: it is cut away behind
-            # each as it is built (`tunnels.mouth_holes`), not bent into
-            # shape afterwards. Read off the survey, so the same mouths the
-            # structures stage would find.
-            if want_structures and config.structures["tunnels"]:
-                import shapely
+    with Stage("terrain and ground layers", next_step(), total):
+        # The modellers' ground: a coarse terrain within tolerance of the
+        # survey, the roads, walkways and grass lying on it as objects of
+        # their own. Built before anything is placed, which then stands on
+        # whichever layer is under it.
+        settings = config.layered
+        curb = settings["curb"]
+        # The bare-earth survey as fetched, before any smoothing: only the
+        # DTM is bare earth, a DSM would read every parked car as a kerb.
+        dtm_tif = work_dir / f"ahn_{str(config.terrain['ahn_model']).lower()}.tif"
+        if str(config.terrain["ahn_model"]).upper() != "DTM":
+            dtm_tif = work_dir / "ahn_dtm.tif"
+        # The tunnels' mouths, before the ground: it is cut away behind
+        # each as it is built (`tunnels.mouth_holes`), not bent into
+        # shape afterwards. Read off the survey, so the same mouths the
+        # structures stage would find.
+        if want_structures and config.structures["tunnels"]:
+            import shapely
 
-                early_tunnels = plan_area_tunnels(
-                    config.bbox, config.structures, terrain,
-                    water=surfaces.water if want_surfaces else None,
+            early_tunnels = plan_area_tunnels(
+                config.bbox, config.structures, terrain,
+                water=surfaces.water,
+            )
+            mouth_list = mouths(early_tunnels, area=shapely.box(*config.bbox.as_list()))
+            # Over an underpass the survey saw a deck, not ground, and
+            # the grid filled the gap from the cutting floors: through
+            # the tunnel's roof. Up to what stands on it, first.
+            lifted = lift_area_tunnels(
+                terrain, early_tunnels, water=surfaces.water,
+            )
+            if lifted["nodes_lifted"]:
+                LOG.info(
+                    "ground over the tunnels: %d grid nodes lifted to what stands on them "
+                    "(median %.2f m, at most %.2f m)",
+                    lifted["nodes_lifted"], lifted["median_lift_m"], lifted["largest_lift_m"],
                 )
-                mouth_list = mouths(early_tunnels, area=shapely.box(*config.bbox.as_list()))
-                # Over an underpass the survey saw a deck, not ground, and
-                # the grid filled the gap from the cutting floors: through
-                # the tunnel's roof. Up to what stands on it, first.
-                lifted = lift_area_tunnels(
-                    terrain, early_tunnels, water=surfaces.water if want_surfaces else None,
-                )
-                if lifted["nodes_lifted"]:
-                    LOG.info(
-                        "ground over the tunnels: %d grid nodes lifted to what stands on them "
-                        "(median %.2f m, at most %.2f m)",
-                        lifted["nodes_lifted"], lifted["median_lift_m"], lifted["largest_lift_m"],
-                    )
-            ground_layers = build_layered_ground(
-                terrain,
-                surfaces.areas,
-                prefix=str(settings["prefix"]),
-                tolerance_m=float(settings["tolerance_m"]),
-                outline_m=float(settings["outline_m"]),
-                walkway_raise_m=(
-                    float(curb["height_m"]) - float(curb["height_offset_curb_m"])
-                    if settings.get("kerbs", True)
-                    else 0.0
-                ),
-                # Carved in as ditches and canals; no water surface is drawn.
+        ground_layers = build_layered_ground(
+            terrain,
+            surfaces.areas,
+            prefix=str(settings["prefix"]),
+            tolerance_m=float(settings["tolerance_m"]),
+            outline_m=float(settings["outline_m"]),
+            walkway_raise_m=(
+                float(curb["height_m"]) - float(curb["height_offset_curb_m"])
+                if settings.get("kerbs", True)
+                else 0.0
+            ),
+            # Carved in as ditches and canals; no water surface is drawn.
+            water=surfaces.water,
+            quays=surfaces.quays,
+            ditch_depth_m=float(settings["ditch_depth_m"]),
+            square_m=float(settings["square_m"]),
+            # The survey at its own half metre: a kerb of 6 cm is a step
+            # there and a slope on the terrain's grid.
+            ground_at=(
+                raster_sampler(dtm_tif)
+                if settings.get("kerbs", True) and settings.get("flush_walkways", True)
+                and dtm_tif.is_file()
+                else None
+            ),
+            # The walls between a canal street and its wharf: the ground
+            # drops at them rather than down a bank.
+            walls=surfaces.walls if settings.get("werven", True) else (),
+            # The ground under a canal bridge is the ground beside it.
+            under_decks=canal_decks,
+            # No ground just behind a tunnel's mouth: its cap is there.
+            holes=mouth_holes(mouth_list),
+        )
+        if mouth_list:
+            # The road in the cutting meets the tunnel's floor exactly.
+            seated = seat_mouths(ground_layers.mesh, mouth_list, ground_at=terrain.sample)
+            # A track or a street crossing over the hole stands on its lid.
+            ground_layers.mesh.lid = hole_lid(mouth_list, ground_at=terrain.sample)
+            ground_layers.mesh.mouths = [m.line for m in mouth_list]
+            early_tunnels.ground_cut = True
+            mouths_cut = {
+                "mouths_opened": len(mouth_list),
+                "ground_faces_cut": int(ground_layers.stats.get("holes_faces_left_out", 0)),
+                "mouth_points_seated": seated["points_seated"],
+                "mouth_points_left_at_survey": seated["points_left"],
+                "mouth_seat_largest_m": seated["largest_move_m"],
+                "grid_nodes_lifted_over_tunnels": lifted["nodes_lifted"],
+                "grid_lift_over_tunnels_largest_m": lifted["largest_lift_m"],
+            }
+            LOG.info(
+                "tunnel mouths: %d cut into the ground, %d faces left out; "
+                "%d points on the mouth lines set on the floor (at most %.2f m), "
+                "%d beside the cutting left as surveyed",
+                len(mouth_list), mouths_cut["ground_faces_cut"],
+                seated["points_seated"], seated["largest_move_m"], seated["points_left"],
+            )
+        terrain.mesh = ground_layers.mesh
+        terrain.layers = ground_layers
+        ground_layers.save(work_dir)
+        error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]))
+        if error:
+            terrain.survey_error = error
+            LOG.info(
+                "terrain within %.3f m of the survey on 95%% of the ground, "
+                "%.3f m on 99%%",
+                error["p95_m"],
+                error["p99_m"],
+            )
+        bgt_kwargs = {
+            "page_limit": int(config.surfaces["page_limit"]),
+            "timeout": float(config.surfaces["timeout_s"]),
+            "max_retries": int(config.surfaces["max_retries"]),
+            "max_pages": int(config.surfaces["max_pages"]),
+        }
+        if surfaces.walls and settings.get("werven", True):
+            # A brick wall on each, from the wharf to the street, with
+            # the cellars' doors in it.
+            from src.werf import build_werf_walls, generate_werf_texture, save_werf
+
+            werf = build_werf_walls(surfaces.walls, ground_layers.surface_at)
+            if len(werf):
+                from src.werf import generate_brick_texture
+
+                save_werf(werf, work_dir / "werf.npz")
+                werf_files = generate_werf_texture(work_dir) + generate_brick_texture(work_dir)
+        if surfaces.water and bool(settings.get("harbour", True)):
+            # Quay faces, jetties, pontoons and mooring posts, at the
+            # water levels just read and the ground just built; and the
+            # cranes and containers the surface model saw.
+            harbour = build_harbour(
+                config.bbox,
+                work_dir,
                 water=surfaces.water,
                 quays=surfaces.quays,
-                ditch_depth_m=float(settings["ditch_depth_m"]),
-                mesher=str(settings["mesher"]),
-                square_m=float(settings["square_m"]),
-                # The survey at its own half metre: a kerb of 6 cm is a step
-                # there and a slope on the terrain's grid.
-                ground_at=(
-                    raster_sampler(dtm_tif)
-                    if settings.get("kerbs", True) and settings.get("flush_walkways", True)
-                    and dtm_tif.is_file()
+                surface_at=ground_layers.surface_at,
+                dsm_path=level_dsm,
+                fittings=bool(settings.get("harbour_fittings", True)),
+                cranes=bool(settings.get("harbour_cranes", True)),
+                containers=bool(settings.get("harbour_containers", True)),
+                fetch_kwargs=bgt_kwargs,
+            )
+        if bool(settings.get("guardrails", True)) and (
+            ground_layers.mesh.face_kind == MOTORWAY
+        ).any():
+            # Steel guardrails along the motorway, standing on the ground
+            # just built, and not where the BGT has a wall or fence.
+            guardrails = build_guardrails(
+                ground_layers,
+                surfaces.areas,
+                bbox=config.bbox,
+                guarded=guarded_area(config.bbox, fetch_current, bgt_kwargs),
+                collision_thickness_m=(
+                    float(config.barriers.get("collision_thickness_m", 0.30))
+                    if config.export.get("collision", False)
                     else None
                 ),
-                # The walls between a canal street and its wharf: the ground
-                # drops at them rather than down a bank.
-                walls=surfaces.walls if settings.get("werven", True) else (),
-                # The ground under a canal bridge is the ground beside it.
-                under_decks=canal_decks,
-                # No ground just behind a tunnel's mouth: its cap is there.
-                holes=mouth_holes(mouth_list),
+                work_dir=work_dir,
             )
-            if mouth_list:
-                # The road in the cutting meets the tunnel's floor exactly.
-                seated = seat_mouths(ground_layers.mesh, mouth_list, ground_at=terrain.sample)
-                # A track or a street crossing over the hole stands on its lid.
-                ground_layers.mesh.lid = hole_lid(mouth_list, ground_at=terrain.sample)
-                ground_layers.mesh.mouths = [m.line for m in mouth_list]
-                early_tunnels.ground_cut = True
-                mouths_cut = {
-                    "mouths_opened": len(mouth_list),
-                    "ground_faces_cut": int(ground_layers.stats.get("holes_faces_left_out", 0)),
-                    "mouth_points_seated": seated["points_seated"],
-                    "mouth_points_left_at_survey": seated["points_left"],
-                    "mouth_seat_largest_m": seated["largest_move_m"],
-                    "grid_nodes_lifted_over_tunnels": lifted["nodes_lifted"],
-                    "grid_lift_over_tunnels_largest_m": lifted["largest_lift_m"],
-                }
-                LOG.info(
-                    "tunnel mouths: %d cut into the ground, %d faces left out; "
-                    "%d points on the mouth lines set on the floor (at most %.2f m), "
-                    "%d beside the cutting left as surveyed",
-                    len(mouth_list), mouths_cut["ground_faces_cut"],
-                    seated["points_seated"], seated["largest_move_m"], seated["points_left"],
-                )
-            terrain.mesh = ground_layers.mesh
-            terrain.layers = ground_layers
-            ground_layers.save(work_dir)
-            error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]))
-            if error:
-                terrain.survey_error = error
-                LOG.info(
-                    "terrain within %.3f m of the survey on 95%% of the ground, "
-                    "%.3f m on 99%%",
-                    error["p95_m"],
-                    error["p99_m"],
-                )
-            terrain.save(work_dir)
-            bgt_kwargs = {
-                "page_limit": int(config.surfaces["page_limit"]),
-                "timeout": float(config.surfaces["timeout_s"]),
-                "max_retries": int(config.surfaces["max_retries"]),
-                "max_pages": int(config.surfaces["max_pages"]),
-            }
-            if surfaces.walls and settings.get("werven", True):
-                # A brick wall on each, from the wharf to the street, with
-                # the cellars' doors in it.
-                from src.werf import build_werf_walls, generate_werf_texture, save_werf
-
-                werf = build_werf_walls(surfaces.walls, ground_layers.surface_at)
-                if len(werf):
-                    from src.werf import generate_brick_texture
-
-                    save_werf(werf, work_dir / "werf.npz")
-                    werf_files = generate_werf_texture(work_dir) + generate_brick_texture(work_dir)
-            if surfaces.water and bool(settings.get("harbour", True)):
-                # Quay faces, jetties, pontoons and mooring posts, at the
-                # water levels just read and the ground just built; and the
-                # cranes and containers the surface model saw.
-                harbour = build_harbour(
-                    config.bbox,
-                    work_dir,
-                    water=surfaces.water,
-                    quays=surfaces.quays,
-                    surface_at=ground_layers.surface_at,
-                    dsm_path=level_dsm,
-                    fittings=bool(settings.get("harbour_fittings", True)),
-                    cranes=bool(settings.get("harbour_cranes", True)),
-                    containers=bool(settings.get("harbour_containers", True)),
-                    fetch_kwargs=bgt_kwargs,
-                )
-            if bool(settings.get("guardrails", True)) and (
-                ground_layers.mesh.face_kind == MOTORWAY
-            ).any():
-                # Steel guardrails along the motorway, standing on the ground
-                # just built, and not where the BGT has a wall or fence.
-                guardrails = build_guardrails(
-                    ground_layers,
-                    surfaces.areas,
-                    bbox=config.bbox,
-                    guarded=guarded_area(config.bbox, fetch_current, bgt_kwargs),
-                    collision_thickness_m=(
-                        float(config.barriers.get("collision_thickness_m", 0.30))
-                        if config.export.get("collision", False)
-                        else None
-                    ),
-                    work_dir=work_dir,
-                )
-
-    else:
-        with Stage("terrain mesh (outline edges)", next_step(), total):
-            # The ground's edges follow the outlines on it -- waterline, road
-            # edge, building -- so it is built once all three are known, and
-            # before anything is placed on it.
-            terrain.mesh = build_terrain_mesh(
-                terrain,
-                roads=surfaces.road_mesh,
-                water=surfaces.water,
-                buildings=buildings,
-                sources=config.terrain.get("feature_edges", ()),
-                water_depth_m=float(config.surfaces.get("water_depth_m", 1.2)),
-            )
-            if surfaces.road_mesh is not None and len(surfaces.road_mesh):
-                # The roads are a separate surface laid on top, so the ground
-                # gets out of their way rather than the other way round, and
-                # everything placed from here on stands on the road where there
-                # is one.
-                terrain.road_top = road_top(surfaces.road_mesh, config.bbox)
-                lower_under(
-                    terrain,
-                    road_underside(surfaces.road_mesh, config.bbox),
-                    clearance_m=TERRAIN_CLEARANCE_M,
-                )
-            error = mesh_survey_error(terrain)
-            if error:
-                terrain.survey_error = error
-                LOG.info(
-                    "terrain mesh within %.3f m of the survey on 95%% of the ground, "
-                    "%.3f m on 99%%",
-                    error["p95_m"],
-                    error["p99_m"],
-                )
-            terrain.save(work_dir)
 
     # The top of every bridge deck, for the things that stand on one: a tree in
     # a planter on a station deck, a parapet along a canal bridge. Read once,
@@ -1422,7 +1274,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     dsm_sampler=surface_at,
                     # The same water the bridges stage reads: a deck over it
                     # is a hump, and what stands on it follows.
-                    water=surfaces.water if want_surfaces else None,
+                    water=surfaces.water,
                     # Where the roofs are: the survey saw them and not the
                     # deck under them, and a deck under a roof is the
                     # building's.
@@ -1445,7 +1297,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 buildings=buildings,
                 # For the water mask: lidar scatter over a canal is six metres
                 # of noise, which any height threshold reads as forest.
-                surfaces=surfaces if want_surfaces else None,
+                surfaces=surfaces,
                 # Inside the outline: a tree beside a bridge is on the bank.
                 deck_at=(
                     (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
@@ -1463,7 +1315,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     trees, config.geo, out_dir,
                     # What each tree stands in -- street, park, water's
                     # edge, wood, garden -- for Unity's species palette.
-                    class_grid=surfaces.class_grid if want_surfaces else None,
+                    class_grid=surfaces.class_grid,
                     bbox=config.bbox,
                 )
                 if bool(config.trees["geometry"]):
@@ -1495,7 +1347,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 buildings, street_photos, config, work_dir, out_dir,
                 terrain=terrain, trees=trees if len(trees) else None, surfaces=surfaces,
             )
-            if layered and config.layered.get("paving", True) and street_photos.coverage is not None:
+            if config.layered.get("paving", True) and street_photos.coverage is not None:
                 # The paving's colour as the street sees it: the aerial makes
                 # red-brown brick grey.
                 from src.facade_capture import PhotoPixels, crowns_from_trees
@@ -1529,7 +1381,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 deck_at=deck_at,
                 # Which roads are on a bridge, for a pole inside a deck's
                 # outline: on the deck, or on the road under it.
-                roads=surfaces.roads if want_surfaces else None,
+                roads=surfaces.roads,
             )
             if len(signs):
                 save_signs(signs, work_dir / "signs.npz")
@@ -1649,7 +1501,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # result in barriers.npz, is pure waste on a run that is not
                 # going to export it.
                 collision=bool(config.export.get("collision", False)),
-                # The layered style builds quay walls as the face of the quay.
+                # The harbour builds quay walls as the face of the quay.
                 skip_styles=("quay_wall",) if len(harbour) else (),
                 deck_at=deck_at,
                 # A canopy's roof, where the survey can see it and no
@@ -1660,7 +1512,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # climbs: the BGT's, and OpenStreetMap's it lacks.
                 stair_outlines=stair_outlines(surfaces),
                 osm=osm if config.furniture.get("osm") else None,
-                blocked=wall_footprints(surfaces) if layered and config.layered.get("werven", True) else None,
+                blocked=wall_footprints(surfaces) if config.layered.get("werven", True) else None,
                 survey_at=(
                     raster_sampler(work_dir / "ahn_dtm.tif")
                     if (work_dir / "ahn_dtm.tif").is_file() else None
@@ -1703,11 +1555,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 terrain=terrain,
                 waterworks=waterworks,
                 dsm_sampler=raster_sampler(dsm_path) if dsm_path else None,
-                # The layered style cuts canal beds below the water; a pier
+                # The ground cuts canal beds below the water; a pier
                 # stands on the bed, not on the surveyed ground above it.
-                ground_at=ground_layers.surface_at if ground_layers is not None else None,
+                ground_at=ground_layers.surface_at,
                 # Railings along the sides of decks over water.
-                water=surfaces.water if want_surfaces else None,
+                water=surfaces.water,
                 # Planned before the layered ground, which was cut round
                 # their mouths; None plans them here.
                 tunnels=early_tunnels,
@@ -1728,15 +1580,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 write_bridge_list(structures, config.geo, out_dir)
 
             if mouths_cut is not None:
-                # The layered ground was built with a hole behind each mouth.
+                # The ground was built with a hole behind each mouth.
                 structures.counts.update(mouths_cut)
             elif len(structures.tunnels):
-                # A height field cannot have a hole in its side: the ground
-                # climbs from the cutting floor onto the roof across every
-                # mouth. Opened here, so the road can drive in.
-                structures.counts.update(
-                    _open_tunnel_mouths(structures, config, terrain, ground_layers, surfaces, work_dir)
-                )
+                # Tunnels, but no mouth of one in the area: nothing was cut.
+                structures.counts["mouths_opened"] = 0
 
     rails = RailSet()
     rail_texture = None
@@ -1829,9 +1677,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     if moved:
                         furniture.ground_z_nap = lifted
                         save_furniture(furniture, work_dir / "furniture.npz")
-                if ground_layers is not None:
-                    ground_layers.save(work_dir)
-                terrain.save(work_dir)
+                ground_layers.save(work_dir)
 
     if photo_textures is None:
         # No street photos: the walls are still drawn, from the registers.
@@ -1860,7 +1706,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             (len(GROUND_STYLES) if len(usage) else 1) if config.facade["ground_floor"] else 0
         )
         paving_entry: dict = {}
-        if ground_layers is not None and config.layered.get("paving", True):
+        if config.layered.get("paving", True):
             from src.layered import MATERIAL_NAMES
             from src.paving import aerial_colours, build_paving_textures, scene_entry, target_colours
 
@@ -1897,16 +1743,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             export_cfg=config.export,
             work_dir=work_dir,
             tree_texture=tree_texture,
-            water_texture=water_texture,
             furniture_texture=furniture_texture,
             sign_texture=sign_texture,
             traffic_texture=traffic_texture,
             landmark_file=landmark_file,
-            surfaces_cfg=config.surfaces,
-            surface_class_names={
-                int(k): v for k, v in CLASS_NAMES.items()
-            },
-            road_class_names={str(k): v for k, v in CLASS_NAMES.items()},
             furniture_cfg=config.furniture,
             fence_texture=fence_texture,
             barriers_cfg=config.barriers,
@@ -1916,7 +1756,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             platform_file="platforms.npz" if len(platforms) else None,
             structure_texture=structure_texture,
             structure_brick=structure_brick,
-            deck_paving=deck_paving if ground_layers is not None else None,
+            deck_paving=deck_paving,
             passage_texture=passage_texture,
             structure_kind_names={
                 str(k): v for k, v in STRUCTURE_KIND_NAMES.items()
@@ -1924,13 +1764,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             ground_variants=ground_variants,
             photo_textures=photo_textures.pages if photo_textures is not None else None,
             photo_normals=photo_textures.normal_pages if photo_textures is not None else None,
-            layered=(
-                layered_scene(
-                    config, ground_layers, harbour, guardrails=guardrails,
-                    paving=paving_entry, werf_files=werf_files,
-                )
-                if ground_layers is not None
-                else None
+            layered=layered_scene(
+                config, ground_layers, harbour, guardrails=guardrails,
+                paving=paving_entry, werf_files=werf_files,
             ),
             roof_atlas=roof_atlas if roof_atlas.ok else None,
         )
@@ -2049,10 +1885,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         check_buildings_on_terrain(report, buildings, terrain)
         check_passages(report, buildings)
         check_built_terrain(report, work_dir, terrain)
-        check_terrain_mesh(
-            report, terrain,
-            expect_outlines=bool(config.terrain.get("feature_edges")),
-        )
+        check_terrain_mesh(report, terrain)
         if not args.skip_blender:
             curb = config.layered["curb"]
             check_layered(
@@ -2070,9 +1903,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 and bool(config.layered.get("water_surface", True)),
             )
         check_trees(report, trees if want_trees else None, config.bbox)
-        check_surfaces(report, surfaces if want_surfaces else None, terrain)
+        check_surfaces(report, surfaces, terrain)
         check_harbour(report, harbour)
-        if ground_layers is not None and bool(config.layered.get("guardrails", True)):
+        if bool(config.layered.get("guardrails", True)):
             check_guardrails(
                 report, guardrails, ground_layers,
                 work_dir=None if args.skip_blender else work_dir,
@@ -2129,40 +1962,26 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
 
         write_report(report, work_dir / "validation.json")
 
-    if args.preview and not args.skip_blender:
-        # The numbers cannot judge whether the facades and the aerial drape look
-        # right, so render the views that can.
-        preview_dir = out_dir / "preview"
-        run_blender_script(
-            "preview.py",
-            [
-                "--fbx",
-                str(out_dir / str(config.export["fbx_name"])),
-                "--out",
-                str(preview_dir),
-            ],
-            args.blender,
-        )
-        if want_photos and street_photos.coverage is not None:
-            # The comparison that started all this: a street photo next to
-            # the model seen from the same spot.
-            from src.photo_match import write_photo_matches
+    if args.photo_checks and not args.skip_blender and want_photos and street_photos.coverage is not None:
+        # The comparison that started all this: a street photo next to the
+        # model seen from the same spot.
+        from src.photo_match import write_photo_matches
 
-            try:
-                written = write_photo_matches(
-                    street_photos,
-                    photo_textures,
-                    out_dir / str(config.export.get("blend_name", "model.blend")),
-                    out_dir,
-                    origin_rd=config.geo.origin,
-                    z_offset=float(json.loads((work_dir / "scene.json").read_text())["ground_z_offset_nap"]),
-                    blender_command=lambda script, extra: run_blender_script(
-                        script.name, extra, args.blender
-                    ),
-                )
-                LOG.info("photo and model side by side: %d views in photo_checks/", len(written))
-            except Exception as exc:  # noqa: BLE001 - a preview never fails a build
-                LOG.warning("photo and model side by side not rendered: %s", exc)
+        try:
+            written = write_photo_matches(
+                street_photos,
+                photo_textures,
+                out_dir / str(config.export.get("blend_name", "model.blend")),
+                out_dir,
+                origin_rd=config.geo.origin,
+                z_offset=float(json.loads((work_dir / "scene.json").read_text())["ground_z_offset_nap"]),
+                blender_command=lambda script, extra: run_blender_script(
+                    script.name, extra, args.blender
+                ),
+            )
+            LOG.info("photo and model side by side: %d views in photo_checks/", len(written))
+        except Exception as exc:  # noqa: BLE001 - a check never fails a build
+            LOG.warning("photo and model side by side not rendered: %s", exc)
 
     LOG.info("=" * 72)
     LOG.info("%s", report.summary())
@@ -2201,9 +2020,10 @@ def main(argv: list[str] | None = None) -> int:
         help="skip re-importing the exported FBX to re-measure it",
     )
     parser.add_argument(
-        "--preview",
+        "--photo-checks",
         action="store_true",
-        help="also render top-down, oblique and street views of the result",
+        help="with street photos, also render the model beside a few of them, "
+        "from where each was taken (photo_checks/match_*.jpg)",
     )
     parser.add_argument(
         "--skip-preflight",

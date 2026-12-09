@@ -833,7 +833,7 @@ def _give_way(terrain, xy: np.ndarray, limit: np.ndarray, tunnels=None) -> dict:
             return tunnels.ceiling_at(x, y) + OVER_CEILING_M
 
     return lower_under(
-        terrain, points, clearance_m=0.0, under="the platforms", record=False,
+        terrain, points, clearance_m=0.0, under="the platforms",
         keep_above=keep_above,
     )
 

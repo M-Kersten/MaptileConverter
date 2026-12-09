@@ -17,11 +17,12 @@ no network at runtime.
 ```
 output/<area_name>/
 ├── model.blend      the model for editing: one collection per layer, one object
-│                    per building, street, junction and tree
+│                    per building and tree, the ground in a few objects
 ├── model.fbx        the same model for Unity: terrain, roads, rails, bridges,
 │                    tunnels, water, buildings, trees, furniture, traffic
 │                    signs
-├── maptile_tools.py Blender add-on: fit the ground under edited roads, re-export
+├── maptile_tools.py Blender add-on: put things back on the ground, find
+│                    problems in the mesh, re-export
 ├── aerial.png       aerial ortho of the same area
 ├── roofs_00.png …   the roofs from the same ortho at a finer resolution, packed
 │                    per building into one or a few pages (see Roofs below)
@@ -36,7 +37,6 @@ output/<area_name>/
 ├── landcover.json   what the class values mean
 ├── facade*.png      generated facade textures, referenced by the FBX
 ├── tree.png         bark and foliage atlas
-├── water.png        canal water
 ├── furniture.png    materials and colours atlas for street furniture
 ├── signs.png        every sign face and plate the area needs, cut out
 ├── traffic.png      road paint, symbols and signal lamps
@@ -55,14 +55,11 @@ in `unity/` sets up the import; see [Importing into Unity](#importing-into-unity
 To look round a model without opening Blender or Unity, the UI opens it in 3D
 in the browser; see [The 3D view](#the-3d-view).
 
-**Two styles of ground.** By default the ground is built the way our 3D
-modellers build an area by hand — the *layered* style: a terrain of quads
-whose edge loops follow the roads, verges and ditches, coarser away from the
-middle, with every road, walkway and lawn a flat object of its own lying on it, named and grouped as in their files, and
-kerbs made by their curb generator so they stay editable. The *survey* style is
-the ground as measured: a fine terrain whose edges follow every waterline, road
-edge and building, the roads as meshes of their own, and water. See
-[Two styles of ground](#two-styles-of-ground).
+**The ground** is built the way our 3D modellers build an area by hand: a
+terrain of quads whose edge loops follow the roads, verges and ditches, with
+every road, walkway and lawn an object of its own in it, named and grouped as
+in their files, and kerbs made by their curb generator so they stay editable.
+See [The ground](#the-ground).
 
 ## Running it
 
@@ -135,19 +132,19 @@ python ui/server.py --open
 Open <http://127.0.0.1:8765>. The page is in Dutch and has three views.
 
 - **Modellen** (the start page) shows every area built so far as a card with
-  its preview render, style, size, date and check result. **In 3D**, or a
+  its aerial photo, detail, size, date and check result. **In 3D**, or a
   click on the picture, opens the model in the browser (see
   [The 3D view](#the-3d-view)); **Bekijken** opens
-  the renders, the check results and the download links; **Opnieuw bouwen**
-  opens the map with that area's square, name, style, detail and collision
-  setting filled in, and **Verwijderen** deletes the model, its renders and its
+  the check results, the street photo checks and the download links;
+  **Opnieuw bouwen** opens the map with that area's square, name, detail and
+  collision setting filled in, and **Verwijderen** deletes the model and its
   intermediates after asking. **Alles downloaden als zip** in the dialog packs
   `output/<area>/` into one file. A build that is running shows on top as a
   card with a progress bar, the log and a stop button, also after a page
   reload, as the page asks the server which runs are going (`/api/jobs`).
 - **Nieuw gebied** opens the map full screen: a search field top left, the
   layers drawer on the right, and a build bar along the bottom with name,
-  width, style, detail, the time estimate and **Model bouwen**. Click the map to
+  width, detail, the time estimate and **Model bouwen**. Click the map to
   move the square, drag to pan, scroll to zoom. The defaults are the ones to
   use. Building takes you back to Modellen, where the run card follows it.
 
@@ -167,10 +164,8 @@ The page uses the Virtuele Brigade colours. It names Rijksoverheid Sans in its
 font stack but does not ship the font; without it the browser's sans-serif is
 used.
 
-The style is *Layered* (as the modellers build it) or *Survey* (the ground as
-measured). In the layered style water is cut into the ground and covered by a
-flat water object, and harbours get quay faces, jetties, cranes and
-containers.
+Water is cut into the ground and covered by a flat water object, and harbours
+get quay faces, jetties, cranes and containers.
 
 The page is written for someone who has never opened a GIS or a 3D package.
 **Detail is one choice, not a panel of sliders**: Draft, Standard or High (see
@@ -210,9 +205,8 @@ what it actually cost to `work/<area>/timings.json`, and the estimate rescales
 itself from those, so it converges on the machine it is running on rather than
 the one it was calibrated on. Failed and partial runs are left out of that.
 
-Rough costs for a 1 km² area, previews included: Draft about 4 minutes,
-Standard about 6, High about 11. Previews are a large share of that, so turning
-them off cuts the wait noticeably.
+Rough costs for a 1 km² area, by the estimate's own model: Draft about 5
+minutes, Standard about 6, High about 10.
 
 The map works directly in RD New, so the square you position *is* the bbox that
 gets built — no reprojection anywhere in the page. It is plain HTML with no
@@ -255,9 +249,9 @@ BAG and 3DBAG in the colours the photos read, or from BAG and 3DBAG alone),
 then the coverage map and the photo checks. The **Foto's zelf op de gevels
 plakken** switch under Mapillary pastes the photos themselves on the walls
 they see well (`photos.textures` `all`); off, the walls are drawn.
-With **Voorbeeldbeelden renderen** on, the checks include `match_*.jpg`: a
-street photo next to the model rendered from the same spot, for up to four
-walls, those wearing a photo first. It is the quickest way to see whether the
+The checks include `match_*.jpg`: a street photo next to the model rendered
+from the same spot, for up to four walls, those wearing a photo first (the UI
+passes `--photo-checks`). It is the quickest way to see whether the
 model looks like the place. They are rendered with Cycles on the CPU, which
 needs no graphics card, at a few seconds each.
 
@@ -373,8 +367,9 @@ pip install -r requirements.txt
 python pipeline.py --config config.json
 ```
 
-Add `--preview` to also render top-down, oblique and street-level images of the
-result, which is the one check the numbers cannot make for you.
+With street photos, add `--photo-checks` to also render the model from where a
+few of them were taken and put each beside its photo
+(`photo_checks/match_*.jpg`). The UI always asks for them.
 
 Under the hood the Python stages write intermediates to `work/<area>/`, then
 Blender builds the scene:
@@ -439,17 +434,10 @@ dimensional `np.cross` is on that list today.
   "name": "demo_area",
   "bbox": { "crs": "EPSG:28992", "xmin": 136000, "ymin": 455000,
             "xmax": 137000, "ymax": 456000 },
-  "style": "layered",
   "detail": "standard",
   "export": { "collision": true }
 }
 ```
-
-`style` is `layered` (the default) or `survey`; see
-[Two styles of ground](#two-styles-of-ground). Like `detail`, a style only
-fills in defaults, so anything the file sets wins — with one exception the
-layered style cannot honour: it makes its own roads, so it has no survey-style
-road meshes, and a file that asks for them is told so in the log.
 
 `detail` is `draft`, `standard` or `high` and fills in the photo resolution,
 the ground grid and the wall textures (table below). Anything set explicitly in
@@ -457,7 +445,8 @@ the file wins over it, so `"detail": "high", "terrain": {"grid_m": 2.0}` is High
 with a 2 m ground.
 
 Settings that no longer exist — the terrain triangulation and road mesher knobs
-in particular, and the cars and boats section — still load: the run logs one
+in particular, `style` with the street-by-street road meshes, the ground's
+other meshers, and the cars and boats section — still load: the run logs one
 line per retired key or section saying what replaced it, and otherwise ignores
 them. `RETIRED` in `src/config.py` is the list.
 
@@ -491,9 +480,9 @@ file (92 MB against 174 MB for 1 km²). The roofs are the exception to the
 column: at Standard and High they have a photo of their own, finer than the
 ground's (see [Roofs](#roofs)).
 
-**The ground grid is a trade between faithful and editable.** How far the
-drawn ground strays from every surveyed AHN pixel under it, measured over the
-Bronbeek square kilometre:
+**The ground grid is the survey the ground is fitted to.** How far a grid
+strays from every surveyed AHN pixel under it, measured over the Bronbeek
+square kilometre:
 
 | Grid | Vertices | Median | 95% | 99% | Pixels off by > 25 cm |
 | --- | --- | --- | --- | --- | --- |
@@ -502,10 +491,10 @@ Bronbeek square kilometre:
 | 1 m | 1.0M | 1.1 cm | 5.8 cm | 12 cm | 0.2% |
 
 AHN's own vertical accuracy is about 5 cm systematic plus 5 cm stochastic, so
-at 2 m the grid gives up little the survey could resolve, and it is the spacing
-a person can still sculpt and select by hand. 1 m is for a smaller area or
-close-up work. The run reports these figures for its own area as
-`terrain.survey_error` in `validation.json`.
+at 2 m the grid gives up little the survey could resolve. 1 m is for a smaller
+area or close-up work. The ground itself is coarser (`layered.square_m`, 4 m,
+within `layered.tolerance_m` of every grid node); the run reports how far it is
+from the survey as `terrain.error_against_survey` in `metadata.json`.
 
 **Unity has its own limits.** Textures over 16384 px cannot be imported at full
 size, which a 2 km area at native resolution would exceed. Imported textures
@@ -562,12 +551,8 @@ Other knobs worth knowing:
 | `trees.geometry` | `true` | Also bake low-poly tree meshes into the FBX. `trees.json` is written either way. |
 | `trees.crown_search_m` | `3.0` | Radius the canopy height is taken as a maximum over. |
 | `surfaces.water` | `true` | Replace the interpolated canal bulge with real water surfaces. |
-| `surfaces.road_geometry` | `true` | Build roads as their own surface, one object per street, instead of only as raster class. See [Roads](#roads). |
-| `surfaces.road_lift_m` | `0.03` | How far the carriageway sits above the surveyed ground. The terrain is then fitted under it, so this is a height, not a depth-fighting margin. |
-| `surfaces.kerb_m` | `0.10` | How far footways stand above the carriageway, with a vertical kerb face between. `0` lays everything flat. |
-| `surfaces.nwb_url` | PDOK NWB | Where the national road centrelines come from. Without them the roads draw their own centrelines and nothing else changes. |
+| `surfaces.nwb_url` | PDOK NWB | Where the national road centrelines come from: the road section each sign, light and piece of furniture is turned to. |
 | `surfaces.land_cover` | `true` | Classify the ground and export the class map. |
-| `surfaces.water_depth_m` | `1.2` | How far each bed is sunk below its own water level. |
 | `furniture.enabled` | `true` | Lampposts, bollards, sign posts, benches and the rest of the BGT's street furniture. |
 | `signs.enabled` | `true` | Traffic signs from the NDW register. See [Traffic signs](#traffic-signs). |
 | `signs.municipalities` | `[]` | CBS codes (`GM0344`) to read instead of asking PDOK which municipalities the area touches. |
@@ -619,8 +604,7 @@ Other knobs worth knowing:
 | `buildings.roof_max_mpx` | `48` | The most pixels all roof pages may hold together, set by `detail`. Where the roofs need more at `roof_cm`, they are fetched coarser, the log warns and `roof_resolution_as_asked` says by how much. |
 | `buildings.roof_atlas_px` | `8192` | The largest side of a page. WebGL and many GPUs stop at 8192; Unity imports up to 16384, and anything above 8192 is warned about. |
 | `buildings.roof_padding_px` | `4` | Photo kept round each roof inside its rectangle, so the first mipmaps do not blend it with the rectangle packed next to it. |
-| `terrain.grid_m` | `2.0` | Ground grid spacing; set by `detail`. See [Terrain](#terrain). |
-| `terrain.feature_edges` | `["water", "roads", "buildings"]` | Which outlines the terrain's edges follow, each with a row of quads alongside. `[]` gives the plain grid. |
+| `terrain.grid_m` | `2.0` | Spacing of the height grid the ground is fitted to; set by `detail`. See [Terrain](#terrain). |
 | `aerial.max_request_px` | `2000` | Tile size for the WMS mosaic; the service caps requests at 2500. |
 
 ### Roofs
@@ -701,20 +685,21 @@ roofs on `M_aerial` with the aerial's planar UV.
 
 ```
 src/geo.py         bbox parsing, WGS84 to RD, origin offset
-src/elevation.py   AHN WCS -> GeoTIFF -> regular height grid; the fit under roads
-src/terrain_mesh.py the terrain mesh: outlines as edges, rows, grid, fill
+src/elevation.py   AHN WCS -> GeoTIFF -> regular height grid
+src/layered.py     the ground: BGT areas into layers, objects and materials
+src/layered_mesh.py the ground laid out in quads along every outline
+src/terrain_mesh.py the mesh the ground is built as, and the rows, grid and fill it is laid out with
 src/buildings.py   3DBAG API -> CityJSON -> semantic mesh data
 src/imagery.py     PDOK WMS/WMTS -> aerial.png + georeference
 src/roofs.py       the roofs at a finer resolution: rectangles, packing, roofs_00.png
-src/facade.py      generated facade, tree, water and furniture textures
+src/facade.py      generated facade, tree and furniture textures
 src/facade_uv.py   fitting whole window bays across each wall face
 src/textures.py    photographed CC0 wall surfaces, fetched once and cached
 src/sources.py     the registry of datasets a model can be built from
 src/bgt.py         shared BGT client: paging, version filter, rasterising
 src/trees.py       BGT tree points, heights from AHN DSM minus DTM
-src/surfaces.py    BGT water bodies, land cover and road surfaces
+src/surfaces.py    BGT water bodies, land cover and the ground's areas
 src/nwb.py         NWB-Wegen road centrelines, names and junctions
-src/roads.py       road ladders: stations, cross-sections, kerbs, objects
 src/furniture.py   BGT lampposts, bollards, signs and benches
 src/signs.py       NDW traffic signs: poles, facing from NWB, stacking, mesh
 src/sign_faces.py  the sign artwork: Commons thumbnails, drawn stand-ins, atlas
@@ -730,14 +715,14 @@ src/rails.py       railway, tram and metro track from BGT spoor
 src/platforms.py   station platforms, built up to the rail beside them; the station track profile
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/passages.py    tunnels through buildings standing over a road or water
-src/tunnels.py     tunnel mouths read from the survey, the floor between them, the ground opened at each mouth
+src/tunnels.py     tunnel mouths read from the survey, the floor between them, the ground cut behind each mouth
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/addresses.py   BAG addresses per building, from the units in it
 src/export.py      metadata.json and the Blender scene description
 src/validate.py    the headless checks
 blender/process.py builds the scene, assigns materials, saves .blend, exports FBX
 blender/maptile_tools.py  the Blender add-on shipped beside the model
-blender/preview.py renders preview images of an exported FBX
+blender/photo_match.py  renders the model from where street photos were taken
 blender/web_export.py  the scene as one binary glTF, for the 3D view
 ui/server.py       local web UI, standard library only
 ui/index.html      the page: models gallery, full-screen RD map with build bar, live log, results
@@ -805,14 +790,13 @@ outliner and an empty that everything in it hangs from:
 
 | Collection / parent | What is in it |
 | --- | --- |
-| `<Prefix>_Terrain` | layered style: the terrain `<Prefix>_Terrein` and the road, motorway and walkway objects, together one sheet of ground (see [Two styles of ground](#two-styles-of-ground)) |
-| `Terrain Cutout` | layered style: the grass object |
-| `Terrain` | survey style: one object, the ground; its edges follow the outlines (see [Terrain](#terrain)) |
-| `Roads` | survey style: one object per street, junction and paving area (see [Roads](#roads)) |
+| `<Prefix>_Terrain` | the terrain `<Prefix>_Terrein` and the road, motorway and walkway objects, together one sheet of ground (see [The ground](#the-ground)) |
+| `Terrain Cutout` | the grass object |
+| `<Prefix>_Water` | the water surface, one level per water |
+| `<Prefix>_Haven`, `<Prefix>_Werven` | quays, jetties and the harbour's kit; the walls between canal streets and their wharves |
 | `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `address`, `building_name`, `occupants`, `build_year`, `height_m` and `kind` as custom properties (see [Addresses](#building-function) and [Names](#what-a-building-is)); `Doors`, `SteelDoors` and `DoorFrames` |
-| `Water` | water surfaces and beds |
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
-| `Street furniture`, `Barriers`, `Rail`, `Structures` | as named; in the layered style `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
+| `Street furniture`, `Barriers`, `Rail`, `Structures` | as named; `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
 | `Perrons` | one object per station platform, `Perron_01` onwards from west to east, `maptile_role` `platform` (see [Station platforms](#station-platforms)) |
 | `Traffic` | `TrafficLights`, `RoadMarkings`, `RoadSymbols` and `StreetCovers` |
 | `Landmarks` | `WindmillSails`, `WindTurbines`, `SolarPanels` and `SolarPosts` |
@@ -823,7 +807,7 @@ four shapes each. A tree is an object with its own position, height, crown size
 and spin, pointing at one of those meshes. Edit one shared mesh and every tree
 of that shape changes; move or scale a tree and only it does.
 
-**Quads stay quads in Blender.** The ground and the roads carry a *Triangulate*
+**Quads stay quads in Blender.** The ground and its layers carry a *Triangulate*
 modifier set to apply on render and export only, splitting every quad the same
 way the pipeline measured heights on. In the viewport you edit the quads.
 Blender's FBX exporter applies only what the viewport shows, whatever its
@@ -833,25 +817,13 @@ and so the export, and the TerreinLab tools' re-export, switch every modifier to
 its render setting while they write and back after.
 `terrain_exported_as_triangles` checks the result.
 
-**The terrain's outlines are one click away.** Every outline is a vertex group
-on the `Terrain` object, so *Object Data Properties → Vertex Groups → Select*
-picks a whole waterline or every road edge at once:
-
-| Vertex group | What it selects |
-| --- | --- |
-| `outline_waterline` | the edge of the water: bank above, bed below |
-| `outline_road` | where the ground meets the road surface |
-| `outline_building` | the footprint of every building |
-| `outline_row` | the inner edge of the row along an outline: the next loop in |
-| `outline_bed` | the bottom of the bank inside the water, and a ditch's centre line |
-
-The outlines are also marked as seams, so they show in edit mode, and carried
-as attributes for anything scripted: `outline` on each edge (1 waterline, 2 road
-edge, 4 building, 8 row, 16 bed, added together where they meet),
-`ground_kind` on each face (0 land, 1 road, 2 water, 3 building) and
-`ground_part` (0 grid, 1 row, 2 fill). To work on one outline, select its
-group, then *Select Linked* or *Select Loops* from there; with proportional
-editing on, moving a waterline takes the bank with it.
+**The layers' outlines are one click away.** Where the terrain meets a road, the
+motorway, a walkway or a lawn is a vertex group on the `<Prefix>_Terrein`
+object (`outline_road`, `outline_motorway`, `outline_walkway`,
+`outline_grass`), so *Object Data Properties → Vertex Groups → Select* picks
+every road edge at once. The outlines are also marked as seams, so they show in
+edit mode, and carried as an `outline` attribute on each edge for anything
+scripted: a bit per layer on either side, `1 << layer`.
 
 ### The TerreinLab tools
 
@@ -863,19 +835,15 @@ text block: to use the tools without installing, open it in the Text Editor and
 press *Run Script*. The file does not run it by itself on opening, because
 Blender halts every file that asks to with a security warning. Four buttons, and the problem finder under them:
 
-* **Fit terrain under roads.** After moving, widening or raising a road, the
-  ground under it is wrong. This redoes the pipeline's fit: the same points,
-  the same 5 cm clearance, the same preference for lowering vertices hidden
-  under the road. It only ever lowers, from the heights the terrain has now,
-  so a sculpt survives it and running it twice changes nothing the second
-  time; to get the ground back from under a road you moved away, Reset first
-  and Fit after. It works on the terrain whatever its faces, including any you
-  have remeshed yourself. Kerb and skirt faces are left out. In the layered
-  style there is nothing to fit: the roads, walkways and lawns are pieces of
-  the ground itself.
-* **Reset terrain to survey.** Puts every terrain vertex back on its measured
-  height (`measured_z`), roads ignored; in the layered style every ground
-  piece, roads included, since they are the ground.
+* **Fit terrain under roads.** For a model with roads lying on the terrain as
+  objects of their own (a `Roads` collection, as models built before the
+  ground was one sheet had): pushes the terrain down wherever a road would
+  not clear it by 5 cm, lowering the vertices hidden under the road most. It
+  only ever lowers, so a sculpt survives it. In a model built now there is
+  nothing to fit: the roads, walkways and lawns are pieces of the ground
+  itself.
+* **Reset terrain to survey.** Puts every ground piece, roads included, back
+  on its measured height (`measured_z`), since they are all the ground.
 * **Drop selected onto ground.** Moves each selected object vertically onto the
   road, walkway, lawn or terrain under it — for a lamppost after a road moved,
   or anything you added.
@@ -946,11 +914,10 @@ the project alone. For a TerreinLab model it:
 - **turns on GPU instancing** in every material of the model. `M_tree` is the
   one that matters: ten thousand trees share twelve meshes and that material,
   and with instancing each shape is drawn in one batch. Marking the
-  `Buildings` and `Roads` hierarchies *Static* is still yours to do;
+  `Buildings` and `<Prefix>_Terrain` hierarchies *Static* is still yours to do;
 - **keeps the custom properties** of each object on a `TerreinLabProperties`
-  component: `bag_id`, `address`, `building_name`, `occupants`, `build_year`
-  and `height_m` on a building, `kind` on a road, `height_m` and `detected` on
-  a tree, `maptile_role` on the pieces of ground. The Inspector lists them, and
+  component: `bag_id`, `address`, `building_name`, `occupants`, `build_year`,
+  `height_m` and `kind` on a building, `height_m` and `detected` on a tree, `maptile_role` on the pieces of ground. The Inspector lists them, and
   scripts read them as `BagId`, `Address`, `BuildingName`, `Occupants`,
   `BuildYear`, `HeightM`, `Kind`, `Detected` and `MaptileRole`;
 - **puts a `TerreinLabModel` component on the model's root**, holding the area
@@ -1001,9 +968,7 @@ wrong.
    something is parented to the model. With it every transform is clean:
    X east, Y up, Z north.
 3. **Model → Generate Lightmap UVs: only if you will bake lighting.** It
-   overwrites the second UV channel, which on the roads is `RoadUV`, the
-   along-and-across mapping for road textures. If you need both, duplicate the
-   road objects for lightmapping.
+   writes a second UV channel the model does not otherwise use.
 4. **Model → Index Format: Auto.** The ground has more than 65k vertices and
    needs 32-bit indices; Auto handles it.
 5. **`aerial.png` → Max Size: 8192** (or 16384). Unity caps imported textures at
@@ -1013,9 +978,9 @@ wrong.
    *To nearest* would scale that down to 4096 x 4096.
 6. **Tree materials → Enable GPU Instancing.** Ten thousand trees share twelve
    meshes; instancing draws each shape in one batch. Marking the `Buildings` and
-   `Roads` hierarchies *Static* lets Unity batch those too.
+   `<Prefix>_Terrain` hierarchies *Static* lets Unity batch those too.
 
-Custom properties (`kind` on roads, `bag_id` and `build_year` on buildings)
+Custom properties (`bag_id`, `build_year` and `kind` on buildings)
 arrive as FBX user properties either way. Without the package, an
 `AssetPostprocessor` of your own reads them in
 `OnPostprocessGameObjectWithUserProperties`, which is what the package does.
@@ -1075,7 +1040,7 @@ cache makes repeat runs faster than the API anyway:
 "buildings": { "sources": ["tiles"] }
 ```
 
-## Two styles of ground
+## The ground
 
 The modellers sent a hand-made model of Tankstation Hazeldonk to say how they
 want an area built. It is built in layers, each a separate object a person can
@@ -1084,8 +1049,8 @@ aerial on it; **roads, the motorway, walkways and grass** as flat faces lying a
 few centimetres above it, each in a flat colour of its own; and **no modelled
 kerbs**: every walkway and traffic island is a flat outline carrying their
 *CurbGenerator* geometry-nodes modifier, which raises it and builds the kerb
-round it, so editing the outline edits the kerb. The *layered* style builds
-that from the open data, and it is the default.
+round it, so editing the outline edits the kerb. The pipeline builds that
+from the open data.
 
 With the Hoek van Holland model in hand they asked for three changes, which
 are how it is built now. **The ground once**: a terrain under every road is
@@ -1094,11 +1059,7 @@ the ground is one sheet cut into the terrain, road, walkway and grass objects,
 meeting edge to edge. **No split by compass point**: one object per layer;
 they divide the model themselves, for culling. **One resolution**: no
 coarser squares far out and no denser patches where the survey rises, roads
-as ladders, and no fans of slivers. The *survey* style is what the pipeline built before; the
-sections from [Terrain](#terrain) to [Street detail](#street-detail) describe
-it.
-
-### The layered style
+as ladders, and no fans of slivers.
 
 How it is built (`src/layered.py`):
 
@@ -1222,37 +1183,6 @@ How it is built (`src/layered.py`):
   Every outline is an edge of the sheet, so each layer is the faces under it
   and the terrain object is what is left — the pieces share every vertex
   along the edges where they meet, and none lies on another.
-  `layered.mesher: "triangles"` gives the old triangulation back, and is what
-  a quad mesh that fails falls back to.
-* **The ribcage, beside the grid** (`layered.mesher: "ribcage"`,
-  `src/ribcage_mesh.py`). The 3D team's layout, to compare with the grid: quads
-  do the work across the spaces and follow their shape, triangles fill in at the
-  edges, and there is no grid. Every region is meshed in its own frame:
-  * **Ribs across what is narrow.** A street, a footpath, a verge, a ditch:
-    ribs straight across from station to station, a ladder that follows the
-    street round its bends. A road the survey shows a crown on gets a loop down
-    its middle; narrow water always does, and that loop is the bed.
-  * **A lattice turned to each space in what is wide.** What the ribs leave — a
-    square, a field, a junction, open water — gets quads turned to that
-    piece's own main direction, at twice `square_m` where the ground is plain
-    enough and `square_m` in the patches where a big quad would miss the survey
-    by more than the tolerance. Ribs that only cut an open space into wedges
-    are taken back out, so it is one space with one lattice. The lattice is
-    joined to the outline by a constrained triangulation, so the outline is
-    always kept and never filled as a fan from its corners, and every pair of
-    triangles that makes a good quad is one.
-  * The outline stations are the grid mesher's, so neighbours meet vertex for
-    vertex, and the finishing — welding, heights, beds, banks, diagonals — is
-    the grid mesher's own, so the two differ in layout only.
-
-  Over Hoek van Holland, from the same inputs:
-
-  | | grid (`quads`) | `ribcage` |
-  |---|---|---|
-  | faces | 82,348 | 46,315 |
-  | quads / triangles | 65,068 / 17,280 | 30,909 / 15,406 |
-  | slivers (10:1 or worse) | 1,044 | 851 |
-  | survey miss, 95% of the ground | 0.155 m | 0.18 m |
 * **Water.** Water is meshed like the rest, with rungs across a ditch split
   at the middle: the middle line is the bed, `ditch_depth_m` (0.6 m) below the
   water level (one per connected water, see [Ground surfaces](#ground-surfaces)),
@@ -1260,7 +1190,7 @@ How it is built (`src/layered.py`):
   wider pond or canal gets a row for its bank and a flat bed inside. Over it
   lies `<Prefix>_Water`, one flat object at the water levels plus
   `water_level_offset_m`: a tide. Move it up or down in Blender for another.
-  Trees are kept off water, roads and parking as in the survey style.
+  Trees are kept off water, roads and parking.
 * **Harbours** (`src/harbour.py`). Water along a BGT quay wall (`scheiding`,
   type `kademuur`) gets a 0.3 m row instead of 2 m, so the ground drops from
   the quay top almost straight down. In front of that drop stands
@@ -1360,7 +1290,7 @@ How it is built (`src/layered.py`):
   (below) stand up to 0.33 m off their bridge parts, and a test 10 cm out
   missed 11 of their 37 edges and ran a rail across them. A verge passing
   under a bridge keeps its rail. Not on a green gore the
-  layered style kerbs as an island: its kerb is its edge. And not within
+  ground kerbs as an island: its kerb is its edge. And not within
   0.6 m of a BGT wall, fence or noise barrier, which guards the edge already.
   The rail's face stands 0.5 m onto the verge and no closer than that to any
   carriageway, so in a gore the rails of its two sides stop where it narrows;
@@ -1458,13 +1388,12 @@ this works out of the box; an installed Blender 5 is used in preference. With
 an older Blender the walkways are left flat and the run says so
 (`walkways_have_kerbs` warns).
 
-The layered style's settings, all optional:
+The ground's settings, all optional:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `layered.prefix` | the area name | what every ground object's name starts with |
 | `layered.tolerance_m` | 0.5 | how far the survey may be off a road's rungs before a loop goes down its middle, and what the checks warn past |
-| `layered.mesher` | `"quads"` | `"quads"`; `"ribcage"`, ribs across what is narrow and a lattice turned to each space in what is wide, no grid; or `"triangles"` for the triangulation refined to `tolerance_m` |
 | `layered.square_m` | 4 | the size of the grid squares and the spacing of the points along every outline, the same everywhere, in whole survey grid squares; 8 has about a third of the faces over open ground |
 | `layered.ditch_depth_m` | 0.6 | how far below its water level a ditch is cut |
 | `layered.water_surface` | true | the flat water object over every BGT water |
@@ -1506,93 +1435,21 @@ the edge of the area, the kerb on the cut edge stands its own width outside
 it, which the check also allows: a runaway kerb goes metres.
 
 Not in it yet: the modellers' hand-made buildings. The buildings are
-3DBAG's, as in the survey style.
+3DBAG's.
 
 ## Terrain
 
-**The ground's edges follow what is on it.** The waterline, the edge of every
-road and the outline of every building are edges of the terrain mesh, each with
-a row of quads running alongside it. Further from any outline the ground is the
-regular grid of 2 m quads it was before: same squares, same places, same
-surveyed heights.
-
-Why: a plain grid ignores the outlines. A waterline falls wherever it falls
-inside a square, so the bank of a pond came out as a staircase of squares and
-there was nothing to select. Editing terrain in Blender works from the outlines
-inward: select the waterline, move or scale it, and proportional editing takes
-the bank with it; the row beside it is the next loop in. That needs the
-outlines to be edges and the faces laid out along them.
-
-How it is built (`src/terrain_mesh.py`):
-
-* **Regions.** At-grade road surfaces, water and building footprints cut the
-  area into regions of one kind each; where they overlap, road wins over
-  water, and water over building. Corners of different outlines closer than
-  40 cm become one corner, and an edge two regions share has the same
-  vertices on both sides, so the sheet has no cracks.
-* **Rows.** Every region you can see — land and water — gets a row of quads
-  along its outline, one grid spacing wide, with a rung from every station on
-  the outline: every corner, and no more than 3.2 m apart between them.
-* **Ladders.** A region too narrow for a row on each side — a front garden, a
-  verge, a ditch — gets rungs straight across instead, and the point each one
-  lands on is added to the outline on both sides of it. Under water the rungs
-  are split at their middle and the middles joined: a ditch has a bed line
-  down its centre.
-* **Grid.** Inside the rows, the regular grid carries on.
-* **Fill.** Between the rows and the grid's staircase edge a strip is
-  triangulated, and the triangles are paired back into quads wherever the quad
-  comes out well shaped. Each rung is carried on to the grid node in front of
-  it first, which cuts the strip into small cells.
-* **Hidden ground.** Under roads and buildings nobody sees the ground, so it
-  gets no rows: its outline is an edge loop and the inside is grid and fill.
-
-Heights come from the survey, as before. The waterline is never below the
-water's own level, and everything under water lies at least `water_depth_m`
-below that level, so the inside row of a pond is its bank, from the waterline
-down to the bed. (Water beds used to be sunk square by square in Blender,
-which left a stepped wall at the edge of every pond.)
-
-Over the Bronbeek square kilometre:
-
-| | |
-| --- | --- |
-| Faces | 263,601, 84% quads |
-| Grid squares / row faces / fill faces | 149,179 / 39,635 / 74,787 |
-| Quads among the row faces / fill faces | 81% / 54% |
-| Edges along a waterline / road edge / building outline | 4,422 / 24,382 / 13,563 |
-| Edges along the inner side of a row / a bed | 22,168 / 2,153 |
-| Cracks, edges shared by three faces, faces upside down | 0 / 0 / 0 |
-| Faces with an angle under 10° | 1,502 (0.6%) |
-| Within the survey, 95% / 99% of the ground | 12 cm / 26 cm (the plain grid: 11 cm / 23 cm) |
-| Time | 55 s |
-
-The cracks line is a check every run makes (`terrain_is_one_closed_sheet`):
-the faces have to cover the bbox exactly once.
-
-The mesh gives up a little accuracy to the plain grid, and it gives it up
-along the outlines: a row sits exactly on a bank, a kerb or the foot of a wall,
-where any surface of flat faces is furthest from the survey. Two things keep
-that small. The vertices off the grid read the 0.5 m survey directly rather
-than the grid between its nodes. And the waterline keeps its surveyed height,
-raised to the water level only where the survey dips below it; pinned to the
-water level, it pulled every bank top down with it and left half the ground
-beside the water more than 25 cm off.
-
-**Choosing what it follows.** `terrain.feature_edges` names the outlines:
-`["water", "roads", "buildings"]` by default, `["water"]` for only the
-waterlines, `[]` for the plain grid. If the outlines ever defeat the geometry,
-the run carries on with the plain grid and says so in a warning rather than
-failing at the terrain.
+The ground is built from a height grid read off the survey (AHN), and laid out
+as [The ground](#the-ground) describes.
 
 **Every quad is split one way, on purpose.** A quad of four heights is not
 flat, so the renderer draws it as two triangles, and which diagonal it picks
 moves the ground by up to half the height difference across it. Blender's export
 triangulation is told to cut every quad from its first corner to its third
 (*Triangulate* modifier, quad method *Fixed*, applied on export only), and the
-pipeline writes each quad so that is the diagonal it wants: south-west to
-north-east on a grid square, and elsewhere the diagonal whose middle lies
-nearer the surveyed ground. Every height the pipeline places something at — a
-tree, a lamppost, a car — is read off those same triangles. Bilinear
+pipeline writes each quad so that is the diagonal it wants: the one whose
+middle lies nearer the surveyed ground. Every height the pipeline places
+something at — a tree, a lamppost — is read off those same triangles. Bilinear
 interpolation, which is what "the height between grid points" usually means, is
 a surface nothing draws; on lumpy ground it put posts a few centimetres in the
 air or under it.
@@ -1603,70 +1460,21 @@ pixels around it, not one pixel picked by interpolation — and the holes where
 buildings, water and dense vegetation stood are filled inward from their edges.
 Only the filled cells are smoothed; surveyed ground is left as surveyed. A
 `grid_m` that does not divide the area is rounded so the spacing is never
-coarser than asked. The mesh's other vertices take their height from that grid.
+coarser than asked. The ground's vertices take their height from that grid.
 
 **Two surfaces, kept apart.** `TerrainResult` carries both:
 
 | | Reads | Used by |
 |---|---|---|
-| `terrain.sample` | the surveyed grid, before anything was moved | road heights, buildings, bridges, and every check |
-| `terrain.surface` | what the model draws: the terrain mesh's triangles, or the road surface where there is road | trees, furniture, barriers, rails |
+| `terrain.sample` | the surveyed grid, before anything was moved | buildings, bridges, and every check |
+| `terrain.surface` | what the model draws: the layer at the spot, a walkway with its kerb's lift, else the terrain's triangles | trees, furniture, barriers, rails |
 
 The split follows whether a thing is **measured against the ground** or
-**placed on what you see**. A road takes its height from the survey, because
-that is where the street is; a lamppost on the footway stands on the footway,
-kerb included, because that is what it visibly stands on. The checks read the
+**placed on what you see**. A building takes its height from the survey,
+because that is where the ground is; a lamppost on the footway stands on the
+footway, kerb included, because that is what it visibly stands on. The checks read the
 survey, because a check against the drawn surface measures the model against
 itself.
-
-### The ground gets out of the road's way
-
-The road surface follows the survey; the ground can only bend at its own
-vertices. Between them a 2 m quad bulges up through a carriageway on any
-cambered street, and a 0.10 m kerb leaves the ground showing through the
-footway. So once the terrain mesh is built, it is **fitted under the roads**:
-every road vertex, edge midpoint and cell under the road is a point the ground
-must stay at least 5 cm below, and the vertices around each offending point
-are lowered just enough to clear it. Because the road edge is now an edge of
-the terrain too, the ground beside a road no longer shares a face with the
-ground under it, and the verge stays where it was surveyed.
-
-Two details decide whether this looks right:
-
-* **Lower the vertices you cannot see.** A point under a road lies in a
-  triangle with three corners, and the drop needed can be shared between them
-  in any proportion. Grid vertices under the road surface are hidden; the ones
-  beside it are the verge, the bank, the field. The correction is weighted four
-  to one towards hidden vertices, so the road sinks into the ground rather than
-  the ground around the road sinking. On Bronbeek the fit moves 48,452
-  vertices, by 3 cm at the median. 210 drop by more than half a metre, and the
-  60 of those in sight are all on the road edge itself, where the ground meets
-  a road lying lower than the survey beside it. Beyond the road edge not one
-  does; on the plain grid, 38 verge and bank vertices did, and about 1,800
-  before this weighting and the car-park grid below.
-* **The survey is kept.** The lowered mesh is what is drawn; the surveyed
-  heights are kept beside it (`terrain_mesh.npz`, and the `measured_z`
-  attribute on the Blender terrain), so the fit can be undone and redone after
-  someone moves a road. That is what the
-  [TerreinLab tools](#opening-it-in-blender) do.
-
-Big flat surfaces need help too: a car park or a square has no street to cut it
-across and would otherwise be one face tens of metres wide, flat between its
-corners while the ground under it is not. Any road face over 150 m² is cut into
-a 4 m grid of its own, so it follows the ground in rows and columns instead of
-forcing the terrain metres down to get under it.
-
-A small face can have the same trouble when its corners straddle a height step:
-a ramp down to a canal wharf, or the wharf path along a quay wall. Flat between
-its corners, it hangs metres below the top of the wall or rises over the wharf.
-Any face at grade that the ground strays more than 50 cm from is cut along the
-terrain's own grid lines, so each piece lies within one cell of the height model
-and follows it as closely as anything flat can. Over Utrecht's Vismarkt that is
-91 faces at standard detail; before, 32 road triangles there were up to 2.1 m
-off the ground and `road_surface_follows_terrain` failed.
-
-The checks `terrain_stays_under_roads` and `road_surface_follows_terrain` hold
-both ends of this: no ground through any road, and no road far off the survey.
 
 ## Ground surfaces
 
@@ -1707,8 +1515,7 @@ the quays at about +1 m with the bed sloping up to them, a mound across the
 canal under every bridge. A ground-level bridge part with at least half its
 outline on water is now water itself, so the surface and the cut bed pass
 under the deck; the piers are still built, from the deck down to the bed (the
-ground as the layered style builds it, not the survey, so they reach into the
-water). A bridge's parapets are BGT walls up at the deck's level
+ground as built, not the survey, so they reach into the water). A bridge's parapets are BGT walls up at the deck's level
 (`relatieve_hoogteligging` 1); stood on the ground under them they were walls
 from the canal bed to above the deck, closing the canal under every bridge.
 A barrier above the ground now stands on the deck under it, read as the
@@ -1726,8 +1533,8 @@ would sit above the surface of the lowest canal and poke straight through it.
 Waters that meet only outside the area can differ too: Rotterdam's Maashaven
 reads +0.26 m and the Nieuwe Maas +0.86 m, flown on different days at
 different tides. A lock between two waters whose polygons touch is the one
-place this is wrong: both sides get one level. A check asserts every bed
-clears its own surface.
+place this is wrong: both sides get one level. Each water's bed is cut
+`layered.ditch_depth_m` below its own level.
 
 Water polygons are clipped to the bbox, unlike buildings. A canal runs a long
 way past the area and one Utrecht outline stretched the model 300 m beyond its
@@ -1740,137 +1547,17 @@ area that classifies about 46% of the ground into eleven classes. It leaves as
 `landcover.png` and `landcover.json`, a class map registered to the same bbox
 as `aerial.png`, for driving materials or walkable/drivable logic in Unity.
 
-## Roads
-
-The roads are built to be edited: **a ladder of quads down every street**, a
-rung across the whole street every three metres or so, kerb to kerb, with no
-vertex anywhere in the middle of a carriageway. Every street is its own object,
-named after it.
-
-```
-Roads (empty)
-├── Road_Velperweg                a street, all its sections between junctions
-├── Junction_<street names>_<id>  where they meet, named after them
-├── Path_<name>                   a named footpath or cycle path
-├── Bridge_<name>                 the part of a street on a bridge deck
-├── Lanes_004, Paths_017          estate roads and park paths the national
-│                                 road network does not have
-└── Paving                        squares and car parks belonging to no street
-```
-
-### Where the rungs come from
-
-A rung is a cross-section of the street: a line square to its centreline, from
-one outer kerb to the other. So the first thing needed is the centreline, and
-the BGT only has outlines.
-
-**The national road network has them.** NWB-Wegen (Rijkswaterstaat, via PDOK,
-CC0) carries a centreline for every public road in the country, split into
-sections at every junction, with the street name and the id of the junction at
-each end. Its geometry is derived from the BGT, so it lies on the BGT roads.
-That gives each street a spine, a name, and its junctions.
-
-**Then the stations.** Along each centreline the cutter places a station at
-every kerb corner the street owns — a parking bay, a driveway apron, the start
-of a bus stop — and fills between them at three metres. A station at a corner
-matters: a corner is a vertex no straightening can remove, and without a rung
-through it the face beside it is a pentagon.
-
-**Each rung stops where the street does.** The cross-section is clipped to the
-road surface, and walks outward from the centreline across carriageway, cycle
-path and footway — across a verge of up to 6 m too, so the footway beyond the
-grass is cut with the street — until it reaches road that belongs to a
-*different* street, which is judged by which centreline is nearer. Without that,
-two parallel streets with touching footways cut each other's footways twice.
-
-**At a junction the streets stand back.** Each street's stations stop short of a
-junction by the reach of the streets crossing it there, so no rung runs into the
-corner footways, and what is left between the streets is the junction: its own
-object, named after the streets that meet in it.
-
-**No two rungs may cross.** Where they would — a fork at a narrow angle, where
-both branches share one carriageway for a while — the one nearer a junction is
-dropped. A rung that has run round a sharp bend and up the next leg of the same
-street is dropped too: it is no longer square to anything.
-
-**Where there is no centreline, the road draws its own.** NWB has public roads
-only. A private estate's lanes, the paths through a park and a hospital's
-service roads have no centreline, and before this they came out as single faces
-with hundreds of corners. Whatever road the national centrelines leave without a
-rung is skeletonised: the medial axis of the leftover surface, pruned of the
-spurs every corner grows, smoothed, and then cut exactly like a street. On
-Bronbeek 173 national sections and 418 drawn centrelines give 6,671 rungs.
-
-### What a street is made of
-
-The rungs and the BGT outlines together cut the surface into faces. The
-outlines are surveyed to the centimetre and wobble by a few centimetres between
-rungs, and every wobble kept is one more corner on a face, so each kerb run is
-straightened between the rungs it meets — within 10 cm, and once per kerb, so
-the two surfaces sharing it stay welded. A face over 150 m² with no street to cut
-it (a car park, a square) is cut into a 4 m grid, and a face whose corners
-straddle a step in the ground (a quay wall) is cut along the terrain grid. On
-Bronbeek:
-
-| | |
-| --- | --- |
-| Surface faces | 17,652 |
-| Quads | 78% of faces |
-| Surface vertices off a surveyed kerb or outline | 0 |
-| Kerb faces (the vertical step at a footway) | 4,831 |
-| Street objects / junction objects | 94 / 92 |
-
-The rest are faces with five or more corners, mostly at junctions and where a
-kerb meets a rung at a T, which no cut can avoid.
-
-**Kerbs are real.** Footways stand `surfaces.kerb_m` (10 cm) above the
-carriageway, with a vertical kerb face between them in its own material,
-`M_road_kerb`. The open edge of the network — where a road runs off the area, or
-a path ends in grass — gets a 35 cm skirt down into the ground so nothing shows
-daylight at a grazing angle.
-
-**Heights come from the survey**, per vertex: the AHN grid under it plus
-`surfaces.road_lift_m` (3 cm), footways plus the kerb. Then the terrain is
-fitted under the roads (see [Terrain](#the-ground-gets-out-of-the-roads-way)),
-rather than the roads being floated above the terrain to clear it.
-
-**Two UV maps.** `UVMap` is the aerial photo under the same top-down
-projection the terrain uses, so the surface looks exactly like the photo,
-markings and crossings included. `RoadUV` runs in metres: on a street, U across
-it from the centreline and V along it, so a tiling asphalt or brick texture, or
-a lane marking, follows the curve; on a junction or paving, plain metres east
-and north.
-
-Every road object carries a `kind` custom property (`street`, `junction`,
-`paving`) that survives into Unity, and every face carries `road_part`
-(0 surface, 1 kerb, 2 skirt) as an attribute.
-
-**A path crossing water does not dive into it.** Lidar does not reflect off
-water, so the bare-earth grid has a hole over every body and the gap filler
-interpolates across it — and the result dips: over the Gelderland square the
-filled ground mid-water sits 1.45 m below its own bank. A footpath draped on
-that follows it down and vanishes under the surface it is meant to cross. Any
-road over a body is now held at that body's own level plus
-`surfaces.road_water_clearance_m`, per body rather than shared, because levels
-across one area run to metres. Held, not pinned: a real bridge rides higher and
-is left alone.
-
 **Roads are not one class.** The BGT knows what every road surface is for and
 what it is made of, and a Dutch street is unrecognisable without both: the
 carriageway is brick as often as asphalt, the cycle path beside it is red, and
-the footpath is grey tiles. `wegdeel.functie` and `plus_fysiek_voorkomen`
-separate carriageway, brick street, cycle path, footpath, parking bay and tram
-lane. Over Utrecht centre brick carriageway
+the footpath is grey tiles. In the class map `wegdeel.functie` and
+`plus_fysiek_voorkomen` separate carriageway, brick street, cycle path,
+footpath, parking bay and tram lane. Over Utrecht centre brick carriageway
 (6.8%) actually outnumbers asphalt (5.5%), and footpath is the largest class at
 17% because the old centre is mostly pedestrianised. Road parts overlap at
 junctions and kerbs, so they are painted in an explicit order — broad surfaces
 first, the things cut out of them last — rather than in whatever order the API
 returned them.
-
-Tunnels (`relatieve_hoogteligging` below zero) are left out of the road surface
-— a tunnel drawn on the surface is simply wrong — and get their own geometry
-(see [Bridges and tunnels](#bridges-and-tunnels)). Roads on a bridge ride its
-deck.
 
 ## Street detail
 
@@ -2395,14 +2082,6 @@ The surface model sees only the top, so the depth is chosen: an Amsterdam canal
 bridge is about 0.6 m at its fascia, a concrete viaduct 1 to 1.5 m. Piers stop
 under the slab.
 
-**The road on a bridge rides its deck.** Draping it on the terrain left the deck
-at its real height with its own carriageway lying on the water. Elevated road
-parts (`relatieve_hoogteligging` above zero) now take one robust height per BGT
-part — not a surface to chase, because refining a road mesh against a raster of
-whatever the lidar hit drove it from 35k triangles to 510k and put one
-carriageway 95 m up. Where no plausible deck reading exists, the part is draped
-on the ground like any other road and the run says how many.
-
 **A canal bridge is a body.** A deck used to be a sheet at one height: from
 the water a slab floating over the canal, its ends a step off the street.
 Now (`structures.bridge_bodies`) each deck over water is cut into 0.4 m strips
@@ -2577,13 +2256,13 @@ floor and wing walls down both sides of it. `tunnel_walls: false` leaves the
 floor alone.
 
 **The ground opens at each mouth.** A height field cannot have a hole in its
-side. Wherever a cutting meets a tunnel, the ground climbs from the cutting
-floor straight onto the roof, across the opening. So in front of a mouth the
-ground is held down under the apron, behind it the ground is held up over the
-ceiling, and the one row of faces spanning the mouth goes. The hole that leaves
-lies under the headwall and the cap. Both ground styles are opened this way, and
-the survey style's road mesh with them; the terrain check counts the edges round
-a mouth as an opening rather than a crack.
+side. Wherever a cutting meets a tunnel, the ground would climb from the
+cutting floor straight onto the roof, across the opening. So the mouths are
+read before the ground is built, and the ground is cut away just behind each
+(`tunnels.mouth_holes`): the hole lies under the headwall and the cap, the
+road in the cutting is set on the tunnel's floor along the mouth line, and the
+street beside the cutting stays as surveyed. The terrain check counts the
+edges round a mouth as an opening rather than a crack.
 
 **Track in a tunnel runs on its floor.** Railway, metro and tram track below
 ground used to be left out. It now follows the floor of the tunnel it is in,
@@ -3777,8 +3456,7 @@ Off by default (`export.collision`, or "Add simplified shapes for physics" in
 the UI). This is for driving or flying something through the model rather than
 looking at it, and it costs FBX size that most imports do not want.
 
-Two extra objects appear, and a third in the layered style where the motorway
-has guardrails; only these earn their place:
+Two extra objects appear, and a third where the motorway has guardrails; only these earn their place:
 
 | Object | What it is | Against the drawn mesh |
 |---|---|---|
@@ -3793,7 +3471,7 @@ copy of a mesh that is already minimal:
 ```json
 "collision": {
   "objects": {"Collision_Trees": 365204, "Collision_Barriers": 5120},
-  "reuses_its_own_mesh": {"Terrain": "...", "Pand_*": "...", "Road_*, Path_*, ...": "..."},
+  "reuses_its_own_mesh": {"*_Terrein, *_Wegen, ...": "...", "Pand_*": "...", "*_Water": "..."},
   "note": "Add a Mesh Collider to each Collision_* object and untick ..."
 }
 ```
@@ -3910,27 +3588,20 @@ building actually reaches the terrain, aerial size, content and georeference, th
 output files, model span and centring, and a re-import of the exported FBX to
 re-measure it.
 
-A run over the Bronbeek square kilometre in Arnhem, collision shapes on, passes
-62 of 62 in just over 5 minutes: a terrain of 263,601 faces following 42,367
-outline edges, 188 road objects of 17,652 faces, 1,250 buildings, 10,743
-trees, a 64 MB FBX and a 29 MB `.blend`. The Blender stage
-is under half a minute of that.
+A run over 400 m of Bronbeek in Arnhem (`golden/woonwijk.json`), offline,
+passes 69 of 72 checks with 3 warnings in about 70 seconds: a ground of 15,426
+faces, 673 buildings, 1,103 trees, 1,796 objects and 197,847 triangles in all,
+a 15 MB FBX and a 3 MB `.blend`.
 
-The road and terrain checks are the ones to read after a change to either:
-`roads_are_mostly_quads`, `road_surface_follows_terrain` (no road far off the
-survey), `terrain_stays_under_roads` (no ground through a road),
-`terrain_follows_the_survey`, `terrain_is_one_closed_sheet` (no cracks, no
-overlaps, nothing upside down) and `terrain_follows_the_outlines`.
-
-In the layered style the road checks give way to its own, read back from what
-Blender built: `ground_layers_built` (every road, walkway and grass object is
-in the model), `layers_lie_on_the_terrain` (each layer's vertices, after the
-modifiers, stand their lift above the terrain, and a walkway no higher than its
-kerb), `walkways_have_kerbs` (the curb generator ran),
-`terrain_follows_the_layer_outlines` and `terrain_follows_the_survey`, which
-holds the coarse terrain to its own tolerance rather than to the survey
-style's 25 cm. In both styles `terrain_exported_as_triangles` checks the FBX
-holds the terrain cut as the pipeline cut it.
+The ground checks are the ones to read after a change to it, most read back
+from what Blender built: `ground_layers_built` (every road, walkway and grass
+object is in the model), `layers_lie_on_the_terrain` (each layer's vertices,
+after the modifiers, stand their lift above the terrain, and a walkway no
+higher than its kerb), `walkways_have_kerbs` (the curb generator ran),
+`terrain_is_one_closed_sheet` (no cracks, no overlaps, nothing upside down),
+and `terrain_follows_the_survey`, which holds the coarse terrain to its own
+tolerance. `terrain_exported_as_triangles` checks the FBX holds the terrain
+cut as the pipeline cut it.
 
 When the roofs have their own photo, four checks read it back:
 `roof_atlas_written` (every page on disk at its planned size, with content in

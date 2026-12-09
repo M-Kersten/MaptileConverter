@@ -81,8 +81,7 @@ TILE_CACHE_LOCK = threading.Lock()
 
 # Cost model for the run-time estimate. Each stage costs a constant, plus a
 # rate per square kilometre, plus a rate per aerial megapixel. The numbers come
-# from measured runs over Utrecht: a 1 km area at 4096 px takes about 220 s
-# without previews and about 470 s with them.
+# from measured runs over Utrecht: a 1 km area at 4096 px takes about 220 s.
 #
 # These are only the starting point. `speed_factor` rescales the whole model
 # from the timings of previous runs, so the estimate adapts to the machine it is
@@ -102,8 +101,8 @@ STAGE_COSTS: dict[str, dict[str, float]] = {
     "surfaces":           {"c": 1.0, "a": 30.0, "m": 2.5},
     "usage":              {"c": 0.5, "a": 5.0,  "m": 0.0},
     "buildings":          {"c": 2.0, "a": 75.0, "m": 0.0},
-    # The terrain's edges following the outlines: 48 s over the built-up
-    # Bronbeek square kilometre, most of it noding the narrow gardens.
+    # The ground and its layers: measured for the terrain mesh it replaced,
+    # 48 s over the built-up Bronbeek square kilometre.
     "terrain_mesh":       {"c": 1.0, "a": 48.0, "m": 0.0},
     # The canopy model was always fetched; finding trees in it rather than only
     # sampling it at the registered points costs about three seconds a square
@@ -137,10 +136,6 @@ STAGE_COSTS: dict[str, dict[str, float]] = {
     "facade":             {"c": 1.0, "a": 0.0,  "m": 0.0},
     "scene":              {"c": 0.3, "a": 0.0,  "m": 0.0},
     "blender":            {"c": 2.0, "a": 8.0,  "m": 0.0},
-    # Rendering three views costs more than every data stage together, and
-    # varies with what is in the scene rather than with area alone, so this is
-    # the loosest term in the model.
-    "preview":            {"c": 5.0, "a": 160.0, "m": 0.0},
     "validation":         {"c": 3.0, "a": 2.0,  "m": 0.3},
 }
 
@@ -195,7 +190,6 @@ def estimate_seconds(payload: dict, speed: float = 1.0) -> dict:
         "facade": True,
         "scene": True,
         "blender": True,
-        "preview": bool(payload.get("preview", True)),
         "validation": True,
     }
 
@@ -262,7 +256,6 @@ def measured_speed_factor() -> tuple[float, int]:
                 "traffic": drivers.get("traffic", False),
                 "barriers": drivers.get("barriers", True),
                 "usage": drivers.get("usage", True),
-                "preview": drivers.get("preview", False),
             }
         )["seconds"]
         if predicted > 0:
@@ -277,7 +270,6 @@ def measured_speed_factor() -> tuple[float, int]:
 
 
 FINISHED = ("done", "failed", "cancelled", "interrupted")
-PREVIEW_STAGE = "rendering previews"
 
 # What earlier runs on this machine say about each stage, read again now and
 # then, since every finished run adds to it.
@@ -319,16 +311,11 @@ def stage_history(max_age: float = 300.0) -> dict:
                 continue
             totals.append(total)
             last = max(1, len(stages) - 1)
-            clock = 0.0
             for index, stage in enumerate(stages):
                 secs = float(stage.get("seconds") or 0)
                 name = str(stage.get("name"))
                 seconds.setdefault(name, []).append(secs)
                 ranks.setdefault(name, []).append(index / last)
-                clock += secs
-            if (record.get("drivers") or {}).get("preview") and total > clock:
-                seconds.setdefault(PREVIEW_STAGE, []).append(total - clock)
-                ranks.setdefault(PREVIEW_STAGE, []).append(1.0)
 
         def median(values: list[float]) -> float:
             values = sorted(values)
@@ -357,7 +344,7 @@ class Job:
     """
 
     def __init__(
-        self, job_id: str, name: str, config: dict, estimate: float, *, preview: bool = False,
+        self, job_id: str, name: str, config: dict, estimate: float, *,
         payload: dict | None = None,
     ) -> None:
         self.id = job_id
@@ -367,7 +354,6 @@ class Job:
         # can show those settings again and build the same thing once more.
         self.payload = payload or {}
         self.estimate = estimate
-        self.preview = preview
         self.lines: list[str] = []
         # queued | starting | running | done | failed | cancelled | interrupted
         self.status = "starting"
@@ -401,7 +387,7 @@ class Job:
             record = {
                 "id": self.id, "name": self.name, "status": self.status,
                 "returncode": self.returncode, "estimate": self.estimate,
-                "preview": self.preview, "queued_at": self.queued_at,
+                "queued_at": self.queued_at,
                 "started": self.started, "finished": self.finished,
                 "step": self.step, "total_steps": self.total_steps, "stage": self.stage,
             }
@@ -454,15 +440,6 @@ class Job:
             self.total_steps = int(match.group(2))
             self.stage = match.group(3)
             self.stage_started = time.time()
-            return
-        # Previews run after the last numbered stage, and take longer than all
-        # of them together, so they get their own label rather than looking
-        # like a stall on validation.
-        if "preview.py via" in line and self.stage != PREVIEW_STAGE:
-            self._stage_done()
-            self.stage = PREVIEW_STAGE
-            self.stage_started = time.time()
-            self.step = max(self.step, self.total_steps)
 
     def _stage_done(self) -> None:
         if self.step:
@@ -496,11 +473,9 @@ class Job:
         rank = known[1] if known else step / total_steps
         seen = {label for label, _ in done} | {stage}
         ahead = sorted((r, secs) for label, (secs, r) in stages.items()
-                       if label not in seen and label != PREVIEW_STAGE and r > rank)
+                       if label not in seen and r > rank)
         count = max(0, total_steps - step)
         later = sum(secs for _, secs in ahead[:count]) + max(0, count - len(ahead)) * typical
-        if self.preview and stage != PREVIEW_STAGE:
-            later += stages.get(PREVIEW_STAGE, (typical, 1.0))[0]
         # A stage running over its time still has a little left, so the bar
         # slows rather than stops.
         inside = now - stage_started
@@ -543,7 +518,6 @@ class Job:
             "name": self.name,
             "status": self.status,
             "title": self.payload.get("title") or None,
-            "style": self.config.get("style"),
             "detail": self.config.get("detail"),
             "queued_at": self.queued_at,
             "returncode": self.returncode,
@@ -635,7 +609,7 @@ def _work() -> None:
         if job is None or job.status != "queued":
             continue
         try:
-            run_job(job, job.preview)
+            run_job(job)
         except Exception as exc:  # noqa: BLE001 - one bad run must not stop the queue
             job.log(f"the run stopped: {type(exc).__name__}: {exc}")
             job.status = "failed"
@@ -734,7 +708,7 @@ def restore_jobs() -> int:
             config = {}
         payload = _read_json(folder / "ui_payload.json") or {}
         job = Job(record["id"], record["name"], config, float(record.get("estimate") or 0),
-                  preview=bool(record.get("preview")), payload=payload)
+                  payload=payload)
         job.persist = True
         for key in ("returncode", "queued_at", "started", "finished", "step", "total_steps", "stage"):
             if record.get(key) is not None:
@@ -798,15 +772,13 @@ _OVERRIDES = {
     "clip_mode": ("buildings", "clip_mode", str),
     "collision_tree_crowns": ("export", "collision_tree_crowns", bool),
     "collision_thickness_m": ("barriers", "collision_thickness_m", float),
-    # The layered ground's layout: "quads" (the grid) or "ribcage".
-    "mesher": ("layered", "mesher", str),
 }
 
 
 def build_config(payload: dict) -> dict:
     """Turn the form payload into a pipeline config.
 
-    The form sends an area, a style, a detail level, the layers wanted and
+    The form sends an area, a detail level, the layers wanted and
     whether to add collision shapes. Everything else is the pipeline's default, which is
     the point: the settings that used to be sliders either follow from the
     detail level or have one right answer.
@@ -821,9 +793,8 @@ def build_config(payload: dict) -> dict:
             "xmax": float(bbox["xmax"]),
             "ymax": float(bbox["ymax"]),
         },
-        # Resolved by load_config against DETAIL_PRESETS and STYLE_PRESETS.
+        # Resolved by load_config against DETAIL_PRESETS.
         "detail": str(payload.get("detail", "standard")),
-        "style": str(payload.get("style", "layered")),
         "export": {
             # Physics proxies for a simulation. Off by default: they add to the
             # FBX and most people want a picture.
@@ -864,7 +835,7 @@ def build_config(payload: dict) -> dict:
     return config
 
 
-def run_job(job: Job, preview: bool) -> None:
+def run_job(job: Job) -> None:
     """Write the config and drive pipeline.py, streaming its output."""
     work_root = REPO_ROOT / "work" / job.name
     work_root.mkdir(parents=True, exist_ok=True)
@@ -878,9 +849,10 @@ def run_job(job: Job, preview: bool) -> None:
     command = [
         sys.executable, str(REPO_ROOT / "pipeline.py"), "--config", str(config_path),
         "--out", str(staged),
+        # With street photos, the model beside a few of them in photo_checks/;
+        # without, nothing.
+        "--photo-checks",
     ]
-    if preview:
-        command.append("--preview")
 
     job.started = time.time()
     job.status = "running"
@@ -962,14 +934,6 @@ def area_summary(name: str) -> dict | None:
                 }
             )
 
-    previews = []
-    preview_dir = out_dir / "preview"
-    if preview_dir.is_dir():
-        for path in sorted(preview_dir.glob("*.png")):
-            previews.append(
-                {"name": path.stem, "url": f"/output/{name}/preview/{path.name}"}
-            )
-
     photo_checks = []
     checks_dir = out_dir / "photo_checks"
     if checks_dir.is_dir():
@@ -994,7 +958,6 @@ def area_summary(name: str) -> dict | None:
         "metadata": metadata,
         "validation": validation,
         "files": files,
-        "previews": previews,
         "photo_checks": photo_checks,
         "settings": area_settings(name),
         # Whether the 3D view can be opened, asked without starting anything:
@@ -1008,8 +971,7 @@ def area_settings(name: str) -> dict:
 
     A build the page made carries everything the form asked for in its
     record. Older ones are known only by what work/ says about the last run:
-    the page's config, or for a run from the command line only the scene,
-    which still names the style. Whatever is not known is left out.
+    the page's config. Whatever is not known is left out.
     """
     record = read_record(output_dir(name))
     if record and record.get("settings"):
@@ -1020,22 +982,18 @@ def area_settings(name: str) -> dict:
 def _settings_from(data: dict) -> dict:
     """The form's settings, read back from a pipeline config or scene."""
     settings: dict = {}
-    for key in ("style", "detail"):
-        if isinstance(data.get(key), str):
-            settings[key] = data[key]
+    if isinstance(data.get("detail"), str):
+        settings["detail"] = data["detail"]
     export = data.get("export")
     if isinstance(export, dict) and "collision" in export:
         settings["collision"] = bool(export["collision"])
-    layered = data.get("layered")
-    if isinstance(layered, dict) and isinstance(layered.get("mesher"), str):
-        settings["mesher"] = layered["mesher"]
     return settings
 
 
 def legacy_settings(name: str) -> dict:
     work = REPO_ROOT / "work" / name
     settings: dict = {}
-    for source in ("ui_config.json", "scene.json"):
+    for source in ("ui_config.json",):
         data = _read_json(work / source)
         for key, value in _settings_from(data or {}).items():
             settings.setdefault(key, value)
@@ -1382,12 +1340,9 @@ def discard_review(name: str) -> tuple[int, str] | None:
     return None
 
 
-def describe_build(folder: Path, url_base: str, version: str | None = None) -> dict:
+def describe_build(folder: Path, version: str | None = None) -> dict:
     record = read_record(folder) or {}
     validation = record.get("validation") or None
-    previews = []
-    if (folder / "preview").is_dir():
-        previews = [f"{url_base}/preview/{p.name}" for p in sorted((folder / "preview").glob("*.png"))]
     checks = None
     if validation:
         checks = {k: validation.get(k) for k in ("ok", "passed", "failed", "warned")}
@@ -1398,7 +1353,6 @@ def describe_build(folder: Path, url_base: str, version: str | None = None) -> d
         "seconds": record.get("seconds"),
         "settings": record.get("settings") or {},
         "checks": checks,
-        "previews": previews,
         "size_mb": round(_folder_bytes(folder) / 1e6, 1),
     }
 
@@ -1406,15 +1360,12 @@ def describe_build(folder: Path, url_base: str, version: str | None = None) -> d
 def list_versions(name: str) -> dict:
     """The model in output/ and the builds kept before it, newest first."""
     out = output_dir(name)
-    quoted = urllib.parse.quote(name)
-    current = describe_build(out, f"/output/{quoted}") if is_model(out) else None
+    current = describe_build(out) if is_model(out) else None
     older = []
     root = versions_dir(name)
     if root.is_dir():
         for folder in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
-            older.append(
-                describe_build(folder, f"/versies/{quoted}/{urllib.parse.quote(folder.name)}", folder.name)
-            )
+            older.append(describe_build(folder, folder.name))
     return {"name": name, "current": current, "versions": older, "keep": KEEP_VERSIONS}
 
 
@@ -2121,7 +2072,6 @@ class Handler(BaseHTTPRequestHandler):
                     "rails": flag("rails"),
                     "structures": flag("structures"),
                     "mapillary": flag("mapillary", False),
-                    "preview": flag("preview"),
                 }
             except ValueError:
                 self.send_json({"error": "ongeldige vraag om een schatting"}, status=400)
@@ -2264,7 +2214,6 @@ class Handler(BaseHTTPRequestHandler):
                 name,
                 config,
                 estimate_seconds(payload, speed)["seconds"],
-                preview=bool(payload.get("preview", True)),
                 payload=payload,
             )
             submit(job)
@@ -2285,7 +2234,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return
             job = Job(uuid.uuid4().hex[:12], old.name, old.config, old.estimate,
-                      preview=old.preview, payload=old.payload)
+                      payload=old.payload)
             submit(job)
             self.send_json({"id": job.id, "name": job.name, "status": job.status})
             return

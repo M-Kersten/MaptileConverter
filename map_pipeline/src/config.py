@@ -24,29 +24,21 @@ AERIAL_SOURCE_M_PER_PX = 0.08
 
 DEFAULTS: dict[str, Any] = {
     "name": "demo_area",
-    # How the ground is built. "layered" is the way the modellers build it by
-    # hand: a coarse terrain with roads, walkways and grass as separate flat
-    # objects on top and the curb generator on every walkway (see
-    # src/layered.py). "survey" is the dense terrain that follows the survey
-    # to the centimetre, with every street its own quad-strip object.
-    "style": "layered",
+    # The ground, built the way the modellers build it by hand: a coarse
+    # terrain with roads, walkways and grass as separate objects in it and the
+    # curb generator on every walkway (see src/layered.py).
     "layered": {
         # What every ground object's name starts with; empty takes the area
         # name ("hazeldonk" gives Hazeldonk_Terrein, Hazeldonk_Snelweg).
         "prefix": "",
         # How far a surveyed point may be from the ground before the checks
-        # warn, and what the "triangles" mesher refines to. The hand-made
-        # Hazeldonk terrain is within 0.98 m on 95% of the ground.
+        # warn. The hand-made Hazeldonk terrain is within 0.98 m on 95% of the
+        # ground.
         "tolerance_m": 0.5,
         # How far a simplified outline may stray from the BGT's.
         "outline_m": 0.25,
-        # How the ground is laid out: "quads", rows along the outlines and one
-        # grid of square_m squares everywhere, turned to the way the streets
-        # run; "ribcage", no grid -- ribs across what is narrow and a lattice
-        # turned to each space in what is wide, 2 x square_m where the ground
-        # allows, with triangles at the edges; or "triangles", the
-        # triangulation refined until it is within tolerance_m everywhere.
-        "mesher": "quads",
+        # The ground is laid out in quads: rows along the outlines and one grid
+        # of square_m squares everywhere, turned to the way the streets run.
         # The size of the grid squares, the same everywhere, and the spacing
         # of the points along every outline: rounded to whole survey grid
         # squares. 8 has about a third of the faces of 4 over open ground.
@@ -126,16 +118,10 @@ DEFAULTS: dict[str, Any] = {
     "terrain": {
         "ahn_model": "DTM",
         "resolution_m": 0.5,
-        # Spacing of the terrain grid, in metres. A regular grid of quads,
-        # because it is edited: sculpting, loop selection and subdivision all
-        # expect rows and columns. Measured against the 0.5 m survey over
-        # Bronbeek: 2 m is within 11 cm on 95% of the ground at 251k vertices;
-        # 4 m within 22 cm at 63k; 1 m within 6 cm at 1M.
+        # Spacing of the height grid the ground is fitted to, in metres.
+        # Measured against the 0.5 m survey over Bronbeek: 2 m is within 11 cm
+        # on 95% of the ground; 4 m within 22 cm; 1 m within 6 cm.
         "grid_m": 2.0,
-        # Outlines the terrain's edges follow: the waterline, the road edge,
-        # the building outline, each with a row of quads along it and the grid
-        # inside. Empty gives the plain grid.
-        "feature_edges": ["water", "roads", "buildings"],
         "wcs_url": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
         "timeout_s": 300,
         "max_retries": 4,
@@ -381,26 +367,12 @@ DEFAULTS: dict[str, Any] = {
         # one into a bulge. BGT outlines replace the guesswork.
         "water": True,
         "land_cover": True,
-        # Roads as their own geometry: quads across every street, cut along
-        # the national road network (NWB), one object per street.
-        "road_geometry": True,
+        # The national road network (NWB): the road section each traffic sign,
+        # light and piece of furniture is turned to.
         "nwb_url": (
             "https://api.pdok.nl/rws/nationaal-wegenbestand-wegen/ogc/v1/"
             "collections/wegvakken/items"
         ),
-        # How far the road surface floats above the surveyed ground. The
-        # terrain is pushed down under it as well, so this only has to keep
-        # the two apart, not clear the terrain's error.
-        "road_lift_m": 0.03,
-        # Height of the kerb between a footway and the carriageway beside it.
-        "kerb_m": 0.10,
-        # How far above a water surface a path crossing it is held. The
-        # bare-earth grid has a hole over every body and the filler dips across
-        # it -- 1.45 m below its own bank over the Gelderland square -- so a
-        # footpath draped on that follows it under the water.
-        "road_water_clearance_m": 0.25,
-        # How far the bed is sunk below the water surface.
-        "water_depth_m": 1.2,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,
@@ -757,27 +729,6 @@ DETAIL_PRESETS: dict[str, dict] = {
 }
 
 
-# What each style changes in the other sections, applied before the file's
-# own settings so anything set explicitly still wins. The modellers' ground
-# has no street-by-street road objects.
-# Water is cut into the ground and covered by a flat object of its own; see
-# `layered` and `harbour`.
-STYLE_PRESETS: dict[str, dict] = {
-    "layered": {
-        "surfaces": {"road_geometry": False},
-        "terrain": {"feature_edges": []},
-    },
-    "survey": {},
-}
-
-# What a style cannot do at all, whatever the file says. The layered ground
-# makes its own roads, so the survey style's would lie on top of them.
-STYLE_LOCKED: dict[str, dict[tuple[str, str], object]] = {
-    "layered": {("surfaces", "road_geometry"): False},
-    "survey": {},
-}
-
-
 # Settings that no longer do anything, and what took their place. A config
 # that still carries one loads, and says so, rather than failing or being
 # silently ignored.
@@ -819,6 +770,14 @@ RETIRED: dict[str, str] = {
     "trees.ground_shade": "aerial.png is the photo as PDOK serves it; the engine shades the ground",
     "surfaces.detail_strength": "aerial.png is the photo as PDOK serves it, with no grain added",
     "vehicles": "cars and boats are no longer part of the model",
+    "style": "there is one ground, the layered one the modellers build by hand",
+    "layered.mesher": "the ground is always laid out in quads (the grid)",
+    "terrain.feature_edges": "the ground follows every road, walkway and water outline",
+    "surfaces.road_geometry": "roads are a layer of the ground (<prefix>_Wegen), not street objects",
+    "surfaces.road_lift_m": "roads are a layer of the ground, not lifted onto it",
+    "surfaces.kerb_m": "kerbs come from the curb generator; set layered.curb.height_m",
+    "surfaces.road_water_clearance_m": "roads are a layer of the ground, not draped over it",
+    "surfaces.water_depth_m": "ditches and canals are cut layered.ditch_depth_m below the water",
 }
 
 
@@ -949,7 +908,6 @@ class PipelineConfig:
     name: str
     bbox: BBox
     geo: GeoContext
-    style: str
     layered: dict[str, Any]
     aerial: dict[str, Any]
     terrain: dict[str, Any]
@@ -982,7 +940,6 @@ class PipelineConfig:
         """
         return {
             "name": self.name,
-            "style": self.style,
             "layered": self.layered,
             "aerial": self.aerial,
             "terrain": self.terrain,
@@ -1033,21 +990,7 @@ def load_config(path: str | Path) -> PipelineConfig:
         base = _deep_merge(
             DEFAULTS, detail_settings(raw["detail"], max(bbox.width, bbox.height))
         )
-    style = str(raw.get("style", DEFAULTS["style"]) or "").strip().lower()
-    if style not in STYLE_PRESETS:
-        raise ValueError(
-            f"style must be one of {', '.join(STYLE_PRESETS)}, got {raw.get('style')!r}"
-        )
-    base = _deep_merge(base, STYLE_PRESETS[style])
     merged = _deep_merge(base, {k: v for k, v in raw.items() if k != "detail"})
-    merged["style"] = style
-    for (section, key), value in STYLE_LOCKED[style].items():
-        if merged.get(section, {}).get(key, value) != value:
-            LOG.warning(
-                "%s.%s cannot be %r in the %s style; using %r",
-                section, key, merged[section][key], style, value,
-            )
-        merged.setdefault(section, {})[key] = value
     warnings = validate_bbox(bbox)
     for warning in warnings:
         LOG.warning("%s", warning)
@@ -1087,26 +1030,6 @@ def load_config(path: str | Path) -> PipelineConfig:
     if not grid_m > 0:
         raise ValueError(f"terrain.grid_m must be positive, got {grid_m}")
     merged["terrain"]["grid_m"] = grid_m
-
-    edges = merged["terrain"].get("feature_edges")
-    if edges is None or edges is False:
-        edges = []
-    elif edges is True:
-        edges = ["water", "roads", "buildings"]
-    elif isinstance(edges, str):
-        edges = [edges]
-    known = ("water", "roads", "buildings")
-    cleaned = []
-    for source in edges:
-        source = str(source).strip().lower()
-        if source not in known:
-            raise ValueError(
-                f"terrain.feature_edges names {source!r}; it can follow "
-                f"{', '.join(known)}"
-            )
-        if source not in cleaned:
-            cleaned.append(source)
-    merged["terrain"]["feature_edges"] = cleaned
 
     # Both dials have a ceiling set by the source data. Past it you are
     # interpolating, not resolving, so the run just costs more.
@@ -1170,12 +1093,6 @@ def load_config(path: str | Path) -> PipelineConfig:
         if not value > 0:
             raise ValueError(f"layered.{key} must be positive, got {value}")
         layered[key] = value
-    mesher = str(layered.get("mesher", "quads")).strip().lower()
-    if mesher not in ("quads", "ribcage", "triangles"):
-        raise ValueError(
-            f"layered.mesher must be 'quads', 'ribcage' or 'triangles', got {mesher!r}"
-        )
-    layered["mesher"] = mesher
     layered["water_surface"] = bool(layered.get("water_surface", True))
     layered["flush_walkways"] = bool(layered.get("flush_walkways", True))
     layered["paving"] = bool(layered.get("paving", True))
@@ -1222,7 +1139,6 @@ def load_config(path: str | Path) -> PipelineConfig:
         name=name,
         bbox=bbox,
         geo=GeoContext.from_bbox(bbox),
-        style=style,
         layered=layered,
         aerial=merged["aerial"],
         terrain=merged["terrain"],
@@ -1249,8 +1165,6 @@ __all__ = [
     "DETAIL_PRESETS",
     "PipelineConfig",
     "RETIRED",
-    "STYLE_LOCKED",
-    "STYLE_PRESETS",
     "default_prefix",
     "detail_settings",
     "load_config",

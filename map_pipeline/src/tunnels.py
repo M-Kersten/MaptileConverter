@@ -174,8 +174,8 @@ class TunnelPlan:
 
     tunnels: list[Tunnel] = field(default_factory=list)
     # The ground was cut away behind every mouth as it was built
-    # (`mouth_holes`), not bent afterwards (`open_mouths`): the road in front
-    # is the ground itself, as surveyed, and needs no apron laid over it.
+    # (`mouth_holes`): the road in front is the ground itself, as surveyed,
+    # and needs no apron laid over it.
     ground_cut: bool = False
 
     def __len__(self) -> int:
@@ -1452,10 +1452,10 @@ def mouth_holes(mouth_list: list[Mouth]) -> list:
     (`layered.build_layered_ground`, `holes`), so the hole has edges of its
     own along the mouth line, wherever the triangles would have fallen.
 
-    Nothing in front of the line moves. `open_mouths` held everything there
-    down to the cutting floor, across the whole width of the line: where the
-    line ran past the cutting, the street beside it went down with it, four
-    metres beside the underpass at Oldenzaal station.
+    Nothing in front of the line moves. Holding everything there down to
+    the cutting floor, across the whole width of the line, took the street
+    beside the cutting down with it where the line ran past: four metres
+    beside the underpass at Oldenzaal station.
     """
     holes = [mouth_hole(mouth) for mouth in mouth_list]
     return [hole for hole in holes if hole is not None]
@@ -1490,10 +1490,9 @@ def hole_lid(mouth_list: list[Mouth], ground_at=None):
 
     The ground is gone there, but a track crossing over an underpass, a car
     on the street over a tunnel or a tree on its roof still has to stand on
-    something. It stands where `open_mouths` used to hold the ground: the
-    survey (`ground_at`), and never lower than a roof over the tunnel's
-    ceiling -- which is what the cap over the hole is built on. Only read,
-    never drawn (`TerrainMesh.lid`).
+    something. It stands on the survey (`ground_at`), and never lower than a
+    roof over the tunnel's ceiling -- which is what the cap over the hole is
+    built on. Only read, never drawn (`TerrainMesh.lid`).
     """
     import shapely
 
@@ -1592,168 +1591,6 @@ def seat_mouths(mesh, mouth_list: list[Mouth], *, ground_at=None,
     }
 
 
-def _offsets(mouth: Mouth, xy: np.ndarray):
-    """For each point: how far out of the mouth (+) or into the tunnel (-) it
-    is, whether it lies across the opening's width, and the floor at the
-    nearest point of the mouth."""
-    import shapely
-
-    a, b = mouth.points[0], mouth.points[-1]
-    axis = b - a
-    length = max(float(np.hypot(*axis)), 1e-9)
-    axis = axis / length
-    rel = xy - a
-    along = rel @ axis
-    where = shapely.points(xy[:, 0], xy[:, 1])
-    distance = shapely.distance(mouth.line, where)
-    if mouth.polygon is not None:
-        # Inside is inside the tunnel. A mouth can bend through a right angle,
-        # as the Maastunnel's south one does, and one direction for "out"
-        # then puts the ground just behind its bulge in front of it.
-        side = np.where(shapely.contains(mouth.polygon, where), -1.0, 1.0)
-    else:
-        side = np.where(rel @ mouth.outward >= 0, 1.0, -1.0)
-    across = (along >= -WING_M) & (along <= length + WING_M)
-    stations = np.linspace(0.0, length, len(mouth.points))
-    nearest = np.clip(np.searchsorted(stations, along), 0, len(mouth.points) - 1)
-    return distance * side, across, mouth.floor[nearest]
-
-
-def open_mouths(mesh, mouth_list: list[Mouth], *, face_arrays=(), loop_arrays=(),
-                vertex_arrays=(), reach: float = MOUTH_REACH_M - 0.5) -> dict:
-    """Open the ground across each mouth, in place.
-
-    The survey style's way, and the road mesh's: the layered ground is cut
-    away behind each mouth as it is built instead (`mouth_holes`), which
-    leaves the street beside a cutting where it is.
-
-    The ground is a height field, and a height field cannot have a hole in
-    its side: wherever a cutting meets a tunnel, the ground climbs straight
-    from the cutting floor up onto the roof, across the opening. So:
-
-    * outside the mouth, and on it, the ground is held down under the apron;
-    * inside, within `reach`, it is held up over the ceiling, out of the way;
-    * the faces between the two -- one row, spanning the mouth line from the
-      inside -- go.
-
-    The hole that leaves is all on the tunnel side of the mouth, under the
-    tunnel's own headwall and cap (`tunnel_geometry`), whatever size the
-    ground's faces are; the road in front of the tunnel keeps every face.
-
-    `mesh` has `vertices`, `face_sizes`, `face_loops` and optionally
-    `measured_z` and `edges`. `face_arrays`, `loop_arrays` and
-    `vertex_arrays` name its other per-face, per-loop and per-vertex arrays,
-    which are cut down with it.
-    """
-    import shapely
-
-    if not mouth_list or not len(mesh.face_sizes):
-        return {"faces_cut": 0, "vertices_moved": 0}
-    vertices = mesh.vertices
-    xy = vertices[:, :2]
-    columns = [vertices[:, 2]]
-    if getattr(mesh, "measured_z", None) is not None:
-        columns.append(mesh.measured_z)
-
-    starts = np.concatenate([[0], np.cumsum(mesh.face_sizes)[:-1]]).astype(np.int64)
-    face_of_loop = np.repeat(np.arange(len(mesh.face_sizes)), mesh.face_sizes)
-    drop = np.zeros(len(mesh.face_sizes), dtype=bool)
-    moved = 0
-    on_line = 0.05
-    for mouth in mouth_list:
-        x0, y0, x1, y1 = mouth.line.buffer(reach + 50.0).bounds
-        near = np.flatnonzero((xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1))
-        if not len(near):
-            continue
-        offset = np.full(len(xy), np.nan)
-        across = np.zeros(len(xy), dtype=bool)
-        floor = np.full(len(xy), np.nan)
-        offset[near], across[near], floor[near] = _offsets(mouth, xy[near])
-
-        # Faces that span the mouth from the inside go.
-        loop_offset = offset[mesh.face_loops]
-        loop_across = across[mesh.face_loops]
-        inside = np.zeros(len(mesh.face_sizes), dtype=bool)
-        outside = np.zeros(len(mesh.face_sizes), dtype=bool)
-        np.logical_or.at(inside, face_of_loop, loop_across & (loop_offset < -on_line))
-        np.logical_or.at(outside, face_of_loop, loop_across & (loop_offset >= -on_line))
-        spanning = np.flatnonzero(inside & outside & ~drop)
-        if len(spanning):
-            polygons = np.array([
-                shapely.Polygon(xy[mesh.face_loops[starts[f]: starts[f] + mesh.face_sizes[f]]])
-                for f in spanning
-            ], dtype=object)
-            drop[spanning[shapely.intersects(polygons, mouth.line.buffer(on_line))]] = True
-
-        out = across & (offset >= -on_line) & (offset <= reach)
-        inn = across & (offset < -on_line) & (offset >= -reach)
-        apron = floor + mouth.rise * np.maximum(np.nan_to_num(offset), 0.0)
-        roof = floor + mouth.ceiling_m + MIN_ROOF_M
-        for column in columns:
-            low = out & (column > apron - APRON_LIFT_M)
-            column[low] = apron[low] - APRON_LIFT_M
-            high = inn & (column < roof)
-            column[high] = roof[high]
-            moved += int(low.sum() + high.sum())
-
-    cut = int(drop.sum())
-    area = 0.0
-    if cut:
-        # What was opened, so a check of the ground as one closed sheet can
-        # tell a mouth from a crack: the area, and where it is.
-        opened = []
-        for f in np.flatnonzero(drop):
-            ring = xy[mesh.face_loops[starts[f]: starts[f] + mesh.face_sizes[f]]]
-            opened.append(shapely.make_valid(shapely.Polygon(ring)))
-            ring = ring - ring.mean(axis=0)
-            area += 0.5 * abs(float(np.dot(ring[:, 0], np.roll(ring[:, 1], -1))
-                                    - np.dot(np.roll(ring[:, 0], -1), ring[:, 1])))
-        _drop_faces(mesh, drop, face_arrays=face_arrays, loop_arrays=loop_arrays,
-                    vertex_arrays=vertex_arrays)
-        previous = getattr(mesh, "opened", None)
-        mesh.opened = shapely.union_all(np.array(
-            opened + ([previous] if previous is not None else []), dtype=object
-        ))
-        mesh.mouths_m2 = float(getattr(mesh, "mouths_m2", 0.0) or 0.0) + area
-    if mouth_list:
-        mesh.mouths = list(getattr(mesh, "mouths", []) or []) + [m.line for m in mouth_list]
-    return {"faces_cut": cut, "vertices_moved": moved, "area_m2": round(area, 2)}
-
-
-def _drop_faces(mesh, drop: np.ndarray, *, face_arrays=(), loop_arrays=(), vertex_arrays=()) -> None:
-    """Remove faces from a mesh in place, and the vertices nothing uses then."""
-    keep = ~drop
-    sizes = np.asarray(mesh.face_sizes)
-    loop_keep = np.repeat(keep, sizes)
-    for name in ("face_loops", *loop_arrays):
-        setattr(mesh, name, np.asarray(getattr(mesh, name))[loop_keep])
-    mesh.face_sizes = sizes[keep]
-    for name in face_arrays:
-        # A name on the mesh, or (owner, name) for one kept beside it.
-        owner, name = (mesh, name) if isinstance(name, str) else name
-        setattr(owner, name, np.asarray(getattr(owner, name))[keep])
-
-    used = np.zeros(len(mesh.vertices), dtype=bool)
-    used[mesh.face_loops] = True
-    remap = np.cumsum(used) - 1
-    mesh.face_loops = remap[mesh.face_loops]
-    for name in ("vertices", "measured_z", "vertex_on", *vertex_arrays):
-        if getattr(mesh, name, None) is not None:
-            setattr(mesh, name, np.asarray(getattr(mesh, name))[used])
-    edges = getattr(mesh, "edges", None)
-    if edges is not None and len(edges):
-        whole = used[edges].all(axis=1)
-        mesh.edges = remap[edges[whole]]
-        if getattr(mesh, "edge_on", None) is not None:
-            mesh.edge_on = np.asarray(mesh.edge_on)[whole]
-    # Cached point location no longer matches the faces.
-    if hasattr(mesh, "_locator"):
-        try:
-            del mesh._locator
-        except AttributeError:
-            pass
-
-
 __all__ = [
     "CLEARANCE_M",
     "Mouth",
@@ -1767,7 +1604,6 @@ __all__ = [
     "mouth_hole",
     "mouth_holes",
     "mouths",
-    "open_mouths",
     "seat_mouths",
     "top_reader",
     "track_beds",

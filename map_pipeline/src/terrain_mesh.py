@@ -1,40 +1,29 @@
-"""The terrain as a mesh whose edges follow what is on the ground.
+"""The ground as a mesh whose edges follow what is on it: the machinery.
 
-A plain grid ignores the outlines on the ground: the edge of a canal, a road
-or a building falls wherever it falls inside a grid square, so the waterline
-is a staircase of squares and none of it can be selected and moved. Here the
-outlines are the mesh's edges, and the faces are built from them inwards:
+`TerrainMesh` is the ground as built, and `TriangleLocator` finds the height
+of it under any point. The rest is what `layered_mesh` lays the ground out
+with, region by region:
 
-* **Regions.** Road, water and building outlines cut the area into regions,
-  each of one kind. Outlines closer than `CLEAN_M` are snapped together and
-  every shared edge carries the same vertices on both sides.
-* **Rows.** Every visible region -- land and water -- gets a row of quads
-  along its outline, one grid spacing wide, with a rung at every station of
-  the outline. Select an outline in Blender and the row beside it is the next
-  loop in; that is the "move in from there".
+* **Regions.** The outlines cut the area into regions, each of one kind.
+  Outlines closer than `CLEAN_M` are snapped together and every shared edge
+  carries the same vertices on both sides.
+* **Rows.** A visible region gets a row of quads along its outline, with a
+  rung at every station of the outline.
 * **Ladders.** Where a region is too narrow for a row on each side -- a
   front garden, a verge, a ditch -- the rungs run straight across instead, and
   the point each lands on is added to the outline on both sides of it.
-* **Grid.** Inside the rows the regular grid carries on as before, the same
-  squares at the same places.
+* **Grid.** Inside the rows the regular grid carries on.
 * **Fill.** Between the rows and the grid's staircase edge the triangulator
   fills the strip, and the triangles are paired back into quads where the
   quad is well shaped.
 
-The ground under roads and buildings is hidden, so those regions get no rows:
-their outline is an edge loop, and inside it is grid and fill. Under water the
-row runs from the waterline down to the bed, and a ditch too narrow for a row
-gets a bed line down its middle.
-
-Heights come from the survey (`TerrainResult.sample`), the waterline sits at
-the water level and everything under water at the bed. Fitting the ground
-under the roads happens afterwards, in `elevation.lower_under`.
+Under water the row runs from the waterline down to the bed, and a ditch too
+narrow for a row gets a bed line down its middle.
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -44,21 +33,8 @@ LOG = logging.getLogger(__name__)
 # What a stretch of ground is. A region is one kind; its outline is where the
 # kind changes.
 LAND, ROAD, WATER, BUILDING = 0, 1, 2, 3
-KIND_NAMES = {LAND: "land", ROAD: "road", WATER: "water", BUILDING: "building"}
 # Where a face sits in its region.
 CORE, ROW, FILL = 0, 1, 2
-PART_NAMES = {CORE: "grid", ROW: "row", FILL: "fill"}
-# What an edge lies on, as bits; a vertex carries those of its edges.
-WATERLINE, ROAD_EDGE, BUILDING_EDGE, ROW_EDGE, BED = 1, 2, 4, 8, 16
-FEATURE_NAMES = {
-    WATERLINE: "waterline",
-    ROAD_EDGE: "road_edge",
-    BUILDING_EDGE: "building_edge",
-    ROW_EDGE: "row",
-    BED: "bed",
-}
-# The sources a terrain can follow, as named in the config.
-SOURCES = ("water", "roads", "buildings")
 
 # Ground nobody sees. No rows inside: the outline is an edge loop, and the
 # rest is grid and fill.
@@ -71,8 +47,6 @@ SNAP_M = 0.1
 CLEAN_M = 0.4
 # Everything inside a region meets on a centimetre grid.
 GRID_SIZE = 0.01
-# How far a simplified water or building outline may stray from the survey.
-OUTLINE_SIMPLIFY_M = 0.2
 
 
 @dataclass
@@ -91,7 +65,7 @@ class TerrainMesh:
     face_kind: np.ndarray  # (F,) LAND, ROAD, WATER or BUILDING
     face_part: np.ndarray  # (F,) CORE, ROW or FILL
     vertex_on: np.ndarray  # (V,) bits of the outlines a vertex lies on
-    edges: np.ndarray  # (E, 2) vertex ids of the edges along outlines and rows
+    edges: np.ndarray  # (E, 2) vertex ids of the edges along outlines
     edge_on: np.ndarray  # (E,) bits
     grid_m: float = 2.0
     stats: dict = field(default_factory=dict)
@@ -291,142 +265,6 @@ class TriangleLocator:
         return out
 
 
-# ---------------------------------------------------------------------------
-# Building it
-# ---------------------------------------------------------------------------
-
-
-def build_terrain_mesh(
-    terrain,
-    *,
-    roads=None,
-    water=(),
-    buildings=None,
-    sources=SOURCES,
-    water_depth_m: float = 1.2,
-    row_m: float | None = None,
-) -> TerrainMesh:
-    """The terrain mesh for `terrain`, following the outlines in `sources`.
-
-    `roads` is the RoadMesh, `water` the WaterBody list and `buildings` the
-    BuildingSet; any of them may be missing. With no outlines at all the mesh
-    is the plain grid. If the outlines defeat the geometry -- they should
-    not, but survey data is survey data -- the run carries on with the plain
-    grid and says so, rather than failing at the terrain.
-    """
-    started = time.time()
-    grid_m = float(terrain.grid_m)
-    row_m = float(row_m) if row_m else grid_m
-    sources = {str(s).strip().lower() for s in (sources or ())}
-    try:
-        layers, bodies = _layers(
-            terrain,
-            roads=roads if "roads" in sources else None,
-            water=water if "water" in sources else (),
-            buildings=buildings if "buildings" in sources else None,
-        )
-        if not layers:
-            mesh = grid_mesh(terrain)
-        else:
-            mesh = _feature_mesh(
-                terrain, layers, bodies, row_m=row_m, water_depth_m=water_depth_m
-            )
-    except Exception as exc:  # noqa: BLE001 - the plain grid is always possible
-        LOG.warning(
-            "terrain: the outlines could not be meshed (%s); using the plain grid",
-            exc,
-        )
-        mesh = grid_mesh(terrain)
-        mesh.stats["fallback"] = str(exc)[:200]
-    mesh.stats["seconds"] = round(time.time() - started, 1)
-    quads = int((mesh.face_sizes == 4).sum())
-    LOG.info(
-        "terrain mesh: %d faces (%d%% quads), %d vertices; %s",
-        len(mesh),
-        round(100.0 * quads / max(len(mesh), 1)),
-        len(mesh.vertices),
-        ", ".join(
-            f"{v} {PART_NAMES[k]}"
-            for k, v in sorted(
-                {int(k): int((mesh.face_part == k).sum()) for k in np.unique(mesh.face_part)}.items()
-            )
-        ),
-    )
-    return mesh
-
-
-def grid_mesh(terrain) -> TerrainMesh:
-    """The plain grid as a TerrainMesh: every square a quad, nothing tagged."""
-    xs, ys = terrain.xs, terrain.ys
-    n = len(xs)
-    gx, gy = np.meshgrid(xs, ys)
-    heights = np.asarray(terrain.measured if terrain.measured is not None else terrain.heights,
-                         dtype=np.float64)
-    vertices = np.column_stack([gx.ravel(), gy.ravel(), heights.ravel()])
-    cc, rr = np.meshgrid(np.arange(n - 1), np.arange(n - 1))
-    base = (rr * n + cc).ravel()
-    loops = np.column_stack([base, base + 1, base + n + 1, base + n]).ravel()
-    faces = (n - 1) ** 2
-    return TerrainMesh(
-        vertices=vertices,
-        measured_z=vertices[:, 2].copy(),
-        face_sizes=np.full(faces, 4, dtype=np.int32),
-        face_loops=loops.astype(np.int64),
-        face_kind=np.zeros(faces, dtype=np.int8),
-        face_part=np.zeros(faces, dtype=np.int8),
-        vertex_on=np.zeros(len(vertices), dtype=np.int32),
-        edges=np.zeros((0, 2), dtype=np.int64),
-        edge_on=np.zeros(0, dtype=np.int32),
-        grid_m=float(terrain.grid_m),
-        stats={"faces": faces, "quad_share": 1.0, "outlines": 0},
-    )
-
-
-def _layers(terrain, *, roads, water, buildings):
-    """The outline layers in RD, first winning, plus the water bodies."""
-    import shapely
-
-    layers = []
-    if roads is not None and len(roads):
-        from .roads import SURFACE
-
-        starts = roads.loop_starts
-        keep = np.flatnonzero((roads.face_kind == SURFACE) & (roads.face_level <= 0))
-        polygons = [
-            shapely.Polygon(roads.vertices[roads.face_loops[starts[i]: starts[i] + roads.face_sizes[i]], :2])
-            for i in keep
-        ]
-        if polygons:
-            layers.append((ROAD, _polygonal(shapely.union_all(
-                shapely.make_valid(np.array(polygons, dtype=object))))))
-    bodies = []
-    if water:
-        polygons = []
-        for body in water:
-            rings = [np.asarray(r, dtype=np.float64)[:, :2] for r in body.rings]
-            rings = [r for r in rings if len(r) >= 4]
-            if not rings:
-                continue
-            polygon = _polygonal(shapely.make_valid(shapely.Polygon(rings[0], rings[1:])))
-            if polygon.is_empty:
-                continue
-            polygon = polygon.simplify(OUTLINE_SIMPLIFY_M)
-            polygons.append(polygon)
-            bodies.append((polygon, float(body.level_nap)))
-        if polygons:
-            layers.append((WATER, _polygonal(shapely.union_all(np.array(polygons, dtype=object)))))
-    if buildings is not None:
-        roofs = [b.roof_tris for b in getattr(buildings, "buildings", []) if len(b.roof_tris)]
-        if roofs:
-            tris = np.concatenate(roofs)[:, :, :2]
-            polygons = shapely.polygons(tris)
-            polygons = polygons[shapely.area(polygons) > 1e-6]
-            if len(polygons):
-                footprint = _polygonal(shapely.union_all(shapely.make_valid(polygons)))
-                layers.append((BUILDING, footprint.simplify(OUTLINE_SIMPLIFY_M)))
-    return [(k, g) for k, g in layers if not g.is_empty], bodies
-
-
 def _polygonal(geometry):
     """Only the polygons of a geometry, as one (Multi)Polygon."""
     import shapely
@@ -461,231 +299,6 @@ def _parts(geometry) -> list:
         elif kind in ("MultiPolygon", "GeometryCollection"):
             stack.extend(reversed(list(shapely.get_parts(item))))
     return out
-
-
-def _feature_mesh(terrain, layers, bodies, *, row_m: float, water_depth_m: float) -> TerrainMesh:
-    import shapely
-
-    xs_rd, ys_rd = terrain.xs, terrain.ys
-    grid_m = float(terrain.grid_m)
-    # Local coordinates from the first grid node, so the numbers stay small,
-    # and every grid node rounded to the centimetre everything else meets on.
-    # The grid spacing is the bbox divided into whole squares, so it is a
-    # whole number of centimetres only by luck: 250 m at draft detail is 63
-    # squares of 3.968254 m. A grid square kept its exact corners while the
-    # faces beside it, noded on the centimetre grid, had theirs at 3.97, and
-    # every edge between the two was a crack (2,818 over Utrecht Vismarkt).
-    ox, oy = float(xs_rd[0]), float(ys_rd[0])
-    exact_xs = np.round(xs_rd - ox, 6)
-    exact_ys = np.round(ys_rd - oy, 6)
-    xs = _snap(exact_xs)
-    ys = _snap(exact_ys)
-    shift = np.array([ox, oy])
-    layers = [(k, shapely.transform(g, lambda c: c - shift)) for k, g in layers]
-    bodies = [(shapely.transform(g, lambda c: c - shift), level) for g, level in bodies]
-    frame = shapely.segmentize(
-        shapely.box(0.0, 0.0, float(xs[-1]), float(ys[-1])), grid_m * 1.0001
-    )
-    outer = shapely.difference(frame.buffer(4.0 * row_m, join_style="mitre"), frame)
-    station_m = 1.6 * grid_m
-    margin_m = 0.35 * grid_m
-
-    timings = {}
-    t = time.time()
-    parts = _regions(frame, layers, station_m=station_m)
-    timings["regions_s"] = round(time.time() - t, 1)
-    t = time.time()
-    parts, across = _cross_rungs(parts, frame, row_m=row_m, margin_m=margin_m)
-    timings["cross_rungs_s"] = round(time.time() - t, 1)
-
-    n = len(xs)
-    taken = np.zeros((n - 1, n - 1), dtype=bool)
-    cell_kind = np.zeros((n - 1, n - 1), dtype=np.int64)
-    faces = []  # (coords local (k, 2), part, kind, region index)
-    beds = []  # (2, 2) local segments along the bed of a ditch
-    t = time.time()
-    failed = 0
-    for index, (region, kind) in enumerate(parts):
-        before = taken.copy() if kind not in HIDDEN else None
-        try:
-            out, cells, inset, bed = _mesh_region(
-                region, kind, frame, outer, xs, ys, taken,
-                row_m=row_m, margin_m=margin_m, across=across.get(index, ()),
-            )
-        except Exception as exc:  # noqa: BLE001 - one region, not the terrain
-            # Its outline is shared with its neighbours, so it is meshed all
-            # the same, only without rows: grid and fill, like a hidden one.
-            LOG.debug("terrain: region %d meshed without rows: %s", index, exc)
-            failed += 1
-            if across.get(index) or before is None:
-                raise
-            # The squares the failed attempt claimed are free again.
-            taken[:] = before
-            out, cells, inset, bed = _mesh_region(
-                region, ROAD, frame, outer, xs, ys, taken,
-                row_m=row_m, margin_m=margin_m,
-            )
-            out = [(c, ROW if p == FILL else p) for c, p in out]
-        faces.extend((c, p, kind, index) for c, p in out)
-        if len(cells):
-            cell_kind[cells[:, 1], cells[:, 0]] = kind
-        beds.extend(bed)
-    timings["regions_meshed_s"] = round(time.time() - t, 1)
-    if failed:
-        LOG.info("terrain: %d regions meshed without rows", failed)
-
-    # Assemble: every corner of every face, then the grid squares, one vertex
-    # per position.
-    t = time.time()
-    core = np.argwhere(taken.T)  # (i, j) per core square
-    corner_lists = [c for c, _, _, _ in faces]
-    sizes = np.array([len(c) for c in corner_lists] + [4] * len(core), dtype=np.int64)
-    if len(core):
-        i, j = core[:, 0], core[:, 1]
-        grid_corners = np.stack(
-            [
-                np.column_stack([xs[i], ys[j]]),
-                np.column_stack([xs[i + 1], ys[j]]),
-                np.column_stack([xs[i + 1], ys[j + 1]]),
-                np.column_stack([xs[i], ys[j + 1]]),
-            ],
-            axis=1,
-        ).reshape(-1, 2)
-    else:
-        grid_corners = np.zeros((0, 2))
-    all_corners = np.vstack([np.vstack(corner_lists) if corner_lists else np.zeros((0, 2)), grid_corners])
-    keys = np.rint(all_corners * 1000.0).astype(np.int64)
-    unique, first, inverse = np.unique(keys, axis=0, return_index=True, return_inverse=True)
-    inverse = inverse.ravel()
-    local_xy = all_corners[first]
-    face_kind = np.array([k for _, _, k, _ in faces], dtype=np.int64)
-    face_part = np.array([p for _, p, _, _ in faces], dtype=np.int64)
-    if len(core):
-        face_kind = np.concatenate([face_kind, cell_kind[core[:, 1], core[:, 0]]])
-        face_part = np.concatenate([face_part, np.full(len(core), CORE)])
-    loops = inverse.astype(np.int64)
-    timings["assemble_s"] = round(time.time() - t, 1)
-
-    # Drop faces that collapsed onto a repeated vertex, and the vertices
-    # nothing uses any more.
-    keep_face = _distinct_corners(loops, sizes)
-    if not keep_face.all():
-        loops = loops[np.repeat(keep_face, sizes)]
-        sizes = sizes[keep_face]
-        face_kind = face_kind[keep_face]
-        face_part = face_part[keep_face]
-    used = np.unique(loops)
-    if len(used) < len(local_xy):
-        remap = np.full(len(local_xy), -1, dtype=np.int64)
-        remap[used] = np.arange(len(used))
-        loops = remap[loops]
-        local_xy = local_xy[used]
-        unique = unique[used]
-
-    xy = local_xy + shift
-    # A grid node takes the height of the node itself, read where it really
-    # is rather than at the centimetre it was rounded to.
-    column = _node_index(local_xy[:, 0], xs)
-    row = _node_index(local_xy[:, 1], ys)
-    on_grid = (column >= 0) & (row >= 0)
-    at = xy.copy()
-    at[on_grid, 0] = exact_xs[column[on_grid]] + ox
-    at[on_grid, 1] = exact_ys[row[on_grid]] + oy
-    heights = np.asarray(terrain.sample(at[:, 0], at[:, 1]), dtype=np.float64)
-    # Off the grid nodes, read the survey itself: a vertex on an outline or in
-    # a row sits on the bank or the edge it follows, and the grid between its
-    # nodes is a blur of exactly that.
-    off_grid = ~on_grid
-    surveyed = _survey_heights(terrain, xy[off_grid])
-    if surveyed is not None:
-        heights[off_grid] = np.where(np.isfinite(surveyed), surveyed, heights[off_grid])
-    heights = _water_heights(
-        heights, loops, sizes, face_kind, xy, bodies, shift, water_depth_m
-    )
-    vertices = np.column_stack([xy, heights])
-
-    sizes, loops = _orient(vertices, sizes, loops, face_part, face_kind, terrain)
-    edges, edge_on, vertex_on = _outline_edges(
-        loops, sizes, face_kind, face_part, len(vertices), beds, unique, shift
-    )
-    quads = int((sizes == 4).sum())
-    stats = {
-        "faces": int(len(sizes)),
-        "quad_share": round(quads / max(len(sizes), 1), 3),
-        "regions": {KIND_NAMES[k]: int(sum(1 for _, kk in parts if kk == k)) for k in KIND_NAMES},
-        "faces_by_part": {PART_NAMES[k]: int((face_part == k).sum()) for k in PART_NAMES},
-        "quad_share_by_part": {
-            PART_NAMES[k]: round(float((sizes[face_part == k] == 4).mean()), 3)
-            for k in PART_NAMES if (face_part == k).any()
-        },
-        "cross_rungs": int(sum(len(v) for v in across.values())),
-        "outline_edges": {
-            name: int(((edge_on & bit) > 0).sum()) for bit, name in FEATURE_NAMES.items()
-        },
-        **timings,
-    }
-    return TerrainMesh(
-        vertices=vertices,
-        measured_z=heights.copy(),
-        face_sizes=sizes.astype(np.int32),
-        face_loops=loops.astype(np.int64),
-        face_kind=face_kind.astype(np.int8),
-        face_part=face_part.astype(np.int8),
-        vertex_on=vertex_on,
-        edges=edges,
-        edge_on=edge_on,
-        grid_m=grid_m,
-        stats=stats,
-    )
-
-
-def _node_index(values: np.ndarray, nodes: np.ndarray, tol: float = 1e-6) -> np.ndarray:
-    """Per value, the index of the grid line it lies on, or -1."""
-    values = np.asarray(values, dtype=np.float64)
-    i = np.clip(np.searchsorted(nodes, values), 1, len(nodes) - 1)
-    i = np.where(np.abs(nodes[i - 1] - values) <= np.abs(nodes[i] - values), i - 1, i)
-    return np.where(np.abs(nodes[i] - values) < tol, i, -1)
-
-
-def _survey_heights(terrain, xy: np.ndarray, half_m: float = 0.75):
-    """The mean of the surveyed pixels within `half_m` of each point.
-
-    NaN where none of them was measured -- under a building, over water --
-    and None when the survey raster is not to hand.
-    """
-    from pathlib import Path
-
-    path = getattr(terrain, "geotiff_path", None)
-    if path is None or not Path(path).is_file() or not len(xy):
-        return None
-    import rasterio
-
-    from .elevation import MAX_PLAUSIBLE_NAP, MIN_PLAUSIBLE_NAP, NODATA_CUTOFF
-
-    with rasterio.open(path) as dataset:
-        raw = dataset.read(1).astype(np.float64)
-        left, bottom, right, top = dataset.bounds
-    rows, cols = raw.shape
-    valid = (
-        np.isfinite(raw) & (raw < NODATA_CUTOFF)
-        & (raw > MIN_PLAUSIBLE_NAP) & (raw < MAX_PLAUSIBLE_NAP)
-    )
-    values = np.where(valid, raw, 0.0)
-    total = np.zeros((rows + 1, cols + 1))
-    count = np.zeros((rows + 1, cols + 1))
-    total[1:, 1:] = values.cumsum(axis=0).cumsum(axis=1)
-    count[1:, 1:] = valid.astype(np.float64).cumsum(axis=0).cumsum(axis=1)
-    size_x = (right - left) / cols
-    size_y = (top - bottom) / rows
-    c0 = np.clip(np.ceil((xy[:, 0] - half_m - left) / size_x - 0.5), 0, cols).astype(np.int64)
-    c1 = np.clip(np.floor((xy[:, 0] + half_m - left) / size_x - 0.5) + 1, 0, cols).astype(np.int64)
-    r0 = np.clip(np.ceil((top - (xy[:, 1] + half_m)) / size_y - 0.5), 0, rows).astype(np.int64)
-    r1 = np.clip(np.floor((top - (xy[:, 1] - half_m)) / size_y - 0.5) + 1, 0, rows).astype(np.int64)
-    c1 = np.maximum(c1, c0)
-    r1 = np.maximum(r1, r0)
-    s = total[r1, c1] - total[r0, c1] - total[r1, c0] + total[r0, c0]
-    n = count[r1, c1] - count[r0, c1] - count[r1, c0] + count[r0, c0]
-    return np.where(n > 0, s / np.maximum(n, 1.0), np.nan)
 
 
 def _distinct_corners(loops: np.ndarray, sizes: np.ndarray) -> np.ndarray:
@@ -1891,80 +1504,14 @@ def _orient(vertices, sizes, loops, face_part, face_kind, terrain):
     return sizes, loops
 
 
-def _outline_edges(loops, sizes, face_kind, face_part, vertex_count, beds, keys, shift):
-    """The edges along outlines, rows and beds, and the vertices on them."""
-    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
-    face_of_loop = np.repeat(np.arange(len(sizes)), sizes)
-    following = np.arange(len(loops)) + 1
-    ends = starts + sizes
-    following[ends - 1] = starts
-    a = loops
-    b = loops[following]
-    pair = np.sort(np.column_stack([a, b]), axis=1)
-    unique, inverse = np.unique(pair, axis=0, return_inverse=True)
-    inverse = inverse.ravel()
-    order = np.argsort(inverse, kind="stable")
-    counts = np.bincount(inverse, minlength=len(unique))
-    first_face = np.full(len(unique), -1, dtype=np.int64)
-    second_face = np.full(len(unique), -1, dtype=np.int64)
-    position = np.concatenate([[0], np.cumsum(counts)[:-1]])
-    first_face[:] = face_of_loop[order[position]]
-    two = counts >= 2
-    second_face[two] = face_of_loop[order[position[two] + 1]]
-
-    bits = np.zeros(len(unique), dtype=np.int32)
-    k1 = face_kind[first_face]
-    k2 = np.where(two, face_kind[np.maximum(second_face, 0)], -1)
-    p1 = face_part[first_face]
-    p2 = np.where(two, face_part[np.maximum(second_face, 0)], -1)
-    differ = two & (k1 != k2)
-    for kind, bit in ((WATER, WATERLINE), (ROAD, ROAD_EDGE), (BUILDING, BUILDING_EDGE)):
-        bits |= np.where(differ & ((k1 == kind) | (k2 == kind)), bit, 0).astype(np.int32)
-    # The inner edge of a row: a row face beside the fill or the grid of the
-    # same region kind.
-    row_inner = two & (k1 == k2) & (
-        ((p1 == ROW) & (p2 != ROW)) | ((p2 == ROW) & (p1 != ROW))
-    )
-    bits |= np.where(row_inner, ROW_EDGE, 0).astype(np.int32)
-    bits |= np.where(row_inner & (k1 == WATER), BED, 0).astype(np.int32)
-    if beds:
-        index = {tuple(k): i for i, k in enumerate(keys)}
-        lookup = {tuple(e): i for i, e in enumerate(unique)}
-        for segment in beds:
-            ka = tuple(np.rint(np.asarray(segment[0]) * 1000.0).astype(np.int64))
-            kb = tuple(np.rint(np.asarray(segment[1]) * 1000.0).astype(np.int64))
-            if ka in index and kb in index:
-                e = tuple(sorted((index[ka], index[kb])))
-                if e in lookup:
-                    bits[lookup[e]] |= BED
-    tagged = bits > 0
-    edges = unique[tagged]
-    edge_on = bits[tagged]
-    vertex_on = np.zeros(vertex_count, dtype=np.int32)
-    np.bitwise_or.at(vertex_on, edges[:, 0], edge_on)
-    np.bitwise_or.at(vertex_on, edges[:, 1], edge_on)
-    return edges.astype(np.int64), edge_on.astype(np.int32), vertex_on
-
-
 __all__ = [
-    "BED",
     "BUILDING",
-    "BUILDING_EDGE",
     "CORE",
-    "FEATURE_NAMES",
     "FILL",
-    "KIND_NAMES",
     "LAND",
-    "PART_NAMES",
     "ROAD",
-    "ROAD_EDGE",
     "ROW",
-    "ROW_EDGE",
-    "SOURCES",
     "TerrainMesh",
     "TriangleLocator",
     "WATER",
-    "WATERLINE",
-    "build_terrain_mesh",
-    "grid_mesh",
 ]

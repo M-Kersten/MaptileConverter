@@ -1,4 +1,4 @@
-"""The layered style's terrain as quads, the way the modellers lay theirs out.
+"""The ground as quads, the way the modellers lay theirs out.
 
 What the modellers asked for, looking at the triangulated terrain:
 
@@ -14,8 +14,7 @@ What the modellers asked for, looking at the triangulated terrain:
   rises left patches far denser than the ground there needs, and a mix of
   sizes is hard to edit. They divide the model themselves.
 
-So the ground is meshed region by region with the survey style's machinery
-(`terrain_mesh`): a row of quads along every outline, rungs straight across
+So the ground is meshed region by region (`terrain_mesh`): a row of quads along every outline, rungs straight across
 anything too narrow for two rows -- a road up to `PAVED_ROW_M` across is one
 ladder of quads -- and one grid of `NEAR_CELL_M` squares inside, the same
 everywhere. The grid is turned to the way the streets run (`_grid_angle`), so

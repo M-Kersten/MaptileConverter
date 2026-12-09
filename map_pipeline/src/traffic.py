@@ -811,8 +811,6 @@ def road_index(network=None, osm=None) -> RoadIndex:
     ]
     sections: dict[int, np.ndarray] = {}
     for line in getattr(network, "lines", None) or []:
-        if getattr(line, "kind", "") == "skeleton":
-            continue
         sections[int(line.section_id)] = np.asarray(line.points, dtype=np.float64)
         lines.append(sections[int(line.section_id)])
     return RoadIndex(lines, sections)

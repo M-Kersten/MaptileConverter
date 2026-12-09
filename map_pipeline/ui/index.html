@@ -827,11 +827,6 @@
     </section>
 
     <div class="bar listonly">
-      <div class="seg" role="radiogroup" aria-label="Filter op stijl" id="modelStyleFilter">
-        <label><input type="radio" name="modelStyle" value="all" checked><span>Alle</span></label>
-        <label><input type="radio" name="modelStyle" value="layered"><span>Gelaagd</span></label>
-        <label><input type="radio" name="modelStyle" value="survey"><span>Inmeting</span></label>
-      </div>
       <span class="muted small">Nieuwste eerst</span>
     </div>
 
@@ -992,12 +987,6 @@
 
     <span class="overline" style="margin-top:8px">Uitvoer</span>
     <div class="optrow">
-      <input type="checkbox" class="switch" id="preview" checked>
-      <label for="preview">Voorbeeldbeelden renderen</label>
-      <span class="help" tabindex="0" role="button" aria-label="Over voorbeeldbeelden"
-        data-tip="Rendert aan het eind een paar beelden van het model, zodat je ziet wat je kreeg zonder iets te openen. Ze verschijnen ook als plaatje bij het model in je overzicht. Kost aan het eind wat extra tijd.">?</span>
-    </div>
-    <div class="optrow">
       <input type="checkbox" class="switch" id="collision">
       <label for="collision">Collision shapes voor fysica</label>
       <span class="help" tabindex="0" role="button" aria-label="Over collision shapes"
@@ -1047,11 +1036,11 @@
       <div id="goalField">
         <div class="flabel" data-explains="goal">Doel
           <span class="help" tabindex="0" role="button" aria-label="Over het doel"
-            data-tip="Zet in één keer alles goed voor waar het model heen gaat. <b>Unity-level</b>: gelaagd, standaard detail, collision shapes aan, alle lagen behalve straatfoto's. <b>Blender-render</b>: gelaagd, hoog detail, voorbeeldbeelden en alle lagen met straatfoto's. <b>Snel verkennen</b>: conceptdetail met alleen grond, gebouwen, bomen, water en bodembedekking. Verander je daarna iets, dan staat hier <b>Aangepast</b>.">?</span>
+            data-tip="Zet in één keer alles goed voor waar het model heen gaat. <b>Unity-level</b>: standaard detail, collision shapes aan, alle lagen behalve straatfoto's. <b>Blender-render</b>: hoog detail en alle lagen met straatfoto's. <b>Snel verkennen</b>: conceptdetail met alleen grond, gebouwen, bomen, water en bodembedekking. Verander je daarna iets, dan staat hier <b>Aangepast</b>.">?</span>
         </div>
         <div class="seg" role="radiogroup" aria-label="Doel" id="goal">
-          <label title="Gelaagd, standaard detail, collision shapes aan, alle lagen behalve straatfoto's"><input type="radio" name="goal" value="unity"><span>Unity<span class="wide">-level</span></span></label>
-          <label title="Gelaagd, hoog detail, voorbeeldbeelden, alle lagen met straatfoto's"><input type="radio" name="goal" value="blender"><span>Blender<span class="wide">-render</span></span></label>
+          <label title="Standaard detail, collision shapes aan, alle lagen behalve straatfoto's"><input type="radio" name="goal" value="unity"><span>Unity<span class="wide">-level</span></span></label>
+          <label title="Hoog detail, alle lagen met straatfoto's"><input type="radio" name="goal" value="blender"><span>Blender<span class="wide">-render</span></span></label>
           <label title="Conceptdetail, alleen grond, gebouwen, bomen, water en bodembedekking"><input type="radio" name="goal" value="quick"><span>Snel<span class="wide"> verkennen</span></span></label>
           <label id="goalCustom" hidden title="Je hebt iets veranderd. Kies een doel om alles weer op één lijn te zetten."><input type="radio" name="goal" value="custom" disabled><span>Aangepast</span></label>
         </div>
@@ -1072,26 +1061,6 @@
       </div>
     </div>
     <div class="barrow" id="fineRow" role="group" aria-label="Fijnafstemming">
-      <div>
-        <div class="flabel" data-explains="style">Stijl
-          <span class="help" tabindex="0" role="button" aria-label="Over de stijl"
-            data-tip="Hoe de grond gemaakt wordt. <b>Gelaagd</b> is hoe onze modelleurs een gebied met de hand bouwen: een grof terrein met de wegen, stoepen en gazons als losse objecten erop, elk apart te selecteren en te materialiseren. Stoepen krijgen stoepranden (Blender 5); water ligt vlak in uitgegraven sloten en havens, met kades, steigers en leuningen. <b>Inmeting</b> houdt de grond zoals gemeten, met watervlakken en de wegen als eigen meshes.">?</span>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="Stijl" id="style">
-          <label><input type="radio" name="style" value="layered" checked><span>Gelaagd</span></label>
-          <label><input type="radio" name="style" value="survey"><span>Inmeting</span></label>
-        </div>
-      </div>
-      <div id="mesherField">
-        <div class="flabel" data-explains="mesher">Grondindeling
-          <span class="help" tabindex="0" role="button" aria-label="Over de grondindeling"
-            data-tip="Hoe de gelaagde grond in vlakken wordt verdeeld. <b>Raster</b>: rijen langs elke rand en één raster van vierkanten overal, gedraaid naar de straten. <b>Ribbenkast</b>: zoals het 3D-team het tekent, zonder raster: ribben dwars over wat smal is, grote vlakken gedraaid naar elke ruimte in wat breed is, en driehoeken alleen aan de randen. Ongeveer de helft van de vlakken.">?</span>
-        </div>
-        <div class="seg" role="radiogroup" aria-label="Grondindeling" id="mesher">
-          <label><input type="radio" name="mesher" value="quads" checked><span>Raster</span></label>
-          <label><input type="radio" name="mesher" value="ribcage"><span>Ribbenkast</span></label>
-        </div>
-      </div>
       <div>
         <div class="flabel" data-explains="detail">Detail
           <span class="help" tabindex="0" role="button" aria-label="Over het detail"
@@ -1274,7 +1243,7 @@
   <div class="dbody next">
     <p>Kies een vierkant ergens in Nederland. Dit haalt de officiële open data ervoor op, de gebouwen, de hoogte van de grond, de wegen en de luchtfoto, en bouwt er een <b>model.blend</b> van om te bewerken en een <b>model.fbx</b> voor Unity. Alles komt op ware grootte in meters, op zijn echte hoogte boven NAP.</p>
     <p>Een map <code>output/&lt;naam&gt;/</code> met: <code>model.blend</code>, het model voor Blender, elke laag een eigen collectie en één object per gebouw en boom; <code>model.fbx</code>, hetzelfde model voor Unity; <code>maptile_tools.py</code>, Blender-gereedschap dat de grond onder de wegen houdt als je ze bewerkt; <code>aerial.png</code> en de gevelbeelden; <code>metadata.json</code>, waar het in de wereld ligt; en <code>ATTRIBUTION.txt</code>, de bronvermelding. Houd die bij het model als je het doorgeeft.</p>
-    <p><b>Blender:</b> open <code>model.blend</code>. Installeer <code>maptile_tools.py</code> eenmalig als add-on (Edit &rarr; Preferences &rarr; Add-ons &rarr; Install from Disk); het tabblad <i>Maptile</i> staat dan in de zijbalk (N). In de gelaagde stijl volgen wegen, stoepen en gazons het terrein vanzelf, en is de stoeprand van elke stoep zijn <i>CurbGenerator</i>-modifier. Gebruik Blender 5 voor de stoepranden. In de inmetingsstijl druk je na het verplaatsen van een weg op <i>Fit terrain under roads</i>.</p>
+    <p><b>Blender:</b> open <code>model.blend</code>. Installeer <code>maptile_tools.py</code> eenmalig als add-on (Edit &rarr; Preferences &rarr; Add-ons &rarr; Install from Disk); het tabblad <i>Maptile</i> staat dan in de zijbalk (N). Wegen, stoepen en gazons zijn stukken van het terrein en volgen het vanzelf, en de stoeprand van elke stoep is zijn <i>CurbGenerator</i>-modifier. Gebruik Blender 5 voor de stoepranden.</p>
     <p><b>In de browser:</b> elk gebouwd model opent hier ook in 3D, met <i>In 3D</i> op zijn kaart onder Modellen. Klik op een gebouw, boom of weg en je ziet wat het is en waar het ligt, in RD en NAP. Zet lagen uit om te zien wat eronder ligt. Bewaar je het model in Blender na een bewerking, dan toont de 3D-weergave de nieuwe versie zodra je hem opnieuw opent.</p>
     <p><b>Unity:</b> installeer eenmalig het <a href="/api/unity-package.zip" download>TerreinLab Unity-package</a>: pak het uit, en kies in Unity <i>Window &rarr; Package Manager &rarr; + &rarr; Add package from disk</i> en daarin <code>package.json</code>. Daarna importeert elk model zichzelf goed, met de BAG-gegevens op elk gebouw. Sleep de map naar Assets, zonder <code>model.blend</code>: staat Blender op die computer, dan leest Unity dat bestand ook en komt het model dubbel binnen. Zonder package zet je op de FBX <i>Scale Factor</i> op 1, laat je <i>Convert Units</i> aan en vink je <i>Bake Axis Conversion</i> aan, zodat niets gedraaid binnenkomt.</p>
     <p>Het midden van het vierkant is de oorsprong, dus het model ligt om 0,0 heen. Hoogte is gemeten vanaf NAP, net als op elke Nederlandse kaart.</p>
@@ -1315,8 +1284,7 @@
 --------------------------------------------------------------------------- */
 const TOP_X = -285401.92, TOP_Y = 903401.92, TILE = 256;
 const TILE_URL = "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:28992";
-// The same photo as one picture of any rectangle, for the cards of models
-// that have no rendered preview.
+// The same photo as one picture of any rectangle, for the cards of models.
 const WMS_URL = "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0";
 const MIN_Z = 6, MAX_Z = 16;
 
@@ -2243,29 +2211,16 @@ const DETAIL_PLAIN = {
 };
 const DETAIL_NAME = { draft: "Concept", standard: "Standaard", high: "Hoog" };
 
-/* What each style does to the sources. Must match STYLE_PRESETS and
-   STYLE_LOCKED in src/config.py: "locked" sources cannot be used in the
-   style at all, "unticked" ones start off and may be turned on. */
-const STYLE = {
-  layered: { locked: [], unticked: [] },
-  survey:  { locked: [], unticked: [] }
-};
-const STYLE_PLAIN = {
-  layered: "Grof terrein met wegen, stoepen en gazons als losse objecten erop, zoals onze modelleurs bouwen.",
-  survey: "De grond zoals gemeten, met de wegen als eigen meshes en watervlakken."
-};
-const STYLE_NAME = { layered: "Gelaagd", survey: "Inmeting" };
-
 /* Goals: where the model is going, as one choice that sets the rest. A goal
    is never stored as a mode: the page asks which goal the settings on screen
    match, and when none does that is "Aangepast". So it cannot drift from what
-   will be built. A key left out (Snel verkennen has no style) is free. */
+   will be built. */
 const GOALS = {
-  unity:   { name: "Unity-level", style: "layered", detail: "standard", collision: true, preview: false,
+  unity:   { name: "Unity-level", detail: "standard", collision: true,
              sources: { except: ["mapillary"] } },
-  blender: { name: "Blender-render", style: "layered", detail: "high", collision: false, preview: true,
+  blender: { name: "Blender-render", detail: "high", collision: false,
              sources: { except: [] } },
-  quick:   { name: "Snel verkennen", detail: "draft", collision: false, preview: false,
+  quick:   { name: "Snel verkennen", detail: "draft", collision: false,
              sources: { only: ["trees", "water", "land_cover"] } }
 };
 const GOAL_KEY = "terreinlab.goal";
@@ -2305,11 +2260,7 @@ const setRadio = (name, value) => {
   const box = document.querySelector(`input[name="${name}"][value="${value}"]`);
   if (box) box.checked = true;
 };
-function styleValue() { return radioValue("style") || "layered"; }
-function mesherValue() { return radioValue("mesher") || "quads"; }
-const MESHER_NAME = { quads: "Raster", ribcage: "Ribbenkast" };
 function detailValue() { return radioValue("detail") || "standard"; }
-function currentStyle() { return STYLE[styleValue()] || STYLE.layered; }
 
 function quality() {
   const side = sel.size;
@@ -2317,23 +2268,15 @@ function quality() {
   // A multiple of 4 px: the mosaic splits the photo into tiles and whole
   // numbers keep every tile boundary on an exact pixel.
   const sizePx = Math.max(256, Math.round(side / (d.aerial_cm / 100) / 4) * 4);
-  const perSide = Math.ceil(side / d.grid_m) + 1;
-  return {
-    detail: detailValue(), cm: d.aerial_cm, grid: d.grid_m, sizePx,
-    facadePx: d.facade_px, vertices: perSide * perSide
-  };
+  return { detail: detailValue(), cm: d.aerial_cm, sizePx, facadePx: d.facade_px };
 }
 
 function updateQuality() {
   const q = quality();
-  const layered = styleValue() === "layered";
   $("choiceNote").textContent =
-    `Foto ${q.cm} cm/px (${q.sizePx} px) · ` +
-    (layered ? "grond binnen 0,5 m van de inmeting" : `grond elke ${q.grid} m`) +
+    `Foto ${q.cm} cm/px (${q.sizePx} px) · grond binnen 0,5 m van de inmeting` +
     ` · gevels ${q.facadePx} px`;
-  $("choiceNote").title =
-    `${STYLE_NAME[styleValue()]}: ${STYLE_PLAIN[styleValue()] || ""}\n` +
-    `${DETAIL_NAME[q.detail]}: ${DETAIL_PLAIN[q.detail] || ""}`;
+  $("choiceNote").title = `${DETAIL_NAME[q.detail]}: ${DETAIL_PLAIN[q.detail] || ""}`;
   const notes = [];
   // Only when the model goes to Unity, or nobody has said where it goes. The
   // TerreinLab package raises Max Size itself, so with it that half is moot.
@@ -2345,8 +2288,6 @@ function updateQuality() {
     else if (q.sizePx > 2048 && !setupState().unity)
       notes.push(`${ask}Zonder het TerreinLab-package: zet in Unity Max Size op de luchtfoto hoger dan 2048 px, anders verkleint Unity hem.`);
   }
-  if (!layered && q.vertices > 1.5e6)
-    notes.push(`Dat is ${(q.vertices / 1e6).toFixed(1).replace(".", ",")} miljoen grondpunten. Het opent, maar reken op een trage import.`);
   $("qualityNote").textContent = notes.join(" ");
 }
 
@@ -2354,26 +2295,6 @@ for (const box of document.querySelectorAll('input[name="detail"]')) {
   box.addEventListener("change", () => { updateQuality(); refreshEstimate(); });
 }
 $("name").addEventListener("input", () => { updateAreaPlain(); render(); });
-
-/* Switching style: a source the style starts without is turned off, once,
-   and on again on the way back unless the user has touched it since. */
-const styleUnticked = new Set();
-function applyStyle() {
-  const style = currentStyle();
-  for (const id of styleUnticked) sourceOff.delete(id);
-  styleUnticked.clear();
-  for (const id of style.unticked) {
-    if (!sourceOff.has(id)) { sourceOff.add(id); styleUnticked.add(id); }
-  }
-  // The ground layout is a choice for the layered ground only.
-  $("mesherField").hidden = styleValue() !== "layered";
-  updateQuality();
-  renderSources();
-  refreshEstimate();
-}
-for (const box of document.querySelectorAll('input[name="style"]')) {
-  box.addEventListener("change", applyStyle);
-}
 
 /* ---------- goal ---------- */
 function goalSources(g) {
@@ -2383,14 +2304,11 @@ function goalSources(g) {
 }
 
 function goalMatches(g) {
-  if (g.style && styleValue() !== g.style) return false;
   if (g.detail && detailValue() !== g.detail) return false;
   if ("collision" in g && $("collision").checked !== g.collision) return false;
-  if ("preview" in g && $("preview").checked !== g.preview) return false;
   // Until the server has listed the layers, judge on the rest.
   const want = new Set(goalSources(g));
-  return sourceList.filter(s => !s.required && !lockedByStyle(s.id))
-                   .every(s => sourceOn(s) === want.has(s.id));
+  return sourceList.filter(s => !s.required).every(s => sourceOn(s) === want.has(s.id));
 }
 
 function currentGoal() {
@@ -2408,7 +2326,6 @@ function showGoal() {
 let pendingGoal = null;
 
 function setGoalSources(g) {
-  styleUnticked.clear();
   sourceOff.clear();
   const want = new Set(goalSources(g));
   for (const s of sourceList) {
@@ -2420,14 +2337,11 @@ function setGoalSources(g) {
 function applyGoal(key, { remember = true } = {}) {
   const g = GOALS[key];
   if (!g) return;
-  if (g.style) setRadio("style", g.style);
   if (g.detail) setRadio("detail", g.detail);
   if ("collision" in g) $("collision").checked = g.collision;
-  if ("preview" in g) $("preview").checked = g.preview;
-  // The layers as the goal wants them, not as the style would start them.
+  // The layers as the goal wants them.
   setGoalSources(g);
   pendingGoal = sourceList.length ? null : key;
-  $("mesherField").hidden = styleValue() !== "layered";
   if (remember) { try { localStorage.setItem(GOAL_KEY, key); } catch { /* private window */ } }
   renderSources();
   refreshEstimate();
@@ -2460,7 +2374,6 @@ function settingsForEstimate() {
   return new URLSearchParams({
     xmin: b.xmin, ymin: b.ymin, xmax: b.xmax, ymax: b.ymax,
     size_px: q.sizePx,
-    preview: $("preview").checked,
     // Sent per source so the estimate matches what will actually run.
     trees: chosen.has("trees"), water: chosen.has("water"),
     land_cover: chosen.has("land_cover"), furniture: chosen.has("furniture"),
@@ -2477,7 +2390,7 @@ function updateBuildSummary() {
   const optional = sourceList.filter(s => !s.required);
   const on = optional.filter(sourceOn).length;
   $("buildSummary").textContent =
-    `${on} van ${optional.length} lagen · voorbeeldbeelden ${$("preview").checked ? "aan" : "uit"}` +
+    `${on} van ${optional.length} lagen` +
     ($("collision").checked ? " · collision shapes" : "");
   showGoal();
 }
@@ -2502,15 +2415,12 @@ function refreshEstimate() {
   }, 200);
 }
 
-$("preview").addEventListener("change", refreshEstimate);
 $("collision").addEventListener("change", updateBuildSummary);
 
 /* ---------------------------------------------------------------------------
    Modellen: the areas on disk, newest first, as cards.
 --------------------------------------------------------------------------- */
 let areas = [];
-
-function areaStyle(a) { return (a.settings && a.settings.style) || null; }
 
 /* When a model was built, short: "3 dec, 13:26", or on a card just "3 dec"
    (with the year when it was another one). */
@@ -2533,9 +2443,7 @@ function cardChecks(v) {
 
 function areaMeta(a, { when = true } = {}) {
   const parts = [];
-  const style = areaStyle(a), detail = a.settings && a.settings.detail;
-  if (style) parts.push(STYLE_NAME[style] || style);
-  if (style === "layered" && a.settings.mesher === "ribcage") parts.push(MESHER_NAME.ribcage);
+  const detail = a.settings && a.settings.detail;
   if (detail) parts.push(DETAIL_NAME[detail] || detail);
   const size = a.metadata && a.metadata.size_m;
   if (size) parts.push(`${Math.round(size)} m`);
@@ -2545,15 +2453,9 @@ function areaMeta(a, { when = true } = {}) {
   return parts.map(p => p.replace(/ /g, " ")).join(" · ");
 }
 
+/* The card's picture: the aerial photo of the very square that was built, a
+   16:9 band through its middle, at the card's own size. */
 function areaShot(a) {
-  const shots = a.previews || [];
-  const best = shots.find(p => /oblique/.test(p.name)) || shots[0];
-  return best ? best.url : aerialShot(a);
-}
-
-/* Without a rendered preview: the aerial photo of the very square that was
-   built, a 16:9 band through its middle, at the card's own size. */
-function aerialShot(a) {
   const b = a.metadata && a.metadata.bbox_rd;
   if (!Array.isArray(b) || b.length !== 4) return null;
   const [x0, y0, x1, y1] = b, mid = (y0 + y1) / 2, half = (x1 - x0) * 9 / 32;
@@ -2564,7 +2466,6 @@ function aerialShot(a) {
   });
   return `${WMS_URL}?${q}`;
 }
-const isAerial = a => !(a.previews || []).length && !!aerialShot(a);
 
 /* A picture that cannot be fetched (no internet for the aerial) becomes the
    plain "no picture" tile instead of a broken image. */
@@ -2609,10 +2510,8 @@ async function loadAreas() {
 
 function renderAreas() {
   const term = $("modelFilter").value.trim().toLowerCase();
-  const style = radioValue("modelStyle") || "all";
   const shown = areas.filter(a =>
-    (!term || a.name.toLowerCase().includes(term) || (a.title || "").toLowerCase().includes(term)) &&
-    (style === "all" || areaStyle(a) === style));
+    !term || a.name.toLowerCase().includes(term) || (a.title || "").toLowerCase().includes(term));
 
   const building = job ? 1 : 0;
   $("modelsCount").textContent =
@@ -2623,7 +2522,7 @@ function renderAreas() {
 
   const grid = $("modelGrid");
   grid.innerHTML = "";
-  $("modelsCredit").hidden = !shown.some(isAerial);
+  $("modelsCredit").hidden = !shown.some(areaShot);
   for (const a of shown) {
     const li = document.createElement("li");
     li.className = "card";
@@ -2666,9 +2565,6 @@ function renderAreas() {
 }
 
 $("modelFilter").addEventListener("input", renderAreas);
-for (const box of document.querySelectorAll('input[name="modelStyle"]')) {
-  box.addEventListener("change", renderAreas);
-}
 
 /* ---------------------------------------------------------------------------
    Een gebied, at #gebied/<name>: the model of one place, how to open it, and
@@ -2696,19 +2592,16 @@ function whenText(iso) {
                                      hour: "2-digit", minute: "2-digit" });
 }
 
-/* What a build was asked for, in a line: style, detail, layers, extras. */
+/* What a build was asked for, in a line: goal, detail, layers, extras. */
 function settingsLine(s) {
   if (!s) return "";
   const parts = [];
   if (GOALS[s.goal]) parts.push(GOALS[s.goal].name);
-  if (s.style) parts.push(STYLE_NAME[s.style] || s.style);
-  if (s.style === "layered" && s.mesher === "ribcage") parts.push(MESHER_NAME.ribcage);
   if (s.detail) parts.push(DETAIL_NAME[s.detail] || s.detail);
   const optional = sourceList.filter(x => !x.required);
   if (Array.isArray(s.sources) && optional.length)
     parts.push(`${optional.filter(x => s.sources.includes(x.id)).length} van ${optional.length} lagen`);
   if (s.collision) parts.push("collision");
-  if (s.preview === false) parts.push("geen voorbeeldbeelden");
   return parts.join(" · ");
 }
 
@@ -2947,18 +2840,13 @@ function rebuild(a) {
   $("q").value = a.title || "";
   loadOwnPhotos();
   const s = a.settings || {};
-  setRadio("mesher", s.mesher || "quads");
-  if (s.style) setRadio("style", s.style);
   if (s.detail) setRadio("detail", s.detail);
-  applyStyle();
   if (typeof s.collision === "boolean") $("collision").checked = s.collision;
-  if (typeof s.preview === "boolean") $("preview").checked = s.preview;
   if (s.photo_textures) mlyTextures = s.photo_textures === "all";
   pendingGoal = null;
   if (Array.isArray(s.sources)) {
-    // The layers as they were, not as the style would start them.
+    // The layers as they were.
     sourceOff.clear();
-    styleUnticked.clear();
     for (const src of sourceList) {
       sourcesSeen.add(src.id);
       if (!src.required && !s.sources.includes(src.id)) sourceOff.add(src.id);
@@ -3005,17 +2893,9 @@ $("deleteModel").onclick = async () => {
   showModels();
 };
 
-/* Previews and street photos, under the hand-off; every file, folded away. */
+/* Street photos, under the hand-off; every file, folded away. */
 function renderExtras(area) {
   const parts = [];
-  if (area.previews && area.previews.length) {
-    parts.push(`<h2>Voorbeeldbeelden</h2><div class="shots">`);
-    for (const p of area.previews) {
-      parts.push(`<a href="${p.url}" target="_blank" title="${escapeHtml(p.name)}">
-        <img src="${p.url}?t=${encodeURIComponent(area.built || "")}" alt="${escapeHtml(p.name)}" loading="lazy"></a>`);
-    }
-    parts.push(`</div>`);
-  }
   const sp = area.metadata && area.metadata.street_photos;
   if (sp || (area.photo_checks && area.photo_checks.length)) {
     const lines = [];
@@ -3172,13 +3052,10 @@ $("run").onclick = async () => {
   const payload = {
     name,
     bbox: bbox(),
-    // Everything else follows from these. See DETAIL_PRESETS and
-    // STYLE_PRESETS in src/config.py.
-    style: styleValue(),
+    // Everything else follows from these. See DETAIL_PRESETS in
+    // src/config.py.
     detail: detailValue(),
-    ...(styleValue() === "layered" ? { mesher: mesherValue() } : {}),
     sources: selectedSources(),
-    preview: $("preview").checked,
     collision: $("collision").checked,
     // Whose photos may become wall textures: Mapillary's only when asked.
     photo_textures: mlyTextures ? "all" : "off",
@@ -3210,7 +3087,7 @@ $("run").onclick = async () => {
     return;
   }
   setStatus("run", "bezig");
-  showRunCard(payload.title || prettyName(name), `${STYLE_NAME[payload.style]} · ${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
+  showRunCard(payload.title || prettyName(name), `${DETAIL_NAME[payload.detail]} · ${Math.round(sel.size)} m`);
   showProgress({ status: "starting", elapsed: 0, fraction: 0, total_steps: 0 });
   showModels();
   follow(data.id, name);
@@ -3349,7 +3226,7 @@ async function resumeRunning() {
   if (current) {
     if (job === current.id) return;
     setStatus("run", current.status === "queued" ? "in de wachtrij" : "bezig");
-    showRunCard(areaTitle(current), current.style ? `${STYLE_NAME[current.style] || current.style} · ${DETAIL_NAME[current.detail] || current.detail}` : "");
+    showRunCard(areaTitle(current), current.detail ? (DETAIL_NAME[current.detail] || current.detail) : "");
     showProgress(current);
     follow(current.id, current.name, 0);
     return;
@@ -3392,7 +3269,7 @@ async function refreshQueue(jobs) {
   for (const w of waiting) {
     const li = document.createElement("li");
     li.innerHTML = `<span>${escapeHtml(areaTitle(w))} <span class="muted">${escapeHtml(
-      [STYLE_NAME[w.style], DETAIL_NAME[w.detail]].filter(Boolean).join(" · "))}</span></span>`;
+      DETAIL_NAME[w.detail] || "")}</span></span>`;
     const out = document.createElement("button");
     out.className = "btn ghost";
     out.textContent = "Uit de wachtrij";
@@ -3572,12 +3449,10 @@ const STAGE_NL = {
   "terrain (AHN DTM)": "hoogte van de grond (AHN)",
   "aerial imagery (PDOK)": "luchtfoto (PDOK)",
   "ground surfaces (BGT roads, paving and green)": "wegen, verharding en groen (BGT)",
-  "ground surfaces (BGT water and land cover)": "water en bodembedekking (BGT)",
   "building function (BAG)": "gebouwfunctie (BAG)",
   "buildings (3DBAG LoD2.2)": "gebouwen (3DBAG)",
   "roof textures (PDOK aerial)": "dakbeelden uit de luchtfoto",
   "terrain and ground layers": "grond en grondlagen",
-  "terrain mesh (outline edges)": "grondmesh langs de randen",
   "trees (BGT points, AHN heights)": "bomen (BGT, AHN)",
   "street photos (Mapillary and your own)": "straatfoto's (Mapillary en eigen)",
   "traffic signs (NDW)": "verkeersborden (NDW)",
@@ -3590,8 +3465,7 @@ const STAGE_NL = {
   "facade textures": "gevelbeelden",
   "scene description": "scène beschrijven",
   "Blender scene build and FBX export": "Blender-scène en FBX bouwen",
-  "metadata and validation": "metadata en controles",
-  "rendering previews": "voorbeeldbeelden renderen"
+  "metadata and validation": "metadata en controles"
 };
 const stageNl = stage => STAGE_NL[stage] || stage;
 
@@ -3609,7 +3483,6 @@ const CHECK_NL = {
   bbox_width: "Breedte van het gebied (oost-west)",
   bbox_height: "Lengte van het gebied (noord-zuid)",
   blend_written: "model.blend is geschreven",
-  bridge_roads_ride_their_decks: "Wegen op bruggen volgen het brugdek",
   building_heights_positive: "Gebouwen hebben een hoogte",
   building_heights_under_ceiling: "Geen gebouw is onwaarschijnlijk hoog",
   building_triangulation: "Gebouwvlakken zijn netjes in driehoeken verdeeld",
@@ -3653,9 +3526,6 @@ const CHECK_NL = {
   rails_elevated_noted: "Verhoogd spoor is herkend",
   rails_follow_terrain: "Spoor volgt het terrein",
   rails_present: "Spoor is er",
-  road_surface_follows_terrain: "Wegdek volgt het terrein",
-  road_surface_present: "Wegdek is er",
-  roads_are_mostly_quads: "Wegen zijn vooral vierhoeken",
   roof_atlas_within_size_cap: "Dakatlas blijft binnen de maximale maat",
   roof_atlas_written: "Dakatlas is geschreven",
   roof_resolution_as_asked: "Dakbeelden zijn zo scherp als gevraagd",
@@ -3676,15 +3546,12 @@ const CHECK_NL = {
   terrain_built_as_planned: "Terrein is gebouwd zoals gepland",
   terrain_covers_bbox: "Terrein dekt het gebied",
   terrain_exported_as_triangles: "Terrein is als driehoeken weggeschreven",
-  terrain_follows_the_layer_outlines: "Terrein volgt de randen van de lagen",
-  terrain_follows_the_outlines: "Terrein volgt de randen",
   terrain_follows_the_survey: "Terrein volgt de inmeting",
   terrain_gap_fill: "Gaten in de hoogte zijn gevuld",
   terrain_grid_shape: "Grondraster heeft de juiste vorm",
   terrain_is_one_closed_sheet: "Terrein is één gesloten vlak",
   terrain_nap_plausible: "Hoogte boven NAP is aannemelijk",
   terrain_no_nan: "Hoogte heeft geen lege cellen",
-  terrain_stays_under_roads: "Terrein blijft onder de wegen",
   traffic_inside_bbox: "Verkeerslichten en markering liggen in het gebied",
   traffic_mesh_sound: "Verkeerslichten en markering zijn heel",
   traffic_present: "Verkeerslichten en markering zijn er",
@@ -3698,7 +3565,6 @@ const CHECK_NL = {
   tunnel_runs_below_the_ground: "Tunnel loopt onder de grond",
   tunnel_walls_reach_the_road: "Tunnelwanden reiken tot de weg",
   walkways_have_kerbs: "Stoepen hebben stoepranden",
-  water_bed_below_surface: "Waterbodem ligt onder het wateroppervlak",
   water_levels_plausible: "Waterpeilen zijn aannemelijk",
   water_present: "Water is er",
   water_surface_built: "Wateroppervlak is gebouwd",
@@ -3727,10 +3593,8 @@ function datasetOf(s) {
   return m ? m[1] : (s.provider || "");
 }
 
-function lockedByStyle(id) { return currentStyle().locked.includes(id); }
-
 function sourceOn(s) {
-  return s.required || (!sourceOff.has(s.id) && !lockedByStyle(s.id));
+  return s.required || !sourceOff.has(s.id);
 }
 
 function selectedSources() {
@@ -3745,13 +3609,11 @@ function sourceRow(s) {
   const dot = document.createElement("span");
   dot.className = "dot";
 
-  const locked = lockedByStyle(s.id);
   const name = document.createElement("span");
   name.className = "name";
   name.innerHTML =
     `${escapeHtml(sourceName(s))}` +
     `<span class="who">${escapeHtml(datasetOf(s))}${
-      locked ? " · niet in deze stijl" :
       s.missing === "token" ? " · geen sleutel" :
       s.ok === false ? " · onbereikbaar" :
       s.degraded ? " · via reserve" : ""}${escapeHtml(s.coverage || "")}</span>`;
@@ -3760,11 +3622,9 @@ function sourceRow(s) {
   box.type = "checkbox";
   box.className = "switch";
   box.checked = sourceOn(s);
-  box.disabled = locked;
   box.setAttribute("aria-label", sourceName(s));
   box.onchange = () => {
     if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
-    styleUnticked.delete(s.id);
     // Only the state is refreshed, not the markup: rebuilding the list here
     // would drop focus on the switch that was just toggled.
     updateSourceStates();
@@ -3809,9 +3669,7 @@ function groupBlock(g, members) {
   const box = wrap.querySelector(".switch");
   box.onchange = () => {
     for (const s of members) {
-      if (lockedByStyle(s.id)) continue;
       if (box.checked) sourceOff.delete(s.id); else sourceOff.add(s.id);
-      styleUnticked.delete(s.id);
     }
     updateSourceStates();
     refreshEstimate();
@@ -3860,7 +3718,6 @@ function updateSourceStates() {
     const box = wrap.querySelector(".ghead .switch");
     box.checked = on.length === members.length;
     box.indeterminate = on.length > 0 && on.length < members.length;
-    box.disabled = members.every(s => lockedByStyle(s.id));
     wrap.classList.toggle("off", on.length === 0);
     // The group's light is its worst layer that is on.
     const lights = on.map(sourceDot);
@@ -3942,20 +3799,20 @@ $("recheck").onclick = () => { checkServices(); };
    back button leaves the view as it would leave a page.
 --------------------------------------------------------------------------- */
 const LAYER_NAME = {
-  "Terrain": "Grond", "Terrain Cutout": "Gras", "Roads": "Wegen", "Buildings": "Gebouwen",
-  "Water": "Water", "Trees": "Bomen", "Street furniture": "Straatmeubilair",
+  "Terrain Cutout": "Gras", "Buildings": "Gebouwen",
+  "Trees": "Bomen", "Street furniture": "Straatmeubilair",
   "Traffic signs": "Verkeersborden",
   "Traffic": "Lichten en markering", "Landmarks": "Molens en windturbines",
   "Barriers": "Muren, hekken en hagen", "Rail": "Spoor",
   "Perrons": "Perrons", "Structures": "Bruggen en tunnels", "Collision": "Collision shapes"
 };
-/* The layered style names its own collections after the area. */
+/* The ground's collections are named after the area. */
 const LAYER_SUFFIX = {
   "_Terrain": "Grond, wegen en stoepen", "_Water": "Water", "_Haven": "Kades en steigers",
   "_Werven": "Werven en werfkelders"
 };
 /* What one object of a layer is called, where that says more than the layer. */
-const LAYER_ITEM = { "Buildings": "Gebouw", "Trees": "Boom", "Roads": "Weg" };
+const LAYER_ITEM = { "Buildings": "Gebouw", "Trees": "Boom" };
 /* The properties a clicked object carries, as the page names them, in the
    order it lists them: what a building is called and where it is first.
    null: not listed. */
@@ -4552,7 +4409,7 @@ function openFromAddress() {
 
 /* ---------- start ---------- */
 updateBboxInfo();
-applyStyle();
+updateQuality();
 applyGoal(storedGoal(), { remember: false });
 checkServices();
 loadOwnPhotos();

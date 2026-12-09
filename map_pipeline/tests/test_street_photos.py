@@ -1628,7 +1628,7 @@ class ServerTests(unittest.TestCase):
 
     def test_estimate_counts_photos_only_when_on(self) -> None:
         estimate = self.server.estimate_seconds
-        base = {"bbox": self.area["bbox"], "size_px": 2048, "preview": False}
+        base = {"bbox": self.area["bbox"], "size_px": 2048}
         self.assertNotIn("photos", estimate(base)["breakdown"])
         self.assertIn("photos", estimate(dict(base, mapillary=True))["breakdown"])
         self.assertIn("photos", estimate(dict(base, sources=["mapillary"]))["breakdown"])

@@ -54,7 +54,6 @@ RUN_NETWORK = "--offline" not in sys.argv
 HAVE_BPY = importlib.util.find_spec("bpy") is not None
 
 
-
 def cross2d(a: np.ndarray, b: np.ndarray):
     """Z component of the cross product of 2-D vectors.
 
@@ -1766,96 +1765,6 @@ class TestOfflineBuilds(unittest.TestCase):
         self.assertIsNotNone(client.get(["Nederlands verkeersbord C2.svg"]))
         self.assertIsNone(client.get(["Nederlands verkeersbord C3.svg"]))
         self.network.assert_not_called()
-
-
-class TestBurnTriangles(unittest.TestCase):
-    """`burn_triangles`: the road mesh as a height raster seen from above,
-    which is what `road_top` and `road_underside` are made of."""
-
-    def test_a_slope_is_burned_at_its_real_slope(self):
-        """Averaging a triangle's three corner heights gets a flat street
-        right and a sloping one wrong."""
-        from src.geo import BBox
-        from src.roads import burn_triangles
-
-        bbox = BBox(0.0, 0.0, 100.0, 100.0)
-        raster = np.zeros((100, 100))
-        # A slope climbing from 4 m at y=20 to 16 m at y=60.
-        pitch = np.array([
-            [[20.0, 20.0, 4.0], [80.0, 20.0, 4.0], [80.0, 60.0, 16.0]],
-            [[20.0, 20.0, 4.0], [80.0, 60.0, 16.0], [20.0, 60.0, 16.0]],
-        ])
-        burn_triangles(pitch, bbox, raster)
-        low = float(raster[78, 50])    # y ~ 22, near the eaves
-        high = float(raster[42, 50])   # y ~ 58, near the ridge
-        self.assertAlmostEqual(low, 4.0, delta=1.0)
-        self.assertAlmostEqual(high, 16.0, delta=1.0)
-        self.assertGreater(
-            high - low, 8.0,
-            "the slope was burned flat; a rise of 12 m came out as "
-            f"{high - low:.1f} m",
-        )
-
-    def test_only_the_triangle_is_burned_not_its_bounding_box(self):
-        """A thin diagonal covers an eighth of the box it sits in. Filling the
-        box instead would lift the pavement beside a diagonal street."""
-        from src.geo import BBox
-        from src.roads import burn_triangles
-
-        bbox = BBox(0.0, 0.0, 100.0, 100.0)
-        raster = np.zeros((100, 100))
-        wedge = np.array([
-            [[10.0, 10.0, 9.0], [90.0, 10.0, 9.0], [90.0, 20.0, 9.0]],
-        ])
-        burn_triangles(wedge, bbox, raster)
-        covered = float((raster > 1.0).sum())
-        # Half of an 80 x 10 m box.
-        self.assertAlmostEqual(covered, 400.0, delta=80.0)
-        self.assertLess(
-            covered, 600.0,
-            f"{covered:.0f} cells burned for a triangle of about 400",
-        )
-        # The corner outside the hypotenuse stays clear.
-        self.assertAlmostEqual(float(raster[82, 15]), 0.0, places=6)
-
-    def test_a_triangle_lands_at_its_own_height_over_its_own_footprint(self):
-        from src.geo import BBox
-        from src.roads import burn_triangles
-
-        bbox = BBox(0.0, 0.0, 100.0, 100.0)
-        raster = np.zeros((100, 100))
-        roof = np.array([
-            [[20.0, 20.0, 12.0], [40.0, 20.0, 12.0], [40.0, 40.0, 12.0]],
-            [[20.0, 20.0, 12.0], [40.0, 40.0, 12.0], [20.0, 40.0, 12.0]],
-        ])
-        burn_triangles(roof, bbox, raster)
-        # North is up: y=20..40 is rows 60..80, x=20..40 is columns 20..40.
-        self.assertAlmostEqual(float(raster[65, 25]), 12.0, places=6)
-        self.assertAlmostEqual(float(raster[10, 10]), 0.0, places=6)
-        self.assertAlmostEqual(float(raster.max()), 12.0, places=6)
-        self.assertAlmostEqual(
-            float((raster > 6.0).sum()), 400.0, delta=45.0,
-            msg="the 20 x 20 m square did not cover about 400 cells",
-        )
-
-    def test_the_tallest_thing_over_a_cell_wins(self):
-        """Where two surfaces cover a cell, the top one is what a thing put
-        there stands on; `road_underside` burns flipped heights for the
-        lowest."""
-        from src.geo import BBox
-        from src.roads import burn_triangles
-
-        bbox = BBox(0.0, 0.0, 100.0, 100.0)
-        raster = np.zeros((100, 100))
-        low = np.array([[[10.0, 10.0, 3.0], [60.0, 10.0, 3.0], [60.0, 60.0, 3.0]]])
-        high = np.array([[[10.0, 10.0, 18.0], [60.0, 10.0, 18.0], [60.0, 60.0, 18.0]]])
-        burn_triangles(np.concatenate([high, low]), bbox, raster)
-        self.assertAlmostEqual(float(raster.max()), 18.0, places=6)
-        burn_triangles(low, bbox, raster)
-        self.assertAlmostEqual(
-            float(raster.max()), 18.0, places=6,
-            msg="a later, lower triangle overwrote a taller one",
-        )
 
 
 def _box_roof(x0, y0, x1, y1, z=10.0):
@@ -3806,60 +3715,6 @@ class TestTunnels(unittest.TestCase):
         mouth = (np.abs(n[:, 0]) > 0.9) & (np.abs(tube[:, :, 0] - 0.0).max(axis=1) < 0.01)
         across = mouth & (np.abs(centre[:, 1]) < 4.5)
         self.assertTrue((tube[across][:, :, 2].min(axis=1) >= self.WEST + tunnel.clearance_m - 0.05).all())
-
-    def _grid(self, x0=-30.0, x1=30.0, y0=-15.0, y1=15.0, step=2.0):
-        from types import SimpleNamespace
-
-        xs = np.arange(x0, x1 + 1e-9, step)
-        ys = np.arange(y0, y1 + 1e-9, step)
-        gx, gy = np.meshgrid(xs, ys)
-        z = np.where(gx < 0.0, self._survey(gx.ravel(), gy.ravel()).reshape(gx.shape), 4.0)
-        # The ground over the roof, as a height field has it: the step
-        # smeared over a cell.
-        z = np.where(np.isfinite(z), z, 4.0)
-        vertices = np.column_stack([gx.ravel(), gy.ravel(), z.ravel()])
-        nx = len(xs)
-        loops, sizes = [], []
-        for j in range(len(ys) - 1):
-            for i in range(nx - 1):
-                a = j * nx + i
-                loops.extend([a, a + 1, a + nx + 1, a + nx])
-                sizes.append(4)
-        return SimpleNamespace(
-            vertices=vertices, measured_z=vertices[:, 2].copy(),
-            face_sizes=np.array(sizes), face_loops=np.array(loops),
-            face_kind=np.zeros(len(sizes), dtype=np.int8),
-        )
-
-    def test_the_ground_opens_across_a_mouth_and_only_there(self):
-        """A height field climbs from the cutting floor onto the roof across
-        every mouth; the faces doing that go, and nothing outside does."""
-        from src.tunnels import MIN_ROOF_M, mouths, open_mouths
-
-        plan = self._plan()
-        west = [m for m in mouths(plan) if m.points[:, 0].mean() < 50.0]
-        mesh = self._grid()
-        before = len(mesh.face_sizes)
-        result = open_mouths(mesh, west, face_arrays=("face_kind",))
-        self.assertGreater(result["faces_cut"], 0)
-        self.assertEqual(len(mesh.face_sizes), before - result["faces_cut"])
-        self.assertEqual(len(mesh.face_kind), len(mesh.face_sizes))
-        xy, z = mesh.vertices[:, :2], mesh.vertices[:, 2]
-        lane = np.abs(xy[:, 1]) < 4.5
-        # In front of the mouth the ground is down at the cutting floor.
-        front = lane & (xy[:, 0] >= 0.0) & (xy[:, 0] < 0.1)
-        self.assertFalse(front.any() and (z[front] > self.WEST + 0.5).any())
-        # Behind it, the ground is up over the ceiling.
-        behind = lane & (xy[:, 0] > 0.5) & (xy[:, 0] < 5.0)
-        ceiling = self.WEST + plan.tunnels[0].clearance_m + MIN_ROOF_M
-        self.assertTrue((z[behind] >= ceiling - 0.3).all())
-        # Every face left is wholly on one side of the mouth.
-        starts = np.concatenate([[0], np.cumsum(mesh.face_sizes)[:-1]])
-        for start, size in zip(starts, mesh.face_sizes):
-            face = xy[mesh.face_loops[start:start + size]]
-            if (np.abs(face[:, 1]) < 4.5).all():
-                self.assertFalse((face[:, 0] < -0.05).any() and (face[:, 0] > 0.05).any())
-
     def _wide_mouth_ground(self, holes_from=None):
         """The layered ground round the west mouth of a tunnel 16 m wide over
         a 10 m cutting, and its mouth line drawn across the tunnel's whole
@@ -3891,14 +3746,14 @@ class TestTunnels(unittest.TestCase):
         return ground, mouth, holes
 
     def test_the_layered_ground_is_cut_behind_a_mouth_not_bent_in_front(self):
-        """`open_mouths` held everything in front of a mouth's line down to
-        the cutting floor, the street beside the cutting with it: four metres
-        down beside the underpass at Oldenzaal station. Cut away behind the
-        line instead, the street stays where the survey has it, and only the
-        road in the cutting is set on the tunnel's floor."""
+        """Holding everything in front of a mouth's line down to the cutting
+        floor took the street beside the cutting with it: four metres down
+        beside the underpass at Oldenzaal station. Cut away behind the line
+        instead, the street stays where the survey has it, and only the road
+        in the cutting is set on the tunnel's floor."""
         import shapely
 
-        from src.tunnels import ON_LINE_M, mouth_holes, open_mouths, seat_mouths
+        from src.tunnels import ON_LINE_M, mouth_holes, seat_mouths
 
         ground, mouth, holes = self._wide_mouth_ground(mouth_holes)
         self.assertEqual(len(holes), 1)
@@ -3926,13 +3781,6 @@ class TestTunnels(unittest.TestCase):
         np.testing.assert_allclose(z[on], self.WEST, atol=1e-9)
         self.assertGreater(seated["points_seated"], 0)
         self.assertGreater(seated["points_left"], 0)  # the street on the line
-
-        # The old way, on the same ground uncut, pulls that street down.
-        bent, mouth, _ = self._wide_mouth_ground()
-        open_mouths(bent.mesh, [mouth], face_arrays=("face_kind",))
-        xy, z = bent.mesh.vertices[:, :2], bent.mesh.vertices[:, 2]
-        beside = (xy[:, 0] > -6.0) & (xy[:, 0] <= 0.0) & (np.abs(xy[:, 1]) > 6.0) & (np.abs(xy[:, 1]) < 9.0)
-        self.assertLess(float(z[beside].min()), 0.0)
 
     def test_what_crosses_over_a_cut_mouth_stands_on_its_lid(self):
         """A track over an underpass, a street over a tunnel: the ground under
@@ -3967,7 +3815,7 @@ class TestTunnels(unittest.TestCase):
         ground, mouth, _ = self._wide_mouth_ground(mouth_holes)
         ground.mesh.mouths = [mouth.line]
         report = CheckReport()
-        check_terrain_mesh(report, SimpleNamespace(mesh=ground.mesh), expect_outlines=False)
+        check_terrain_mesh(report, SimpleNamespace(mesh=ground.mesh))
         sheet = [c for c in report.checks if c.name == "terrain_is_one_closed_sheet"][0]
         self.assertTrue(sheet.passed, sheet.detail)
 
@@ -4091,7 +3939,8 @@ class TestTunnels(unittest.TestCase):
             return np.where(np.asarray(x) < 15.0, 2.5, np.nan)
 
         points = np.array([[10.0, 10.0, 1.0], [12.0, 10.0, 1.0], [18.0, 10.0, 1.0]])
-        stats = lower_under(terrain, points, clearance_m=0.0, record=False, keep_above=keep_above)
+        stats = lower_under(terrain, points, clearance_m=0.0, under="the platforms",
+                            keep_above=keep_above)
         z = terrain.heights
         self.assertAlmostEqual(float(z[5, 5]), 2.5, places=5)  # (10, 10): held up
         self.assertAlmostEqual(float(z[5, 6]), 2.0, places=5)  # stayed, not raised
@@ -4099,7 +3948,7 @@ class TestTunnels(unittest.TestCase):
         self.assertGreater(stats["held_up"], 0)
         # Without one, as before.
         terrain.heights = heights.copy()
-        free = lower_under(terrain, points, clearance_m=0.0, record=False)
+        free = lower_under(terrain, points, clearance_m=0.0, under="the platforms")
         self.assertAlmostEqual(float(terrain.heights[5, 5]), 1.0, places=5)
         self.assertNotIn("held_up", free)
 
@@ -4403,678 +4252,6 @@ class TestRoadClasses(unittest.TestCase):
 
         self.assertLess(_paint_rank(CLASS_ROAD), _paint_rank(CLASS_CYCLE))
         self.assertLess(_paint_rank(CLASS_CYCLE), _paint_rank(CLASS_FOOTPATH))
-
-
-def _rect(x0, y0, x1, y1):
-    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], dtype=float)
-
-
-def _street_fixture(*, with_network=True):
-    """A T-junction: a main street running east, a side street going north.
-
-    Carriageways 6 m wide with a 2 m footway either side, the main street's
-    north footway broken where the side street joins. Centrelines as NWB
-    gives them: one section per stretch between junctions, junction ids shared
-    where they meet.
-    """
-    from src.nwb import Centreline, Network
-    from src.surfaces import CLASS_FOOTPATH, CLASS_ROAD, RoadPart
-
-    parts = [
-        RoadPart([_rect(0, -3, 60, 3)], CLASS_ROAD, 0),
-        RoadPart([_rect(0, -5, 60, -3)], CLASS_FOOTPATH, 0),
-        RoadPart([_rect(0, 3, 25, 5)], CLASS_FOOTPATH, 0),
-        RoadPart([_rect(35, 3, 60, 5)], CLASS_FOOTPATH, 0),
-        RoadPart([_rect(27, 3, 33, 40)], CLASS_ROAD, 0),
-        RoadPart([_rect(25, 5, 27, 40)], CLASS_FOOTPATH, 0),
-        RoadPart([_rect(33, 5, 35, 40)], CLASS_FOOTPATH, 0),
-        # The corners where the footways meet.
-        RoadPart([_rect(25, 3, 27, 5)], CLASS_FOOTPATH, 0),
-        RoadPart([_rect(33, 3, 35, 5)], CLASS_FOOTPATH, 0),
-    ]
-    lines = []
-    if with_network:
-        lines = [
-            Centreline(np.array([[-5.0, 0.0], [30.0, 0.0]]), 1, 1, 2, "Hoofdstraat", "RB"),
-            Centreline(np.array([[30.0, 0.0], [65.0, 0.0]]), 2, 2, 3, "Hoofdstraat", "RB"),
-            Centreline(np.array([[30.0, 0.0], [30.0, 45.0]]), 3, 2, 4, "Zijstraat", "RB"),
-        ]
-    return parts, Network(lines=lines)
-
-
-def _build_street(**kwargs):
-    from src.roads import build_road_mesh
-
-    parts, network = _street_fixture(with_network=kwargs.pop("with_network", True))
-    ground = kwargs.pop("ground", lambda x, y: np.full(np.shape(x), 2.0))
-    return parts, build_road_mesh(parts, network, ground=ground, **kwargs)
-
-
-class TestRoadLadders(unittest.TestCase):
-    """The roads are meshed so an editor can work with them.
-
-    What that means, concretely, and what each test pins down: no vertex in
-    the middle of a surface; every street a ladder of quads whose rungs run
-    kerb to kerb across the whole street; junctions as patches of their own;
-    a real kerb where a footway meets the carriageway; and the outline the
-    BGT surveyed, not an approximation of it.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.parts, cls.mesh = _build_street(lift_m=0.03, kerb_m=0.10)
-
-    def _surface_faces(self, mesh=None):
-        from src.roads import SURFACE
-
-        mesh = mesh or self.mesh
-        return [i for i in range(len(mesh)) if mesh.face_kind[i] == SURFACE]
-
-    def test_no_vertex_lies_inside_a_surface(self):
-        import shapely
-
-        edges = shapely.union_all(
-            [shapely.Polygon(p.rings[0]).boundary for p in self.parts]
-        )
-        used = np.unique(np.concatenate([self.mesh.face(i) for i in self._surface_faces()]))
-        off = shapely.distance(shapely.points(self.mesh.vertices[used, :2]), edges)
-        self.assertLess(float(off.max()), 1e-6, "a vertex sits in the middle of a surface")
-
-    def test_streets_are_ladders_of_quads(self):
-        streets = [
-            i for i in self._surface_faces()
-            if self.mesh.object_names[self.mesh.face_object[i]].startswith("Road_")
-        ]
-        self.assertGreater(len(streets), 30)
-        sizes = self.mesh.face_sizes[streets]
-        self.assertTrue((sizes == 4).all(), f"street faces of {sorted(set(sizes))} corners")
-
-    def test_every_rung_runs_kerb_to_kerb_across_the_whole_street(self):
-        """A cut across the carriageway carries on through both footways, so a
-        cross-section is one edge loop rather than three that do not meet."""
-        v = self.mesh.vertices
-        main = [
-            i for i in self._surface_faces()
-            if self.mesh.object_names[self.mesh.face_object[i]] == "Road_Hoofdstraat"
-        ]
-        rungs = sorted({round(float(x), 3) for i in main for x in v[self.mesh.face(i), 0]})
-        # Away from the side street, where the north footway is unbroken.
-        checked = 0
-        for x in rungs:
-            if 22.0 < x < 38.0:
-                continue
-            ys = {round(float(y), 3) for xx, y in v[:, :2] if abs(xx - x) < 1e-6}
-            for edge in (-5.0, -3.0, 3.0, 5.0):
-                self.assertIn(edge, ys, f"the rung at x={x} stops short of y={edge}")
-            checked += 1
-        self.assertGreater(checked, 10)
-        gaps = np.diff([x for x in rungs if x < 22.0])
-        self.assertLessEqual(float(gaps.max()), 3.0 + 1e-6, "rungs further apart than asked")
-
-    def test_the_junction_is_a_patch_of_its_own(self):
-        names = set(self.mesh.object_names)
-        self.assertIn("Road_Hoofdstraat", names)
-        self.assertIn("Road_Zijstraat", names)
-        junctions = [n for n in names if n.startswith("Junction_")]
-        self.assertEqual(len(junctions), 1, names)
-        self.assertIn("Hoofdstraat_x_Zijstraat", junctions[0])
-        # It is where the streets meet.
-        index = self.mesh.object_names.index(junctions[0])
-        faces = [i for i in self._surface_faces() if self.mesh.face_object[i] == index]
-        centre = np.vstack([self.mesh.vertices[self.mesh.face(i)] for i in faces])[:, :2].mean(axis=0)
-        self.assertLess(float(np.hypot(*(centre - [30.0, 0.0]))), 6.0)
-
-    def test_the_footway_stands_on_a_kerb(self):
-        from src.roads import KERB
-        from src.surfaces import CLASS_FOOTPATH, CLASS_ROAD
-
-        v = self.mesh.vertices
-        for i in self._surface_faces():
-            z = v[self.mesh.face(i), 2]
-            want = 2.0 + 0.03 + (0.10 if self.mesh.face_class[i] == CLASS_FOOTPATH else 0.0)
-            np.testing.assert_allclose(z, want, atol=1e-9)
-            self.assertIn(self.mesh.face_class[i], (CLASS_FOOTPATH, CLASS_ROAD))
-        kerbs = [i for i in range(len(self.mesh)) if self.mesh.face_kind[i] == KERB]
-        length = sum(
-            float(np.hypot(*(v[self.mesh.face(i)][1, :2] - v[self.mesh.face(i)][0, :2])))
-            for i in kerbs
-        )
-        # Both sides of the main street, less the side street's mouth, plus
-        # both sides of the side street.
-        self.assertGreater(length, 2 * 60 - 6 + 2 * 35 - 10)
-        # Welded to the faces it joins: its bottom edge is the carriageway's
-        # own vertices, its top the footway's.
-        tops = {int(k) for i in kerbs for k in self.mesh.face(i)[2:]}
-        bottoms = {int(k) for i in kerbs for k in self.mesh.face(i)[:2]}
-        surface = {int(k) for i in self._surface_faces() for k in self.mesh.face(i)}
-        self.assertTrue(tops <= surface and bottoms <= surface)
-
-    def test_a_kerb_faces_the_carriageway(self):
-        """Wound so its normal points at the lower side, or it is invisible
-        from the road with backface culling on."""
-        from src.roads import KERB
-
-        v = self.mesh.vertices
-        for i in [i for i in range(len(self.mesh)) if self.mesh.face_kind[i] == KERB][:40]:
-            a, b, c = v[self.mesh.face(i)[:3]]
-            normal = np.cross(b - a, c - b)
-            mid = (a + b) / 2
-            # The carriageway side of a main-street kerb is towards y = 0; of a
-            # side-street kerb towards x = 30.
-            towards = np.array([30.0, 0.0]) - mid[:2] if mid[1] > 4.5 else np.array([0.0, -mid[1]])
-            self.assertGreater(float(normal[:2] @ towards), 0.0)
-
-    def test_the_outline_is_the_surveyed_one(self):
-        import shapely
-
-        tris, _ = self.mesh.triangles()
-        u = tris[:, 1, :2] - tris[:, 0, :2]
-        w = tris[:, 2, :2] - tris[:, 0, :2]
-        area = 0.5 * np.abs(u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]).sum()
-        want = shapely.union_all([shapely.Polygon(p.rings[0]) for p in self.parts]).area
-        self.assertAlmostEqual(area, want, delta=0.005 * want)
-
-    def test_the_network_edge_has_a_skirt(self):
-        from src.roads import SKIRT
-
-        v = self.mesh.vertices
-        skirts = [i for i in range(len(self.mesh)) if self.mesh.face_kind[i] == SKIRT]
-        self.assertGreater(len(skirts), 20)
-        for i in skirts[:20]:
-            z = v[self.mesh.face(i), 2]
-            self.assertGreater(float(z.max() - z.min()), 0.3)
-
-    def test_road_uvs_run_across_and_along_the_street(self):
-        index = self.mesh.object_names.index("Road_Hoofdstraat")
-        starts = self.mesh.loop_starts
-        across, along = [], []
-        for i in self._surface_faces():
-            if self.mesh.face_object[i] != index:
-                continue
-            uv = self.mesh.loop_uv[starts[i] : starts[i] + self.mesh.face_sizes[i]]
-            across.extend(uv[:, 0])
-            along.extend(uv[:, 1])
-        self.assertAlmostEqual(min(across), -5.0, places=3)
-        self.assertAlmostEqual(max(across), 5.0, places=3)
-        self.assertGreater(max(along) - min(along), 20.0)
-
-    def test_without_centrelines_the_road_draws_its_own(self):
-        """Private lanes and park paths are not in NWB. They are cut along a
-        centreline drawn down their own middle instead of left whole."""
-        _, mesh = _build_street(with_network=False)
-        self.assertGreater(mesh.stats["drawn_centrelines"], 0)
-        self.assertGreater(mesh.stats["quad_share"], 0.6)
-        self.assertTrue(any(n.startswith("Lanes_") for n in mesh.object_names))
-
-    def test_no_roads_is_an_empty_mesh(self):
-        from src.nwb import Network
-        from src.roads import build_road_mesh
-
-        mesh = build_road_mesh([], Network(), ground=lambda x, y: np.zeros(np.shape(x)))
-        self.assertEqual(len(mesh), 0)
-        self.assertEqual(mesh.triangles()[0].shape, (0, 3, 3))
-
-    def test_saved_without_pickles(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "r.npz"
-            np.savez(path, **self.mesh.to_npz_fields())
-            with np.load(path) as data:
-                for key in data.files:
-                    self.assertNotEqual(data[key].dtype, object, key)
-                self.assertIn("Road_Hoofdstraat", [str(n) for n in data["road_object_names"]])
-
-
-def _ladder(parts, lines):
-    from src.nwb import Network
-    from src.roads import build_road_mesh
-
-    return build_road_mesh(
-        parts, Network(lines=lines),
-        ground=lambda x, y: np.full(np.shape(x), 2.0), lift_m=0.03, kerb_m=0.10,
-    )
-
-
-def _off_the_kerbs(mesh, parts):
-    """How far the furthest surface vertex is from every surveyed edge."""
-    import shapely
-
-    from src.roads import SURFACE
-
-    edges = shapely.union_all(
-        [shapely.Polygon(p.rings[0], p.rings[1:]).boundary for p in parts]
-    )
-    used = np.unique(np.concatenate(
-        [mesh.face(i) for i in range(len(mesh)) if mesh.face_kind[i] == SURFACE]
-    ))
-    return float(shapely.distance(shapely.points(mesh.vertices[used, :2]), edges).max())
-
-
-def _street_faces(mesh, prefix="Road_"):
-    from src.roads import SURFACE
-
-    return [
-        i for i in range(len(mesh))
-        if mesh.face_kind[i] == SURFACE
-        and mesh.object_names[mesh.face_object[i]].startswith(prefix)
-    ]
-
-
-class TestRoadLadderCases(unittest.TestCase):
-    """The shapes a real street throws at the cutter, one at a time."""
-
-    @staticmethod
-    def _line(points, ident, a, b, name):
-        from src.nwb import Centreline
-
-        return Centreline(np.asarray(points, dtype=float), ident, a, b, name, "RB")
-
-    def test_a_street_does_not_cut_across_its_neighbour(self):
-        """Two streets side by side, footways touching. Each street's rungs
-        stop at its own edge; otherwise both sets land on both streets and
-        every face is cut twice."""
-        from src.surfaces import CLASS_FOOTPATH, CLASS_ROAD, RoadPart
-
-        parts = [
-            RoadPart([_rect(0, -3, 60, 3)], CLASS_ROAD, 0),
-            RoadPart([_rect(0, -5, 60, -3)], CLASS_FOOTPATH, 0),
-            RoadPart([_rect(0, 3, 60, 5)], CLASS_FOOTPATH, 0),
-            # The second street is a metre shorter at each end, so its
-            # kerb corners -- and the stations at them -- fall elsewhere.
-            # Sixty centimetres of verge between the footways keeps every
-            # corner nearer its own street's centreline than the other's.
-            RoadPart([_rect(1, 5.6, 59, 8)], CLASS_FOOTPATH, 0),
-            RoadPart([_rect(1, 8, 59, 14)], CLASS_ROAD, 0),
-            RoadPart([_rect(1, 14, 59, 16)], CLASS_FOOTPATH, 0),
-        ]
-        mesh = _ladder(parts, [
-            self._line([[-5, 0], [65, 0]], 1, 1, 2, "Zuid"),
-            self._line([[-5, 11], [65, 11]], 2, 3, 4, "Noord"),
-        ])
-        v = mesh.vertices
-        far = {round(float(x), 3) for x, y in v[:, :2] if abs(y - 16.0) < 1e-6}
-        near = {round(float(x), 3) for x, y in v[:, :2] if abs(y + 5.0) < 1e-6}
-        # Each outer kerb carries its own street's rungs and no more: about
-        # one every 3 m, not the two streets' sets interleaved.
-        self.assertLessEqual(len(far), 60 / 3.0 + 4)
-        self.assertLessEqual(len(near), 60 / 3.0 + 4)
-        self.assertNotEqual(far, near)
-
-    def test_a_footway_beyond_a_verge_is_cut_with_the_street(self):
-        from src.surfaces import CLASS_FOOTPATH, CLASS_ROAD, RoadPart
-
-        parts = [
-            RoadPart([_rect(0, -3, 60, 3)], CLASS_ROAD, 0),
-            # Two metres of grass, then the footway.
-            RoadPart([_rect(0, 5, 60, 7)], CLASS_FOOTPATH, 0),
-        ]
-        mesh = _ladder(parts, [self._line([[-5, 0], [65, 0]], 1, 1, 2, "Laan")])
-        footway = [
-            i for i in _street_faces(mesh)
-            if mesh.face_class[i] == CLASS_FOOTPATH
-        ]
-        self.assertGreater(len(footway), 15, "the footway past the verge was left whole")
-        self.assertTrue((mesh.face_sizes[footway] == 4).all())
-
-    def test_a_slightly_wavy_kerb_still_gives_quads(self):
-        """The survey wobbles: a kerb vertex every metre and a half, eight
-        centimetres off the line. Kept, every one turns a quad into a
-        pentagon; straightened, the kerb moves by less than ten centimetres."""
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        xs = np.arange(0.0, 60.01, 1.5)
-        wobble = 3.0 + 0.08 * (np.arange(len(xs)) % 2)
-        ring = np.vstack([[[0.0, -3.0], [60.0, -3.0]], np.column_stack([xs, wobble])[::-1],
-                          [[0.0, -3.0]]])
-        parts = [RoadPart([ring], CLASS_ROAD, 0)]
-        mesh = _ladder(parts, [self._line([[-5, 0], [65, 0]], 1, 1, 2, "Kade")])
-        faces = _street_faces(mesh)
-        self.assertGreater(len(faces), 15)
-        self.assertGreater(float((mesh.face_sizes[faces] == 4).mean()), 0.9)
-        self.assertLess(_off_the_kerbs(mesh, parts), 0.25 + 1e-6)
-
-    def test_a_parking_bay_corner_gets_a_rung(self):
-        """A kerb corner is a vertex that cannot be straightened away, so a
-        rung has to pass through it or the face beside it is a pentagon."""
-        from src.surfaces import CLASS_FOOTPATH, CLASS_PARKING, CLASS_ROAD, RoadPart
-
-        parts = [
-            RoadPart([_rect(0, -3, 60, 3)], CLASS_ROAD, 0),
-            # A bay cut into the footway, from x = 20.5 to 31.3.
-            RoadPart([_rect(20.5, 3, 31.3, 5)], CLASS_PARKING, 0),
-            RoadPart([np.array([[0, 3], [20.5, 3], [20.5, 5], [31.3, 5], [31.3, 3],
-                                [60, 3], [60, 7], [0, 7], [0, 3]], dtype=float)],
-                     CLASS_FOOTPATH, 0),
-        ]
-        mesh = _ladder(parts, [self._line([[-5, 0], [65, 0]], 1, 1, 2, "Singel")])
-        faces = _street_faces(mesh)
-        # Where the bay's back kerb meets a rung the footway face beside it
-        # has that point on its straight side: a T, which no cut can avoid.
-        # Every face still has four corners.
-        corners = []
-        for i in faces:
-            ring = mesh.vertices[mesh.face(i)][:, :2]
-            before = ring - np.roll(ring, 1, axis=0)
-            after = np.roll(ring, -1, axis=0) - ring
-            cross = before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]
-            scale = np.hypot(*before.T) * np.hypot(*after.T)
-            corners.append(int((np.abs(cross) > 0.02 * scale).sum()))
-        self.assertEqual(set(corners), {4}, f"faces of {sorted(set(corners))} corners")
-        rungs = {round(float(x), 3) for x, y in mesh.vertices[:, :2] if abs(y + 3.0) < 1e-6}
-        self.assertIn(20.5, rungs)
-        self.assertIn(31.3, rungs)
-
-    def test_rungs_round_a_bend_never_cross(self):
-        """On the inside of a sharp bend the cross-sections converge, and two
-        that cross put a vertex in the middle of the carriageway."""
-        import shapely
-
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        bend = shapely.union_all([
-            shapely.Polygon(_rect(0, -3, 33, 3)), shapely.Polygon(_rect(27, -3, 33, 40)),
-        ])
-        ring = np.asarray(bend.exterior.coords)
-        parts = [RoadPart([ring], CLASS_ROAD, 0)]
-        mesh = _ladder(parts, [self._line([[-5, 0], [30, 0], [30, 45]], 1, 1, 2, "Bocht")])
-        self.assertLess(_off_the_kerbs(mesh, parts), 1e-6, "a vertex inside the carriageway")
-
-    def test_rungs_of_a_narrow_fork_never_cross(self):
-        """Where a road forks at a narrow angle the two branches share one
-        carriageway for a while, and each branch's rungs run across both.
-        Kept together, they cross in the middle of the road."""
-        import shapely
-
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        a = np.radians(15.0)
-        stem, left, right = [[-30, 0], [0, 0]], [[0, 0], [50 * np.cos(a), 50 * np.sin(a)]], \
-            [[0, 0], [50 * np.cos(a), -50 * np.sin(a)]]
-        road = shapely.union_all([
-            shapely.LineString(c).buffer(3.0, cap_style="flat") for c in (stem, left, right)
-        ]).intersection(shapely.box(-25, -40, 45, 40))
-        parts = [RoadPart([np.asarray(road.exterior.coords)], CLASS_ROAD, 0)]
-        mesh = _ladder(parts, [
-            self._line([[-35, 0], [0, 0]], 1, 9, 1, "Stam"),
-            self._line([[0, 0], [60 * np.cos(a), 60 * np.sin(a)]], 2, 1, 7, "Links"),
-            self._line([[0, 0], [60 * np.cos(a), -60 * np.sin(a)]], 3, 1, 8, "Rechts"),
-        ])
-        self.assertLess(_off_the_kerbs(mesh, parts), 1e-6, "a vertex inside the carriageway")
-
-    def test_a_lamp_post_under_a_bridge_stands_on_the_quay(self):
-        from src.geo import BBox
-        from src.nwb import Network
-        from src.roads import build_road_mesh, road_top
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        mesh = build_road_mesh(
-            [RoadPart([_rect(0, 0, 20, 10)], CLASS_ROAD, 1),
-             RoadPart([_rect(0, 20, 20, 30)], CLASS_ROAD, 0)],
-            Network(), ground=lambda x, y: np.zeros(np.shape(x)),
-            deck_sampler=lambda x, y: np.full(np.shape(x), 8.0),
-        )
-        top = road_top(mesh, BBox(-5, -5, 25, 35))
-        under, beside = top(np.array([10.0, 10.0]), np.array([5.0, 25.0]))
-        self.assertTrue(np.isnan(under), "the deck counted as the ground under it")
-        self.assertAlmostEqual(float(beside), 0.03, places=3)
-
-
-class TestRoadHeights(unittest.TestCase):
-    """Roads on bridges ride their deck; paths over water stay above it."""
-
-    @staticmethod
-    def _deck_part(level):
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        return RoadPart([_rect(0, 0, 20, 10)], CLASS_ROAD, level)
-
-    def _build(self, part, ground, deck):
-        from src.nwb import Network
-        from src.roads import build_road_mesh
-
-        return build_road_mesh([part], Network(), ground=ground, lift_m=0.06, deck_sampler=deck)
-
-    def test_a_road_on_a_bridge_is_lifted_to_its_deck(self):
-        flat = lambda x, y: np.zeros(np.shape(x))  # noqa: E731
-        deck = lambda x, y: np.full(np.shape(x), 12.0)  # noqa: E731
-        mesh = self._build(self._deck_part(1), flat, deck)
-        top = mesh.vertices[np.concatenate([mesh.face(i) for i in range(len(mesh)) if mesh.face_kind[i] == 0])]
-        np.testing.assert_allclose(top[:, 2], 12.06, atol=1e-6)
-        self.assertTrue((mesh.face_level[mesh.face_kind == 0] > 0).all())
-
-    def test_a_reading_far_too_high_is_not_a_deck(self):
-        flat = lambda x, y: np.zeros(np.shape(x))  # noqa: E731
-        tower = lambda x, y: np.full(np.shape(x), 95.0)  # noqa: E731
-        mesh = self._build(self._deck_part(1), flat, tower)
-        self.assertLess(float(mesh.vertices[:, 2].max()), 1.0)
-        # And it is said to be at grade, because that is where it is: the
-        # terrain is pushed under it like under any other road.
-        self.assertTrue((mesh.face_level == 0).all())
-
-    def test_an_unmeasurable_bridge_road_follows_the_ground(self):
-        slope = lambda x, y: 0.2 * np.asarray(x, dtype=float)  # noqa: E731
-        blank = lambda x, y: np.full(np.shape(x), np.nan)  # noqa: E731
-        mesh = self._build(self._deck_part(1), slope, blank)
-        top = np.concatenate([mesh.face(i) for i in range(len(mesh)) if mesh.face_kind[i] == 0])
-        v = mesh.vertices[top]
-        np.testing.assert_allclose(v[:, 2], slope(v[:, 0], v[:, 1]) + 0.06, atol=1e-9)
-
-    def test_a_path_over_a_ditch_stays_above_the_water(self):
-        from src.nwb import Network
-        from src.roads import build_road_mesh
-        from src.surfaces import CLASS_FOOTPATH, RoadPart, WaterBody
-
-        ditch = WaterBody(rings=[_rect(40, -50, 60, 150)], level_nap=4.0,
-                          area_m2=4000.0, measured=True)
-
-        def dips(x, y):
-            across = np.clip((np.asarray(x, dtype=float) - 40.0) / 20.0, 0.0, 1.0)
-            return 6.0 - 3.4 * np.sin(np.pi * across)
-
-        path = RoadPart([_rect(0, 45, 100, 48)], CLASS_FOOTPATH, 0)
-        mesh = build_road_mesh(
-            [path], Network(), ground=dips, lift_m=0.0, kerb_m=0.0,
-            water=[ditch], water_clearance_m=0.25,
-        )
-        from src.roads import SURFACE
-
-        top = np.unique(np.concatenate(
-            [mesh.face(i) for i in range(len(mesh)) if mesh.face_kind[i] == SURFACE]
-        ))
-        v = mesh.vertices[top]
-        over = (v[:, 0] > 40.5) & (v[:, 0] < 59.5)
-        self.assertTrue(over.any(), "no vertex over the ditch to test")
-        self.assertTrue((v[over, 2] >= 4.25 - 1e-9).all())
-
-
-class TestRoadRastersAndTerrain(unittest.TestCase):
-    """The terrain gets out of the road's way, and stays out of it."""
-
-    def test_after_lowering_no_ground_shows_through(self):
-        from src.elevation import TerrainResult, lower_under
-        from src.geo import BBox
-        from src.roads import road_top, road_underside
-        from src.validate import CheckReport, check_roads
-        from src.surfaces import SurfaceSet
-
-        bbox = BBox(-10.0, -20.0, 70.0, 60.0)
-        axis_x = np.linspace(bbox.xmin, bbox.xmax, 41)
-        axis_y = np.linspace(bbox.ymin, bbox.ymax, 41)
-        gx, gy = np.meshgrid(axis_x, axis_y)
-        # Lumpy ground, so the road between its vertices is not the ground.
-        heights = (2.0 + 0.25 * np.sin(gx / 3.0) * np.cos(gy / 4.0)).astype(np.float32)
-        terrain = TerrainResult(
-            heights=heights.copy(), xs=axis_x, ys=axis_y, bbox=bbox,
-            center_z_nap=2.0, nodata_fraction_raw=0.0, filled_fraction=0.0,
-            geotiff_path=None, coverage_id="t", resolution_m=0.5,
-            measured=heights.copy(),
-        )
-        _, mesh = _build_street(ground=terrain.sample, lift_m=0.03, kerb_m=0.10)
-        surfaces = SurfaceSet()
-        surfaces.road_mesh = mesh
-        surfaces.road_lift_m = 0.03
-        tris, owner = mesh.triangles()
-        surfaces.road_tris = tris
-        surfaces.road_tri_class = mesh.face_class[owner]
-        surfaces.road_tri_level = mesh.face_level[owner]
-
-        report = CheckReport()
-        check_roads(report, surfaces, terrain)
-        before = {c.name: c for c in report.checks}["terrain_stays_under_roads"]
-        self.assertFalse(before.passed, "the fixture's ground never rose above the road")
-
-        lower_under(terrain, road_underside(mesh, bbox), clearance_m=0.05)
-        terrain.road_top = road_top(mesh, bbox)
-        report = CheckReport()
-        check_roads(report, surfaces, terrain)
-        verdicts = {c.name: c for c in report.checks}
-        self.assertTrue(verdicts["terrain_stays_under_roads"].passed,
-                        verdicts["terrain_stays_under_roads"].detail)
-        self.assertTrue(verdicts["road_surface_follows_terrain"].passed,
-                        verdicts["road_surface_follows_terrain"].detail)
-        # What stands on the road stands on the road.
-        on_footway = terrain.surface(np.array([10.0]), np.array([4.0]))
-        self.assertAlmostEqual(float(on_footway[0]), float(terrain.sample(10.0, 4.0)) + 0.13, delta=0.05)
-
-
-class TestBigFacesFollowTheGround(unittest.TestCase):
-    """A car park has no street to cut it across, and is not flat."""
-
-    def test_a_car_park_is_cut_into_a_grid_that_follows_a_mound(self):
-        from src.nwb import Network
-        from src.roads import GRID_M, SURFACE, build_road_mesh
-        from src.surfaces import CLASS_PARKING, RoadPart
-
-        def mound(x, y):
-            x = np.asarray(x, dtype=float)
-            y = np.asarray(y, dtype=float)
-            return 1.0 * np.exp(-((x - 20) ** 2 + (y - 20) ** 2) / 120.0)
-
-        park = RoadPart([_rect(0, 0, 40, 40)], CLASS_PARKING, 0)
-        mesh = build_road_mesh([park], Network(), ground=mound, lift_m=0.0, kerb_m=0.0)
-        faces = [i for i in range(len(mesh)) if mesh.face_kind[i] == SURFACE]
-        self.assertGreater(len(faces), 50, "the car park was left as one face")
-        tris, owner = mesh.triangles()
-        u = tris[:, 1, :2] - tris[:, 0, :2]
-        w = tris[:, 2, :2] - tris[:, 0, :2]
-        area = np.zeros(len(mesh))
-        np.add.at(area, owner, 0.5 * np.abs(u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]))
-        self.assertLessEqual(float(area.max()), (GRID_M + 1.0) ** 2)
-        # The middle of the mound is a vertex, not a flat face over it.
-        self.assertGreater(float(mesh.vertices[:, 2].max()), 0.8)
-        # And it is a grid: rows and columns, mostly quads.
-        self.assertGreater(float((mesh.face_sizes[faces] == 4).mean()), 0.7)
-
-
-class TestRoadFacesFollowAQuayWall(unittest.TestCase):
-    """A road face whose corners straddle a quay wall is cut along the grid.
-
-    Over Utrecht's Vismarkt a ramp down to the Oudegracht wharf and the wharf
-    path along the wall were single faces with the street on one side and the
-    wharf on the other: flat between their corners, they ran up to 2.1 m off
-    the ground in between and failed `road_surface_follows_terrain`.
-    """
-
-    # A street at 5.3 m NAP, a wharf at 1.2 m, and the wall between y = 6
-    # and y = 8: what a 2 m height grid makes of a quay wall.
-    @staticmethod
-    def wall(x, y):
-        return np.interp(np.asarray(y, dtype=float), [6.0, 8.0], [5.3, 1.2]) + 0.0 * np.asarray(x)
-
-    RAMP = _rect(0.0, 0.0, 3.0, 13.0)
-
-    def _mesh(self, ground):
-        from src.nwb import Centreline, Network
-        from src.roads import build_road_mesh
-        from src.surfaces import CLASS_ROAD, RoadPart
-
-        ramp = RoadPart([self.RAMP], CLASS_ROAD, 0)
-        line = Centreline(np.array([[1.5, -5.0], [1.5, 18.0]]), 1, 1, 2, "Oudegracht", "RB")
-        return build_road_mesh(
-            [ramp], Network(lines=[line]), ground=ground, lift_m=0.0, kerb_m=0.0,
-            ground_grid=(0.0, 0.0, 2.0),
-        )
-
-    @staticmethod
-    def _worst_departure(mesh, ground):
-        """How far the ground strays from the surface, at most, inside any triangle."""
-        tris, _ = mesh.triangles()
-        worst = 0.0
-        steps = 10
-        for i in range(steps + 1):
-            for j in range(steps + 1 - i):
-                w = np.array([i, j, steps - i - j], dtype=float) / steps
-                p = np.einsum("k,nkd->nd", w, tris)
-                worst = max(worst, float(np.abs(ground(p[:, 0], p[:, 1]) - p[:, 2]).max()))
-        return worst
-
-    def test_a_face_across_the_wall_is_cut_so_it_follows_it(self):
-        from src.roads import FOLLOW_M, SURFACE
-
-        mesh = self._mesh(self.wall)
-        self.assertGreater(mesh.stats["faces_cut_to_the_ground"], 0)
-        # Uncut, the cross-sections every 2.6 m put one face from y = 5.2 to
-        # 7.8, whose middle hangs 1.1 m below the top of the wall. Cut along
-        # the grid, the piece over the wall lies within one cell of it.
-        self.assertLess(self._worst_departure(mesh, self.wall), FOLLOW_M)
-        faces = [mesh.face(i) for i in range(len(mesh)) if mesh.face_kind[i] == SURFACE]
-        surface = mesh.vertices[np.unique(np.concatenate(faces))]
-        tops = surface[np.isclose(surface[:, 1], 6.0)]
-        # Across the whole road, not one corner.
-        self.assertAlmostEqual(float(np.ptp(tops[:, 0])), 3.0, places=6)
-        self.assertTrue(np.allclose(tops[:, 2], 5.3))
-        # The cuts are shared by the faces either side: no corner of one
-        # face sits part way along an edge of another, where it would open
-        # a crack.
-        corners = mesh.vertices[np.unique(np.concatenate(faces)), :2]
-        for loop in faces:
-            ring = mesh.vertices[loop, :2]
-            for a, b in zip(ring, np.roll(ring, -1, axis=0)):
-                d = b - a
-                t = np.clip((corners - a) @ d / float(d @ d), 0.0, 1.0)
-                off = np.hypot(*(corners - (a + t[:, None] * d)).T)
-                inside = (off < 1e-6) & (t > 1e-6) & (t < 1 - 1e-6)
-                self.assertFalse(inside.any(), f"a T-junction on edge {a} -> {b}")
-
-    def test_a_street_on_even_ground_keeps_its_ladder(self):
-        def flat(x, y):
-            return np.full(np.shape(x), 2.0)
-
-        mesh = self._mesh(flat)
-        self.assertEqual(mesh.stats["faces_cut_to_the_ground"], 0)
-        faces = [i for i in range(len(mesh)) if mesh.face_kind[i] == 0]
-        self.assertTrue((mesh.face_sizes[faces] == 4).all())
-
-
-class TestMedialAxis(unittest.TestCase):
-    def test_an_l_shaped_path_gets_one_centreline_without_spurs(self):
-        import shapely
-
-        from src.roads import skeleton_centrelines
-
-        path = shapely.union_all([
-            shapely.Polygon(_rect(0, 0, 40, 3)), shapely.Polygon(_rect(37, 0, 40, 30)),
-        ])
-        lines = skeleton_centrelines(path)
-        # One line, end to end: the corners throw no spurs of their own.
-        self.assertEqual(len(lines), 1, f"{len(lines)} pieces, so spurs survived")
-        ends = sorted(tuple(np.round(p, 0)) for p in (lines[0].points[0], lines[0].points[-1]))
-        self.assertLess(abs(ends[0][1] - 1.5), 1.6)
-        self.assertGreater(ends[1][1], 25.0)
-        total = sum(float(np.linalg.norm(np.diff(l.points, axis=0), axis=1).sum()) for l in lines)
-        # About the length down the middle, 38.5 + 28.5, and no corner spurs.
-        self.assertGreater(total, 55.0)
-        self.assertLess(total, 75.0)
-        for line in lines:
-            self.assertEqual(line.kind, "skeleton")
-            inside = shapely.contains(path, shapely.points(line.points))
-            self.assertTrue(inside.all())
-
-    def test_a_square_is_not_a_street(self):
-        import shapely
-
-        from src.roads import skeleton_centrelines
-
-        self.assertEqual(skeleton_centrelines(shapely.Polygon(_rect(0, 0, 60, 60))), [])
 
 
 class TestRailways(unittest.TestCase):
@@ -5572,8 +4749,6 @@ class TestPlatforms(unittest.TestCase):
         # Behind it the ground is not touched.
         self.assertAlmostEqual(float(terrain.surface(x, np.array([35.0]))[0]), ground, places=5)
         self.assertGreater(built.counts["ground_vertices_lowered"], 0)
-        # The roads' figures are the roads' alone.
-        self.assertIsNone(terrain.conformed)
         shown = terrain.surface(built.probe_xy[:, 0], built.probe_xy[:, 1])
         self.assertTrue((shown <= built.probe_limit + 1e-6).all())
 
@@ -6268,41 +5443,26 @@ class TestConfig(unittest.TestCase):
     BBOX = {"crs": "EPSG:28992", "xmin": 136000, "ymin": 455000,
             "xmax": 137000, "ymax": 456000}
 
-    def test_the_default_style_is_the_modellers(self):
-        """Layered unless asked: water fetched (for the ditches), no
-        street-by-street road meshes, and object names prefixed after the
-        area."""
+    def test_the_ground_is_the_modellers(self):
+        """Water fetched (for the ditches) and object names prefixed after the
+        area. A file written for the survey style or another mesher loads, and
+        says those are gone."""
         config = self._load({"name": "hazeldonk_west", "bbox": self.BBOX})
-        self.assertEqual(config.style, "layered")
         self.assertTrue(config.surfaces["water"])
-        self.assertFalse(config.surfaces["road_geometry"])
-        self.assertEqual(config.terrain["feature_edges"], [])
         self.assertEqual(config.layered["prefix"], "Hazeldonk_West")
-        self.assertEqual(config.as_dict()["style"], "layered")
-        survey = self._load({"name": "x", "bbox": self.BBOX, "style": "Survey"})
-        self.assertEqual(survey.style, "survey")
-        self.assertTrue(survey.surfaces["water"])
-        self.assertTrue(survey.surfaces["road_geometry"])
-
-    def test_a_style_preset_gives_way_except_where_it_cannot(self):
-        """Feature edges can be asked for in the layered style; the survey
-        style's road meshes cannot, since the layered ground makes its own
-        roads, and the file is told so."""
-        raw = {"name": "x", "bbox": self.BBOX, "terrain": {"feature_edges": ["water"]},
-               "surfaces": {"road_geometry": True}}
         with self.assertLogs("src.config", level="WARNING") as logs:
-            config = self._load(raw)
-        self.assertEqual(config.terrain["feature_edges"], ["water"])
-        self.assertFalse(config.surfaces["road_geometry"])
-        self.assertIn("surfaces.road_geometry", " ".join(logs.output))
-        self.assertTrue(
-            self._load({**raw, "style": "survey"}).surfaces["road_geometry"]
-        )
+            old = self._load({"name": "x", "bbox": self.BBOX, "style": "survey",
+                              "layered": {"mesher": "ribcage"},
+                              "terrain": {"feature_edges": ["water"]},
+                              "surfaces": {"road_geometry": True}})
+        said = " ".join(logs.output)
+        for key in ("style", "layered.mesher", "terrain.feature_edges",
+                    "surfaces.road_geometry"):
+            self.assertIn(f"{key} no longer does anything", said)
+        self.assertEqual(old.layered["prefix"], "X")
 
     def test_the_layered_settings_are_checked(self):
         base = {"name": "x", "bbox": self.BBOX}
-        with self.assertRaises(ValueError):
-            self._load({**base, "style": "handmade"})
         for bad in ({"tolerance_m": 0}, {"outline_m": -0.1}, {"square_m": 0},
                     {"curb": {"height_offset_curb_m": 0.2}}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -6456,14 +5616,11 @@ def _blender_mesh_calls():
     calls: list[dict] = []
 
     def record(name, vertices, loops, starts, totals, uvs, mats, materials, **kw):
-        extra = kw.get("extra_uvs") or {}
         calls.append({
             "object": name,
             "vertices": len(vertices),
             "loops": len(loops),
             "uvs": len(uvs),
-            # Every extra UV map is per loop too.
-            "extra_uvs": [len(values) for values in extra.values()],
             "polygons": len(starts),
             "totals": len(totals),
             "loop_total_sum": int(np.sum(totals)),
@@ -6620,9 +5777,6 @@ def _run_blender_builders(namespace, calls, rng, folder):
     np.savez(folder / "signs.npz", vertices=sign_vertices, loops=sign_loops,
              sizes=sign_sizes, uv=sign_uv, pole_xy=np.array([[5.0, 5.0]]),
              pole_ground=np.zeros(1), pole_top=np.array([2.8]))
-    # A real road network, from the real mesher: a T-junction.
-    _, street = _build_street()
-    np.savez(folder / "roads.npz", **street.to_npz_fields(), road_lift_m=0.03)
     # A building with a road under it, cut and saved by the real code, so its
     # tunnel lining rides along in its own material slot.
     import shapely
@@ -6643,9 +5797,6 @@ def _run_blender_builders(namespace, calls, rng, folder):
         "barriers": {"file": "barriers.npz", "texture": "f.png"},
         "structures": {"file": "structures.npz", "kind_names": {"0": "bridge"}},
         "rails": {"file": "rails.npz", "kind_names": {"0": "track"}},
-        "surfaces": {"file": "roads.npz",
-                     "road_class_names": {"1": "road_asphalt", "8": "footpath",
-                                          "12": "kerb"}},
         "export": {"collision": True, "collision_tree_crowns": True},
         "buildings": {"file": "buildings.npz"},
         "facade": {"floor_height_m": 3.0, "ground_floor_height_m": 3.6},
@@ -6659,7 +5810,6 @@ def _run_blender_builders(namespace, calls, rng, folder):
         ("build_barriers", (scene, folder, "M")),
         ("build_structures", (scene, folder, "M")),
         ("build_rails", (scene, folder, "M")),
-        ("build_roads", (scene, folder, lambda *a, **k: "M")),
         ("build_collision", (scene, folder)),
     ):
         function = namespace.get(name)
@@ -6917,8 +6067,6 @@ class TestBlenderMeshContract(unittest.TestCase):
                         f"UVs are per loop; after a weld that is corners"
                         f"[indices], not corners.",
                     )
-                    for extra in call.get("extra_uvs", []):
-                        self.assertEqual(extra, call["loops"], f"{label}: extra UV map")
                     self.assertLess(
                         call["max_index"], call["vertices"],
                         f"{label}: loop index {call['max_index']} into a buffer "
@@ -6941,7 +6089,7 @@ class TestBlenderMeshContract(unittest.TestCase):
         """A weld that returns as many vertices as loops has done nothing, and
         the whole point of it was to stop every triangle carrying its own three
         corners."""
-        welded = {"build_roads", "build_structures"}
+        welded = {"build_structures"}
         seen = set()
         for name, calls, error in _blender_mesh_calls():
             if name not in welded or error:
@@ -7078,59 +6226,6 @@ class TestSourceRegistry(unittest.TestCase):
         self.assertIn(buildings.probe(self.config), health_targets(self.config))
 
 
-class TestSurfaceRegions(unittest.TestCase):
-    """The terrain has to arrive knowing which faces are road and which grass.
-
-    Flattening a plot for a building is the operation, and it was a lasso and a
-    prayer: the class of every square metre was already worked out for the land
-    cover map and simply never attached to the ground.
-    """
-
-    def test_the_class_names_reach_the_blender_stage(self):
-        import inspect
-
-        from src.export import write_scene_description
-
-        self.assertIn(
-            "surface_class_names",
-            inspect.signature(write_scene_description).parameters,
-        )
-        source = inspect.getsource(write_scene_description)
-        self.assertIn('"class_names"', source)
-
-    def test_the_pipeline_passes_the_real_names(self):
-        import inspect
-
-        import pipeline
-        from src.surfaces import CLASS_NAMES
-
-        self.assertIn("surface_class_names=", inspect.getsource(pipeline.run))
-        # The names have to be usable as vertex group suffixes.
-        for name in CLASS_NAMES.values():
-            self.assertRegex(name, r"^[a-z][a-z0-9_]*$", f"{name!r} is not a safe name")
-
-    def test_the_grid_terrain_is_tagged(self):
-        """Wired into the terrain Blender actually builds, or the model looks
-        right and is still unworkable."""
-        import ast
-
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
-        tree = ast.parse(source)
-        build = next(
-            node for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == "build_terrain"
-        )
-        called = {
-            node.func.id for node in ast.walk(build)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        }
-        self.assertIn("_tag_surface_regions", called)
-        # A face attribute for exactness, vertex groups for one-click select and
-        # for proportional editing, which is what levelling a plot uses.
-        self.assertIn('mesh.attributes.new("surface_class", "INT", "FACE")', source)
-        self.assertIn("obj.vertex_groups.new", source)
-
-
 def _height_by_brute_force(vertices, triangles, query):
     """The height of a triangulation at each query point, found the slow way.
 
@@ -7210,8 +6305,7 @@ def _build_fake_terrain(bbox, raw_fn, *, grid_m=2.0, holes=None, smooth=1):
             mock.patch.object(elevation, "fetch_dtm_geotiff"), \
             mock.patch("rasterio.open", return_value=dataset()):
         terrain = elevation.build_terrain(bbox, Path(tmp), terrain_cfg=cfg)
-        saved = dict(np.load(Path(tmp) / "terrain_grid.npz"))
-    return terrain, saved
+    return terrain
 
 
 def _call_keywords(path: Path, function: str, call: str) -> dict:
@@ -7267,15 +6361,15 @@ class TestUnityExport(unittest.TestCase):
         self.assertEqual(tools, settings)
 
     def test_the_export_splits_quads_the_way_things_were_placed(self):
-        """Trees and lamp posts were placed on each terrain square split south-
-        west to north-east; Blender's FIXED method splits first corner to
-        third, and the terrain's squares are wound from the south-west."""
+        """Trees and lamp posts were placed on each quad of the ground split
+        from its first corner to its third, as `TerrainMesh.triangles` does;
+        Blender's FIXED method splits the same way."""
         import ast
 
         source = self.PROCESS.read_text(encoding="utf-8")
         self.assertIn('modifier.quad_method = quads', source)
         tree = ast.parse(source)
-        for name in ("build_terrain", "build_roads"):
+        for name in ("build_layered", "_layer_objects"):
             body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
             calls = [
                 c for c in ast.walk(body)
@@ -7285,12 +6379,10 @@ class TestUnityExport(unittest.TestCase):
             for call in calls:
                 quads = {k.arg: ast.literal_eval(k.value) for k in call.keywords}.get("quads")
                 self.assertEqual(quads, "FIXED", name)
-        # And the winding: bottom-left, bottom-right, top-right, top-left.
-        self.assertIn("bottom_left + 1,\n            bottom_left + n + 1,", source)
 
     def test_every_layer_is_gathered_under_a_parent(self):
         source = self.PROCESS.read_text(encoding="utf-8")
-        for layer in ('_Layer("Roads", "Roads")', '_Layer("Buildings", "Buildings")',
+        for layer in ('_Layer(f"{prefix}_Terrain", f"{prefix}_Terrain")', '_Layer("Buildings", "Buildings")',
                       '_Layer("Trees", "Trees")', '_Layer("Collision", "Collision")'):
             self.assertIn(layer, source)
 
@@ -7314,26 +6406,35 @@ class TestMaptileTools(unittest.TestCase):
         return namespace
 
     def test_the_constants_agree_with_the_pipeline(self):
-        from src import elevation, roads
+        from src import elevation
 
-        tools = self._tools()
-        self.assertEqual(tools["TERRAIN_CLEARANCE_M"], roads.TERRAIN_CLEARANCE_M)
-        self.assertEqual(tools["HIDDEN_VERTEX_WEIGHT"], elevation.HIDDEN_VERTEX_WEIGHT)
+        self.assertEqual(self._tools()["HIDDEN_VERTEX_WEIGHT"], elevation.HIDDEN_VERTEX_WEIGHT)
+
+    @staticmethod
+    def _ground():
+        """The layered ground of `_layered_fixture`, as built."""
+        from src.layered import build_layered_ground
+
+        terrain, areas = _layered_fixture()
+        terrain.mesh = build_layered_ground(terrain, areas, prefix="T").mesh
+        return terrain
 
     def test_fitting_in_blender_is_fitting_in_the_pipeline(self):
-        """On the terrain mesh, outlines and all: same point location, same
-        correction, the same vertices kept back for being in sight."""
+        """On the ground as built: same point location, same correction, the
+        same vertices kept back for being in sight."""
         import copy
 
         from src.elevation import lower_under
-        from src.roads import road_underside
-        from src.terrain_mesh import ROAD, build_terrain_mesh
+        from src.terrain_mesh import ROAD
 
-        terrain, roads, water, buildings = _outline_terrain()
-        terrain.mesh = build_terrain_mesh(terrain, roads=roads, water=water, buildings=buildings)
+        terrain = self._ground()
         mesh = copy.deepcopy(terrain.mesh)
-        points = road_underside(roads, terrain.bbox)
-        lower_under(terrain, points, clearance_m=0.05)
+        # Points along the street, under the ground there: it has to give way.
+        rng = np.random.default_rng(5)
+        x = rng.uniform(1005.0, 1155.0, 600)
+        y = rng.uniform(2076.0, 2084.0, 600)
+        points = np.column_stack([x, y, terrain.ground(x, y) - 0.3])
+        lower_under(terrain, points, clearance_m=0.05, under="the test")
 
         # The triangles as the tool reads them from Blender: each face fanned
         # from its first corner, which for a quad is the export's own split.
@@ -7349,7 +6450,7 @@ class TestMaptileTools(unittest.TestCase):
         visible[loops[mesh.face_kind[face_of_loop] != ROAD]] = True
 
         fitted, moved = self._tools()["fit_terrain"](
-            mesh.vertices, triangles, visible, points, 0.05, mesh.grid_m
+            mesh.vertices, triangles, visible, points, 0.05, mesh.locator_cell
         )
         np.testing.assert_allclose(fitted, terrain.mesh.vertices[:, 2], atol=1e-6)
         self.assertGreater(moved, 0)
@@ -7357,10 +6458,7 @@ class TestMaptileTools(unittest.TestCase):
     def test_the_tools_find_points_as_the_pipeline_does(self):
         from src.terrain_mesh import TriangleLocator
 
-        terrain, roads, water, buildings = _outline_terrain()
-        from src.terrain_mesh import build_terrain_mesh
-
-        mesh = build_terrain_mesh(terrain, roads=roads, water=water, buildings=buildings)
+        mesh = self._ground().mesh
         triangles, _ = mesh.triangles()
         xy = mesh.vertices[:, :2]
         bounds = (*xy.min(axis=0), *xy.max(axis=0))
@@ -7580,432 +6678,6 @@ class TestBarrierHeightCheck(unittest.TestCase):
         self.assertTrue(verdicts["barriers_are_a_believable_height"].passed)
 
 
-def _outline_terrain():
-    """A small area with everything the terrain mesh follows.
-
-    Lumpy ground 2 m above NAP, the T-junction street from `_street_fixture`,
-    a house beside it, a pond at 1 m NAP, and a ditch 4 m wide: too narrow
-    for a row on each bank, so it is laddered with a bed line down it.
-    """
-    import types
-
-    from src.elevation import TerrainResult
-    from src.geo import BBox
-    from src.surfaces import WaterBody
-
-    bbox = BBox(-20.0, -30.0, 100.0, 90.0)
-    axis_x = np.linspace(bbox.xmin, bbox.xmax, 61)
-    axis_y = np.linspace(bbox.ymin, bbox.ymax, 61)
-    gx, gy = np.meshgrid(axis_x, axis_y)
-    heights = (2.0 + 0.3 * np.sin(gx / 7.0) * np.cos(gy / 9.0)).astype(np.float32)
-    terrain = TerrainResult(
-        heights=heights.copy(), xs=axis_x, ys=axis_y, bbox=bbox, center_z_nap=2.0,
-        nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
-        coverage_id="t", resolution_m=0.5, measured=heights.copy(),
-    )
-    _, roads = _build_street(ground=terrain.sample)
-    angle = np.linspace(0.0, 2.0 * np.pi, 41)[:-1]
-    pond = np.column_stack([70.0 + 14.0 * np.cos(angle), 60.0 + 9.0 * np.sin(angle)])
-    pond = np.vstack([pond, pond[:1]])
-    ditch = _rect(-10.0, -20.0, 80.0, -16.0)
-    water = [
-        WaterBody(rings=[pond], level_nap=1.0, area_m2=0.0, measured=True),
-        WaterBody(rings=[ditch], level_nap=1.2, area_m2=0.0, measured=True),
-    ]
-    house = np.array([[5.0, 10.0], [15.0, 10.0], [15.0, 20.0], [5.0, 20.0]])
-    roof = np.array([
-        [[*house[0], 8.0], [*house[1], 8.0], [*house[2], 8.0]],
-        [[*house[0], 8.0], [*house[2], 8.0], [*house[3], 8.0]],
-    ])
-    buildings = types.SimpleNamespace(buildings=[types.SimpleNamespace(roof_tris=roof)])
-    return terrain, roads, water, buildings
-
-
-class TestTerrainMesh(unittest.TestCase):
-    """The terrain's edges follow what is on the ground.
-
-    What the person editing it gets: the waterline, the road edge and each
-    building outline as edges, a row of quads along each, the plain grid
-    further in -- and one closed sheet, with every height where it belongs.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        from src.terrain_mesh import build_terrain_mesh
-
-        cls.terrain, cls.roads, cls.water, cls.buildings = _outline_terrain()
-        cls.mesh = build_terrain_mesh(
-            cls.terrain, roads=cls.roads, water=cls.water, buildings=cls.buildings,
-            water_depth_m=1.2,
-        )
-
-    def _edges(self, mesh=None):
-        mesh = mesh or self.mesh
-        sizes = mesh.face_sizes.astype(np.int64)
-        starts = mesh.loop_starts
-        following = np.arange(len(mesh.face_loops)) + 1
-        following[starts + sizes - 1] = starts
-        pairs = np.sort(np.column_stack([mesh.face_loops, mesh.face_loops[following]]), axis=1)
-        return np.unique(pairs, axis=0, return_counts=True)
-
-    def test_it_is_one_closed_sheet(self):
-        from src.validate import CheckReport, check_terrain_mesh
-
-        self.assertNotIn("fallback", self.mesh.stats)
-        edges, counts = self._edges()
-        self.assertFalse((counts > 2).any(), "an edge with three faces")
-        xy = self.mesh.vertices[:, :2]
-        open_edges = edges[counts == 1]
-        bbox = self.terrain.bbox
-
-        def on_bbox(p):
-            return (np.isclose(p[:, 0], bbox.xmin) | np.isclose(p[:, 0], bbox.xmax)
-                    | np.isclose(p[:, 1], bbox.ymin) | np.isclose(p[:, 1], bbox.ymax))
-
-        self.assertTrue((on_bbox(xy[open_edges[:, 0]]) & on_bbox(xy[open_edges[:, 1]])).all(),
-                        "a crack inside the area")
-        triangles, _ = self.mesh.triangles()
-        t = xy[triangles]
-        area = 0.5 * ((t[:, 1, 0] - t[:, 0, 0]) * (t[:, 2, 1] - t[:, 0, 1])
-                      - (t[:, 2, 0] - t[:, 0, 0]) * (t[:, 1, 1] - t[:, 0, 1]))
-        self.assertTrue((area > 0).all(), "a face upside down")
-        self.assertAlmostEqual(float(area.sum()), bbox.width * bbox.height, places=3)
-        report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=self.mesh))
-        verdicts = {c.name: c for c in report.checks}
-        self.assertTrue(verdicts["terrain_is_one_closed_sheet"].passed,
-                        verdicts["terrain_is_one_closed_sheet"].detail)
-
-    def test_the_check_finds_a_hole(self):
-        from src.terrain_mesh import TerrainMesh
-        from src.validate import CheckReport, check_terrain_mesh
-
-        mesh = self.mesh
-        keep = np.ones(len(mesh), dtype=bool)
-        keep[len(mesh) // 2] = False
-        holed = TerrainMesh(
-            vertices=mesh.vertices, measured_z=mesh.measured_z,
-            face_sizes=mesh.face_sizes[keep],
-            face_loops=mesh.face_loops[np.repeat(keep, mesh.face_sizes)],
-            face_kind=mesh.face_kind[keep], face_part=mesh.face_part[keep],
-            vertex_on=mesh.vertex_on, edges=mesh.edges, edge_on=mesh.edge_on,
-            grid_m=mesh.grid_m, stats=dict(mesh.stats),
-        )
-        report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=holed))
-        self.assertFalse({c.name: c for c in report.checks}["terrain_is_one_closed_sheet"].passed)
-
-    def test_the_check_finds_a_corner_cut_off(self):
-        """Both ends of the cut lie on the bbox -- on two different sides."""
-        from src.terrain_mesh import TerrainMesh, grid_mesh
-        from src.validate import CheckReport, check_terrain_mesh
-
-        plain = grid_mesh(self.terrain)
-        report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=plain))
-        self.assertTrue({c.name: c for c in report.checks}["terrain_is_one_closed_sheet"].passed)
-        # The corner square (0, 1, n + 1, n) loses the triangle at the corner.
-        n = len(self.terrain.xs)
-        cut = TerrainMesh(
-            vertices=plain.vertices, measured_z=plain.measured_z,
-            face_sizes=np.concatenate([[3], plain.face_sizes[1:]]).astype(np.int32),
-            face_loops=np.concatenate([[1, n + 1, n], plain.face_loops[4:]]),
-            face_kind=plain.face_kind, face_part=plain.face_part,
-            vertex_on=plain.vertex_on, edges=plain.edges, edge_on=plain.edge_on,
-            grid_m=plain.grid_m, stats=dict(plain.stats),
-        )
-        report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=cut))
-        verdict = {c.name: c for c in report.checks}["terrain_is_one_closed_sheet"]
-        self.assertFalse(verdict.passed)
-        self.assertTrue(verdict.detail.startswith("1 crack edges"), verdict.detail)
-        self.assertIn("covering 14,398.00 of 14,400.00 m2", verdict.detail)
-
-    def test_the_waterline_is_an_edge_on_the_bank_never_under_water(self):
-        """The bank top stays where it was surveyed; the waterline is only
-        raised to the water level where the survey dips below it."""
-        import copy
-
-        from src.terrain_mesh import WATER, WATERLINE, build_terrain_mesh
-
-        mesh = self.mesh
-        line = np.flatnonzero(mesh.vertex_on & WATERLINE)
-        self.assertGreater(len(line), 20)
-        xy = mesh.vertices[line, :2]
-        on_pond = np.hypot((xy[:, 0] - 70.0) / 14.0, (xy[:, 1] - 60.0) / 9.0) < 1.2
-        surveyed = self.terrain.sample(xy[on_pond, 0], xy[on_pond, 1])
-        np.testing.assert_allclose(mesh.measured_z[line[on_pond]], surveyed, atol=1e-6)
-        # The same pond with the water standing above its banks: the
-        # waterline comes up to the water, not the water down to the bank.
-        flooded = copy.deepcopy(self.water)
-        flooded[0].level_nap = 3.0
-        high = build_terrain_mesh(self.terrain, roads=self.roads, water=flooded,
-                                  buildings=self.buildings)
-        edge = np.flatnonzero(high.vertex_on & WATERLINE)
-        near = np.hypot((high.vertices[edge, 0] - 70.0) / 14.0,
-                        (high.vertices[edge, 1] - 60.0) / 9.0) < 1.2
-        np.testing.assert_allclose(high.measured_z[edge[near]], 3.0, atol=1e-9)
-        # Everything strictly under water lies on or below the bed.
-        face_of_loop = np.repeat(np.arange(len(mesh)), mesh.face_sizes)
-        dry = np.zeros(len(mesh.vertices), dtype=bool)
-        dry[mesh.face_loops[mesh.face_kind[face_of_loop] != WATER]] = True
-        wet = np.zeros(len(mesh.vertices), dtype=bool)
-        wet[mesh.face_loops[mesh.face_kind[face_of_loop] == WATER]] = True
-        under = wet & ~dry
-        self.assertTrue(under.any())
-        pond = under & (np.hypot((mesh.vertices[:, 0] - 70.0) / 14.0,
-                                 (mesh.vertices[:, 1] - 60.0) / 9.0) < 1.0)
-        self.assertTrue((mesh.vertices[pond, 2] <= 1.0 - 1.2 + 1e-9).all())
-
-    def test_a_row_of_quads_runs_along_each_outline(self):
-        import shapely
-
-        from src.terrain_mesh import (
-            BUILDING_EDGE, LAND, ROAD_EDGE, ROW, ROW_EDGE, WATERLINE,
-        )
-
-        mesh = self.mesh
-        for bit in (WATERLINE, ROAD_EDGE, BUILDING_EDGE, ROW_EDGE):
-            self.assertTrue((mesh.edge_on & bit).any(), f"no edges tagged {bit}")
-        row = (mesh.face_part == ROW) & (mesh.face_kind == LAND)
-        self.assertGreater(float((mesh.face_sizes[row] == 4).mean()), 0.75)
-        # The inner edge of the row is a row's width in from the outline.
-        outline = shapely.MultiLineString([
-            mesh.vertices[e, :2] for e, bits in zip(mesh.edges, mesh.edge_on)
-            if bits & (WATERLINE | ROAD_EDGE | BUILDING_EDGE)
-        ])
-        inner = np.unique(mesh.edges[(mesh.edge_on & ROW_EDGE) > 0])
-        distance = shapely.distance(shapely.points(mesh.vertices[inner, :2]), outline)
-        self.assertAlmostEqual(float(np.median(distance)), mesh.grid_m, delta=0.35)
-
-    def test_a_narrow_ditch_is_a_ladder_with_a_bed_line(self):
-        from src.terrain_mesh import BED, WATER
-
-        mesh = self.mesh
-        bed = np.unique(mesh.edges[(mesh.edge_on & BED) > 0])
-        in_ditch = bed[(mesh.vertices[bed, 1] > -19.5) & (mesh.vertices[bed, 1] < -16.5)]
-        self.assertGreater(len(in_ditch), 10, "no bed line down the ditch")
-        np.testing.assert_allclose(mesh.vertices[in_ditch, 1], -18.0, atol=0.3)
-        self.assertTrue((mesh.vertices[in_ditch, 2] <= 1.2 - 1.2 + 1e-9).all())
-        cells = np.add.reduceat(mesh.vertices[mesh.face_loops, :2], mesh.loop_starts) / \
-            mesh.face_sizes[:, None]
-        ditch = (mesh.face_kind == WATER) & (cells[:, 1] < -16.0) & (cells[:, 1] > -20.0) \
-            & (cells[:, 0] > 0.0) & (cells[:, 0] < 70.0)
-        self.assertGreater(float((mesh.face_sizes[ditch] == 4).mean()), 0.9)
-        from src.terrain_mesh import CORE
-
-        self.assertFalse((ditch & (mesh.face_part == CORE)).any(),
-                         "a lone grid square in a ditch too narrow for rows")
-
-    def test_open_ground_is_still_the_grid(self):
-        from src.terrain_mesh import CORE, WATER
-
-        mesh = self.mesh
-        # Under the pond the grid carries on, on the bed rather than the survey.
-        core = np.flatnonzero((mesh.face_part == CORE) & (mesh.face_kind != WATER))
-        self.assertGreater(len(core), 1000)
-        corners = mesh.vertices[mesh.face_loops[mesh.loop_starts[core][:, None] + np.arange(4)]]
-        step = self.terrain.grid_m
-        np.testing.assert_allclose(corners[:, 1, 0] - corners[:, 0, 0], step, atol=1e-6)
-        np.testing.assert_allclose(corners[:, 3, 1] - corners[:, 0, 1], step, atol=1e-6)
-        # Its heights are the surveyed grid's own.
-        node = corners[:, 0]
-        i = np.rint((node[:, 0] - self.terrain.xs[0]) / step).astype(int)
-        j = np.rint((node[:, 1] - self.terrain.ys[0]) / step).astype(int)
-        np.testing.assert_allclose(mesh.measured_z[mesh.face_loops[mesh.loop_starts[core]]],
-                                   self.terrain.measured[j, i], atol=1e-5)
-
-    def test_with_nothing_to_follow_it_is_the_plain_grid(self):
-        from src.terrain_mesh import build_terrain_mesh
-
-        mesh = build_terrain_mesh(self.terrain, roads=self.roads, water=self.water,
-                                  buildings=self.buildings, sources=[])
-        n = len(self.terrain.xs)
-        self.assertEqual(len(mesh), (n - 1) ** 2)
-        self.assertTrue((mesh.face_sizes == 4).all())
-        self.assertEqual(len(mesh.edges), 0)
-
-    def test_outlines_that_cannot_be_meshed_leave_the_plain_grid(self):
-        from unittest import mock
-
-        from src import terrain_mesh
-
-        with mock.patch.object(terrain_mesh, "_feature_mesh", side_effect=RuntimeError("bad")):
-            mesh = terrain_mesh.build_terrain_mesh(
-                self.terrain, roads=self.roads, water=self.water, buildings=self.buildings,
-            )
-        self.assertEqual(len(mesh), (len(self.terrain.xs) - 1) ** 2)
-        self.assertIn("bad", mesh.stats["fallback"])
-
-    def test_points_are_found_in_their_triangle(self):
-        mesh = self.mesh
-        triangles, _ = mesh.triangles()
-        rng = np.random.default_rng(3)
-        bbox = self.terrain.bbox
-        x = rng.uniform(bbox.xmin, bbox.xmax, 5000)
-        y = rng.uniform(bbox.ymin, bbox.ymax, 5000)
-        tri, w = mesh.locator().locate(x, y)
-        self.assertTrue((tri >= 0).all())
-        corners = mesh.vertices[triangles[tri], :2]
-        back = (w[:, :, None] * corners).sum(axis=1)
-        np.testing.assert_allclose(back, np.column_stack([x, y]), atol=1e-6)
-        self.assertTrue((w > -1e-6).all())
-        # At a vertex the drawn height is that vertex's.
-        some = np.arange(0, len(mesh.vertices), 97)
-        np.testing.assert_allclose(
-            mesh.heights_at(mesh.vertices[some, 0], mesh.vertices[some, 1]),
-            mesh.vertices[some, 2], atol=1e-6,
-        )
-
-    def test_the_ground_drawn_is_the_mesh_and_the_fit_clears_the_road(self):
-        import copy
-
-        from src.elevation import lower_under
-        from src.roads import road_top, road_underside
-
-        terrain = copy.deepcopy(self.terrain)
-        terrain.mesh = copy.deepcopy(self.mesh)
-        points = road_underside(self.roads, terrain.bbox)
-        lower_under(terrain, points, clearance_m=0.05)
-        ground = terrain.ground(points[:, 0], points[:, 1])
-        self.assertTrue((ground <= points[:, 2] - 0.05 + 1e-6).all())
-        self.assertIn("visible_over_half_metre", terrain.conformed)
-        terrain.road_top = road_top(self.roads, terrain.bbox)
-        np.testing.assert_allclose(
-            terrain.surface(np.array([45.0]), np.array([0.0])),
-            terrain.road_top(np.array([45.0]), np.array([0.0])),
-        )
-        # The survey is untouched by the fit.
-        np.testing.assert_allclose(terrain.mesh.measured_z, self.mesh.measured_z)
-
-    def test_blender_builds_it_with_its_outlines_selectable(self):
-        import re
-
-        from src.terrain_mesh import BUILDING_EDGE, WATERLINE
-
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
-        built = {}
-
-        class Attribute:
-            def __init__(self, name):
-                self.name, self.values = name, None
-                outer = self
-
-                class data:  # noqa: N801 - mirrors bpy
-                    @staticmethod
-                    def foreach_set(key, values):
-                        outer.values = np.asarray(values)
-                self.data = data
-
-        class Edges:
-            def __init__(self, pairs):
-                self.pairs = pairs
-                self.seams = None
-
-            def __len__(self):
-                return len(self.pairs)
-
-            def foreach_get(self, key, out):
-                out[:] = self.pairs.ravel()
-
-            def foreach_set(self, key, values):
-                self.seams = np.asarray(values)
-
-        class Group:
-            def __init__(self, name):
-                self.name, self.members = name, []
-
-            def add(self, members, weight, mode):
-                self.members = list(members)
-
-        class Groups(list):
-            def new(self, name):
-                group = Group(name)
-                self.append(group)
-                return group
-
-        def build_mesh_object(name, vertices, loops, starts, totals, *rest, **kw):
-            following = np.arange(len(loops)) + 1
-            following[starts + totals - 1] = starts
-            pairs = np.unique(np.sort(np.column_stack([loops, loops[following]]), axis=1), axis=0)
-
-            class Mesh:
-                pass
-
-            mesh = Mesh()
-            mesh.vertices = [None] * len(vertices)
-            mesh.polygons = [None] * len(starts)
-            mesh.edges = Edges(pairs[::-1].copy())  # Blender's own order
-            created = {}
-
-            class Attributes:
-                @staticmethod
-                def new(attr_name, kind, domain):
-                    created[attr_name] = Attribute(attr_name)
-                    return created[attr_name]
-
-            mesh.attributes = Attributes
-            obj = type("Object", (), {})()
-            obj.name, obj.data, obj.vertex_groups = name, mesh, Groups()
-            built.update(obj=obj, attributes=created, vertices=len(vertices),
-                         polygons=len(starts))
-            return obj
-
-        namespace = {"np": np, "Path": Path, "log": lambda *a: None,
-                     "build_mesh_object": build_mesh_object,
-                     "_triangulate_on_export": lambda *a, **k: None,
-                     "_tag_surface_regions": lambda *a, **k: 0}
-        for constant in ("OUTLINE_GROUPS", "OUTLINE_SEAMS"):
-            line = re.search(rf"\n{constant} = .*?\n(?=\n)", source, re.S)
-            exec(line.group(0), namespace)  # noqa: S102 - our own source
-        for name in ("planar_uv", "_mark_outlines", "_build_terrain_mesh", "build_terrain"):
-            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef |\n# ---|\n[A-Z_]+ = )", source, re.S)
-            exec(body.group(0), namespace)  # noqa: S102 - our own source
-        with tempfile.TemporaryDirectory() as tmp:
-            np.savez(Path(tmp) / "terrain_mesh.npz", **self.mesh.to_npz_fields())
-            scene = {"terrain": {"file": "terrain_mesh.npz"}, "origin_rd": [40.0, 30.0],
-                     "ground_z_offset_nap": 2.0,
-                     "aerial": {"bbox_local": [-60.0, -60.0, 60.0, 60.0]}}
-            namespace["build_terrain"](scene, Path(tmp), "M")
-        self.assertEqual(built["vertices"], len(self.mesh.vertices))
-        self.assertEqual(built["polygons"], len(self.mesh))
-        outline = built["attributes"]["outline"].values
-        self.assertEqual(int((outline > 0).sum()), len(self.mesh.edges))
-        seams = built["obj"].data.edges.seams
-        self.assertEqual(int(seams.sum()), int(((self.mesh.edge_on & 7) > 0).sum()))
-        groups = {g.name: g.members for g in built["obj"].vertex_groups}
-        np.testing.assert_array_equal(
-            sorted(groups["outline_waterline"]),
-            np.flatnonzero(self.mesh.vertex_on & WATERLINE),
-        )
-        np.testing.assert_array_equal(
-            sorted(groups["outline_building"]),
-            np.flatnonzero(self.mesh.vertex_on & BUILDING_EDGE),
-        )
-        for name in ("measured_z", "ground_kind", "ground_part"):
-            self.assertIn(name, built["attributes"])
-
-    def test_the_config_names_what_the_terrain_follows(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "c.json"
-            base = {"name": "x", "style": "survey",
-                    "bbox": {"crs": "EPSG:28992", "xmin": 136000,
-                             "ymin": 455000, "xmax": 137000, "ymax": 456000}}
-            path.write_text(json.dumps(base))
-            self.assertEqual(load_config(path).terrain["feature_edges"],
-                             ["water", "roads", "buildings"])
-            # The layered style's terrain follows its own layers' outlines.
-            path.write_text(json.dumps({**base, "style": "layered"}))
-            self.assertEqual(load_config(path).terrain["feature_edges"], [])
-            path.write_text(json.dumps({**base, "terrain": {"feature_edges": False}}))
-            self.assertEqual(load_config(path).terrain["feature_edges"], [])
-            path.write_text(json.dumps({**base, "terrain": {"feature_edges": ["Water"]}}))
-            self.assertEqual(load_config(path).terrain["feature_edges"], ["water"])
-            path.write_text(json.dumps({**base, "terrain": {"feature_edges": ["hedges"]}}))
-            with self.assertRaises(ValueError):
-                load_config(path)
-
-
 class TestTerrainMeshHelpers(unittest.TestCase):
     """Each of these made a crack, an overlap or a hole over Bronbeek once.
 
@@ -8132,103 +6804,6 @@ class TestTerrainMeshHelpers(unittest.TestCase):
         self.assertEqual(len(_parts(nested)), 2)
 
 
-class TestTerrainMeshAwkwardShapes(unittest.TestCase):
-    """Shapes that cracked the terrain while it was being built, one by one.
-
-    Each is meshed on its own, and the sheet has to stay closed. The guard
-    against each crack sits in `src/terrain_mesh.py`; the tests above check
-    each guard works, these that it is used.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.terrain = _outline_terrain()[0]
-
-    def _closed(self, **layers):
-        from src.terrain_mesh import build_terrain_mesh
-        from src.validate import CheckReport, check_terrain_mesh
-
-        mesh = build_terrain_mesh(self.terrain, **layers)
-        self.assertNotIn("fallback", mesh.stats)
-        report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=mesh))
-        verdict = {c.name: c for c in report.checks}["terrain_is_one_closed_sheet"]
-        self.assertTrue(verdict.passed, verdict.detail)
-        return mesh
-
-    @staticmethod
-    def _water(*rings, level=1.2):
-        from src.surfaces import WaterBody
-
-        rings = [np.array(r + r[:1], dtype=np.float64) for r in rings]
-        return [WaterBody(rings=rings, level_nap=level, area_m2=0.0, measured=True)]
-
-    def test_a_house_corner_just_inside_the_bbox(self):
-        """20 cm from the edge. Snapping the corners together pulled the
-        ground off the edge of the area and left a sliver of nothing."""
-        corners = np.array([[90.0, 2.0], [99.8, 7.1], [95.0, 16.0], [85.0, 11.0]])
-        roof = np.concatenate([corners, np.full((4, 1), 8.0)], axis=1)
-        house = types_namespace(roof_tris=roof[[[0, 1, 2], [0, 2, 3]]])
-        self._closed(buildings=types_namespace(buildings=[house]))
-
-    def test_a_small_island_in_a_ditch(self):
-        """No rung can cross the island, so the ladder cell around it has it
-        as a hole -- and still needs the bed points of the rungs on either
-        side, which the cells beside it are split at."""
-        from src.terrain_mesh import BED
-
-        ditch = [(10.0, 40.0), (50.0, 40.0), (50.0, 44.4), (10.0, 44.4)]
-        island = [(29.5, 41.7), (30.5, 41.7), (30.5, 42.7), (29.5, 42.7)]
-        mesh = self._closed(water=self._water(ditch, island))
-        self.assertTrue((mesh.edge_on & BED).any())
-
-    def test_a_ditch_that_tapers_to_half_a_metre(self):
-        """The rung across the end was snapped onto the far corner, so it
-        ran along the outline, and its bed point went into the water's side
-        of the bank only."""
-        ditch = [(10.0, 40.0), (40.0, 41.75), (40.0, 42.25), (10.0, 44.0)]
-        self._closed(water=self._water(ditch))
-
-    def test_a_grid_spacing_that_is_not_whole_centimetres(self):
-        """100 m in 33 squares of 3.0303 m, as 250 m at draft detail is 63 of
-        3.968254 m. The grid squares kept their exact corners while the faces
-        beside them, noded on the centimetre grid, had theirs rounded: every
-        edge between the two was a crack (2,818 over Utrecht Vismarkt)."""
-        import types
-
-        from src.elevation import TerrainResult
-        from src.geo import BBox
-        from src.terrain_mesh import CORE
-
-        bbox = BBox(1000.0, 2000.0, 1100.0, 2100.0)
-        axis = np.linspace(0.0, 100.0, 34)
-        gx, gy = np.meshgrid(1000.0 + axis, 2000.0 + axis)
-        heights = (2.0 + 0.3 * np.sin(gx / 7.0) * np.cos(gy / 9.0)).astype(np.float32)
-        terrain = TerrainResult(
-            heights=heights.copy(), xs=1000.0 + axis, ys=2000.0 + axis, bbox=bbox,
-            center_z_nap=2.0, nodata_fraction_raw=0.0, filled_fraction=0.0,
-            geotiff_path=None, coverage_id="t", resolution_m=0.5, measured=heights.copy(),
-        )
-        corners = np.array([[1030.0, 2030.0], [1055.0, 2032.0], [1052.0, 2061.0], [1028.0, 2058.0]])
-        roof = np.concatenate([corners, np.full((4, 1), 8.0)], axis=1)
-        house = types.SimpleNamespace(roof_tris=roof[[[0, 1, 2], [0, 2, 3]]])
-        pond = [(1070.0, 2070.0), (1090.0, 2072.0), (1088.0, 2090.0), (1072.0, 2088.0)]
-        saved, self.terrain = self.terrain, terrain
-        try:
-            mesh = self._closed(
-                buildings=types.SimpleNamespace(buildings=[house]),
-                water=self._water([(x + 0.0, y + 0.0) for x, y in pond]),
-            )
-        finally:
-            self.terrain = saved
-        self.assertTrue((mesh.face_part == CORE).any())
-        # A grid node, rounded to the centimetre, still has the node's height.
-        node = np.argmin(np.hypot(mesh.vertices[:, 0] - 1000.0 - axis[11],
-                                  mesh.vertices[:, 1] - 2000.0 - axis[5]))
-        self.assertLess(abs(mesh.vertices[node, 0] - 1000.0 - axis[11]), 0.006)
-        self.assertAlmostEqual(float(mesh.measured_z[node]), float(heights[5, 11]), places=5)
-
-
 def types_namespace(**kwargs):
     import types
 
@@ -8281,9 +6856,9 @@ def _layered_fixture():
 
 
 class TestLayeredSurfaces(unittest.TestCase):
-    """What the layered style fetches besides its own ground."""
+    """What the ground stage fetches besides the ground itself."""
 
-    def _build(self, surfaces_cfg: dict, keep_areas: bool, **extra):
+    def _build(self, **extra):
         from types import SimpleNamespace
         from unittest import mock
 
@@ -8322,55 +6897,33 @@ class TestLayeredSurfaces(unittest.TestCase):
                 sample=lambda x, y: np.full(np.shape(x), 5.0),
             )
             cfg = {"page_limit": 1000, "timeout_s": 1, "max_retries": 0,
-                   "max_pages": 1, "water": True, "land_cover": True,
-                   "water_depth_m": 1.0, **surfaces_cfg}
-            with mock.patch.object(surfaces_module, "fetch_current", fetch), \
-                    mock.patch.object(surfaces_module, "build_road_mesh", create=True):
+                   "max_pages": 1, "water": True, "land_cover": True}
+            with mock.patch.object(surfaces_module, "fetch_current", fetch):
                 return surfaces_module.build_surfaces(
-                    bbox, Path(tmp), surfaces_cfg=cfg, terrain=terrain,
-                    keep_areas=keep_areas, **extra,
+                    bbox, Path(tmp), surfaces_cfg=cfg, terrain=terrain, **extra,
                 )
 
     def test_the_outlines_the_tree_detector_needs_are_kept(self):
-        """Trees stood on parking lots in the layered style: it built no road
-        mesh, so it kept no road outlines, and the detector had nothing to keep
-        off. The outlines are kept now, the survey style's road mesh still
-        not built, and the water is there for the water mask and the ditches."""
+        """Trees stood on parking lots when no road outlines were kept, and
+        the detector had nothing to keep off. The outlines are kept, and the
+        water is there for the water mask and the ditches."""
         from src.surfaces import CLASS_PARKING
         from src.trees import _rasterize_roads, _rasterize_water
 
-        surfaces = self._build({"road_geometry": False}, keep_areas=True)
+        surfaces = self._build()
         self.assertEqual([p.surface_class for p in surfaces.roads], [CLASS_PARKING])
-        self.assertIsNone(surfaces.road_mesh)
         self.assertEqual(len(surfaces.water), 1)
         bounds, shape = (1000.0, 2000.0, 1100.0, 2100.0), (100, 100)
         roads = _rasterize_roads(surfaces, bounds, shape, {CLASS_PARKING})
         self.assertAlmostEqual(roads.sum(), 400, delta=60)
         self.assertAlmostEqual(_rasterize_water(surfaces, bounds, shape).sum(), 240, delta=60)
 
-        # Without the layered ground nothing asks for the outlines.
-        self.assertEqual(self._build({"road_geometry": False}, keep_areas=False).roads, [])
-
-    def test_the_ground_is_mended_by_the_water_before_the_roads_are_laid(self):
-        """The streets up to a canal bridge are filled once the water is
-        known, and the road mesh, laid on that ground, has to come after."""
-        from unittest import mock
-
-        order = []
-
-        class Laid(Exception):
-            pass
-
-        def lay(*_args, **_kwargs):
-            order.append("roads")
-            raise Laid
-
-        def mend(water):
-            order.append(("mend", len(water)))
-
-        with mock.patch("src.roads.build_road_mesh", lay), self.assertRaises(Laid):
-            self._build({}, keep_areas=False, before_roads=mend)
-        self.assertEqual(order, [("mend", 1), "roads"])
+    def test_the_ground_is_mended_once_the_water_is_known(self):
+        """The streets up to a canal bridge are filled from the street side,
+        which only the water says where it is."""
+        seen = []
+        self._build(with_water=lambda water: seen.append(len(water)))
+        self.assertEqual(seen, [1])
 
 
 class TestQuadTerrain(unittest.TestCase):
@@ -8755,140 +7308,6 @@ class TestQuadTerrain(unittest.TestCase):
         # Without the quay the same bank holds the bed up at 45 degrees.
         self.assertAlmostEqual(_gentle_banks(heights, loops, sizes, kind, xy, 2)[2], 4.3 - 2.5, places=6)
 
-    def test_the_triangulation_can_still_be_asked_for(self):
-        from src.layered import build_layered_ground
-
-        ground = build_layered_ground(self.terrain, self.areas, prefix="T", mesher="triangles")
-        self.assertEqual(ground.stats["mesher"], "triangles")
-        self.assertLessEqual(ground.stats["grid_error_max_m"], 0.5 + 1e-6)
-
-
-class TestRibcageTerrain(unittest.TestCase):
-    """The ribcage layout: the 3D team's, beside the grid, on the same fixture.
-
-    Quads do the work across the spaces and follow their shape, triangles
-    fill in at the edges, and the quads are never just the underlying grid.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        from src.layered import build_layered_ground
-        from src.surfaces import WaterBody
-
-        cls.terrain, cls.areas = _layered_fixture()
-        cls.ditch = WaterBody(
-            rings=[_rect_ring(1100.0, 2040.0, 1150.0, 2043.0)], level_nap=2.0,
-            area_m2=150.0, measured=True,
-        )
-        cls.ground = build_layered_ground(
-            cls.terrain, cls.areas, prefix="T", water=[cls.ditch], mesher="ribcage",
-        )
-        cls.grid = build_layered_ground(
-            cls.terrain, cls.areas, prefix="T", water=[cls.ditch], mesher="quads",
-        )
-
-    def test_it_is_the_ribcage_and_it_is_lighter(self):
-        stats = self.ground.stats
-        self.assertEqual(stats["mesher"], "ribcage")
-        self.assertTrue(set(np.unique(self.ground.mesh.face_sizes)) <= {3, 4})
-        self.assertGreater(stats["quad_share"], 0.5)
-        self.assertLess(len(self.ground.mesh.face_sizes), len(self.grid.mesh.face_sizes))
-        self.assertEqual(stats["regions_filled_whole"], 0)
-
-    def test_it_is_one_closed_sheet(self):
-        TestQuadTerrain._assert_closed(self, self.ground.mesh)
-
-    def test_a_road_is_one_quad_from_kerb_to_kerb(self):
-        """Ribs straight across the 10 m street, away from the junction and
-        the island: a ladder."""
-        from src.layered import ROAD
-
-        across = []
-        for corners in TestQuadTerrain._faces(self, self.ground, ROAD):
-            x, y = corners[:, 0], corners[:, 1]
-            if 1010.0 < x.min() and x.max() < 1060.0 and y.min() >= 2074.9 and y.max() <= 2085.1:
-                across.append(len(corners) == 4 and y.min() < 2075.1 and y.max() > 2084.9)
-        self.assertGreater(len(across), 5)
-        self.assertTrue(all(across))
-
-    def test_a_ditch_is_still_cut_in(self):
-        v = self.ground.mesh.vertices
-        middle = (v[:, 0] > 1102) & (v[:, 0] < 1148) & (v[:, 1] > 2040.2) & (v[:, 1] < 2042.8)
-        self.assertTrue(middle.any(), "no vertex inside the ditch to carve its bed with")
-        self.assertLess(float(v[middle, 2].min()), 2.0 - 0.1)
-
-    def test_it_stays_on_the_survey(self):
-        self.assertLess(self.ground.stats["grid_error_p95_m"], 0.5)
-
-    def test_an_open_space_gets_quads_turned_to_it_not_the_grid(self):
-        """A lawn set at 30 degrees to the area: its lattice runs with the
-        lawn, where the grid mesher's runs with the streets."""
-        import shapely
-
-        from src.layered import GRASS, GroundArea, build_layered_ground
-
-        centre = np.array([1080.0, 2080.0])
-        a = np.radians(30.0)
-        turn = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-        corners = np.array([[-35, -25], [35, -25], [35, 25], [-35, 25]]) @ turn.T + centre
-        lawn = GroundArea([np.vstack([corners, corners[:1]])], GRASS, "Gras")
-        ground = build_layered_ground(self.terrain, [lawn], prefix="T", mesher="ribcage")
-        mesh = ground.mesh
-        inner = shapely.Polygon(corners).buffer(-8.0)
-        angles = []
-        starts = mesh.loop_starts
-        for f in np.flatnonzero((mesh.face_kind == GRASS) & (mesh.face_sizes == 4)):
-            q = mesh.vertices[mesh.face_loops[starts[f]: starts[f] + 4], :2]
-            if not inner.contains(shapely.Point(q.mean(axis=0))):
-                continue
-            d = q[1] - q[0]
-            angles.append(np.degrees(np.arctan2(d[1], d[0])) % 90.0)
-        self.assertGreater(len(angles), 4)
-        off = (np.array(angles) - 30.0 + 45.0) % 90.0 - 45.0
-        self.assertLess(float(np.abs(off).max()), 2.0)
-
-    def test_two_regions_meet_vertex_for_vertex(self):
-        """Each region is meshed on its own; the stations on their shared
-        outline are the same on both sides, so there is no crack."""
-        import shapely
-
-        from src.ribcage_mesh import ribcage_terrain
-        from src.terrain_mesh import TerrainMesh
-
-        west = shapely.Polygon([(0, 0), (80, 0), (79.8, 160), (0, 160)])
-        east = shapely.Polygon([(80, 0), (160, 0), (160, 160), (80, 160)])
-        vertices, sizes, loops, codes, part, stats = ribcage_terrain(
-            self.terrain, [(west, 0), (east, 6 * 16 + 6)], [], codes_wet=15,
-            depth_m=0.6, paved_codes=set(),
-        )
-        mesh = TerrainMesh(
-            vertices=vertices, measured_z=vertices[:, 2], face_sizes=sizes,
-            face_loops=loops, face_kind=np.zeros(len(sizes), dtype=np.int8),
-            face_part=part.astype(np.int8), vertex_on=np.zeros(len(vertices), dtype=np.int32),
-            edges=np.zeros((0, 2), dtype=np.int64), edge_on=np.zeros(0, dtype=np.int32),
-        )
-        TestQuadTerrain._assert_closed(self, mesh)
-        self.assertEqual(stats["t_junctions_mended"], 0)
-
-    def test_the_setting_reaches_the_config(self):
-        from src.config import load_config
-
-        def load(mesher):
-            with tempfile.TemporaryDirectory() as tmp:
-                path = Path(tmp) / "c.json"
-                path.write_text(json.dumps({
-                    "name": "t",
-                    "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 137000, "ymax": 456000},
-                    "layered": {"mesher": mesher},
-                }))
-                return load_config(path)
-
-        self.assertEqual(load("Ribcage").layered["mesher"], "ribcage")
-        self.assertEqual(load("quads").layered["mesher"], "quads")
-        with self.assertRaises(ValueError):
-            load("spiderweb")
-
-
 class TestLayeredGround(unittest.TestCase):
     """The modellers' ground: a coarse terrain and the layers lying on it.
 
@@ -9004,12 +7423,10 @@ class TestLayeredGround(unittest.TestCase):
         from src.validate import CheckReport, check_terrain_mesh
 
         report = CheckReport()
-        check_terrain_mesh(report, types_namespace(mesh=self.mesh), expect_outlines=False)
+        check_terrain_mesh(report, types_namespace(mesh=self.mesh))
         failed = [str(c) for c in report.checks if not c.passed]
         self.assertEqual(failed, [])
-        names = {c.name for c in report.checks}
-        self.assertIn("terrain_follows_the_layer_outlines", names)
-        self.assertEqual(self.ground.stats["outline_edges_missing"], 0)
+        self.assertIn("terrain_is_one_closed_sheet", {c.name for c in report.checks})
 
     def test_no_face_is_flat(self):
         """A zero-area triangle dropped from the triangulation leaves its
@@ -9038,60 +7455,6 @@ class TestLayeredGround(unittest.TestCase):
         # Coarse: far fewer vertices than the grid it was fitted to.
         self.assertLess(len(self.mesh.vertices), 0.5 * gx.size)
         self.assertGreater(stats["quad_share"], 0.2)
-
-    def test_a_flat_triangle_is_mended_not_dropped(self):
-        """Three outline points on a line, (0,0), (1,0) and (2,0): the
-        triangulator gave Hazeldonk a flat triangle along them, under a
-        triangle that spans the line whole. Dropped, the middle point is a
-        corner below the line and not above it: a crack. Mended, the
-        triangle above is split at the middle point."""
-        from src.layered import _without_flat
-
-        points = np.array([[0.0, 0.0], [2.0, 0.0], [1.0, 1.0], [1.0, 0.0], [1.0, -1.0]])
-        a, b, c, m, d = range(5)
-        tris = np.array([[a, b, c], [a, m, b], [a, d, m], [m, d, b]])
-        mended = _without_flat(points, tris)
-        corners = points[mended]
-        twice = ((corners[:, 1, 0] - corners[:, 0, 0]) * (corners[:, 2, 1] - corners[:, 0, 1])
-                 - (corners[:, 2, 0] - corners[:, 0, 0]) * (corners[:, 1, 1] - corners[:, 0, 1]))
-        self.assertTrue((twice > 0).all(), "a flat or flipped triangle is left")
-        self.assertAlmostEqual(float(twice.sum()) / 2.0, 2.0)
-        edges = np.sort(np.vstack([mended[:, [0, 1]], mended[:, [1, 2]], mended[:, [2, 0]]]), axis=1)
-        unique, counts = np.unique(edges, axis=0, return_counts=True)
-        outside = {tuple(sorted(e)) for e in ((a, c), (c, b), (b, d), (d, a))}
-        for edge, count in zip(map(tuple, unique), counts):
-            self.assertEqual(count, 1 if edge in outside else 2, f"edge {edge}")
-
-    def test_the_triangulation_has_no_flat_triangle_in_it(self):
-        """Points on the 1 cm grid the outlines are snapped to, for which the
-        triangulator returns a flat triangle along (-5.65, 3.57), (-3.67,
-        5.88) and (-1.75, 8.12), inside the hull (found by search: about one
-        set in two thousand). Dropped, it leaves three cracks."""
-        import shapely
-
-        from src.layered import _delaunay
-
-        points = np.array([
-            [-5.65, 3.57], [-3.67, 5.88], [-2.99, 6.68], [-1.75, 8.12], [-0.71, 20.15],
-            [0.86, 11.17], [1.88, -4.39], [10.35, -4.0], [11.42, 24.51], [13.41, 4.61],
-            [16.14, 11.69],
-        ])
-        tris = _delaunay(points)
-        corners = points[tris]
-        twice = ((corners[:, 1, 0] - corners[:, 0, 0]) * (corners[:, 2, 1] - corners[:, 0, 1])
-                 - (corners[:, 2, 0] - corners[:, 0, 0]) * (corners[:, 1, 1] - corners[:, 0, 1]))
-        self.assertGreater(float(twice.min()), 1e-9)
-        hull = shapely.convex_hull(shapely.multipoints(points)).area
-        self.assertAlmostEqual(float(twice.sum()) / 2.0, hull, places=9)
-        edges = np.sort(np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1)
-        unique, counts = np.unique(edges, axis=0, return_counts=True)
-        self.assertLessEqual(int(counts.max()), 2)
-        # An edge with a face on one side only is on the hull: inside it, that
-        # is a crack, the middle point a corner on one side and not the other.
-        rim = shapely.convex_hull(shapely.multipoints(points)).exterior
-        middles = shapely.points(points[unique[counts == 1]].mean(axis=1))
-        self.assertLess(float(shapely.distance(rim, middles).max()), 1e-9)
-
     @staticmethod
     def _coverage(walkway):
         """A 20 m square: one walkway, road everywhere else."""
@@ -9143,20 +7506,6 @@ class TestLayeredGround(unittest.TestCase):
         pieces, removed = _without_hairpins(self._coverage(walkway))
         self.assertEqual([k // 16 for _, k in pieces], [ROAD, ROAD])
         self.assertAlmostEqual(sum(p.area for p, _ in pieces), 400.0, places=6)
-
-    def test_a_quad_is_the_two_triangles_that_were_fitted(self):
-        from src.layered import _faces
-
-        # Two triangles sharing the edge (0, 0)-(2, 2), the long way across
-        # the quad: split the other way, the quad is a different surface.
-        points = np.array([[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]])
-        tris = np.array([[0, 1, 2], [0, 2, 3]])
-        faces, codes = _faces(points, tris, np.zeros(2, dtype=np.int64))
-        self.assertEqual(len(faces), 1)
-        quad = list(faces[0])
-        self.assertEqual({quad[0], quad[2]}, {0, 2})
-        self.assertEqual(sorted(quad), [0, 1, 2, 3])
-
     def test_each_area_is_its_layer(self):
         from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY
 
@@ -9767,7 +8116,7 @@ class TestTerrainGrid(unittest.TestCase):
         # A quay wall: one metre down at x = 50. Smoothing would round it off.
         quay = lambda x, y: np.where(x < 50.0, 3.0, 2.0)
         hole = lambda x, y: (x > 70.0) & (x < 80.0) & (y > 70.0) & (y < 80.0)
-        terrain, _ = _build_fake_terrain(bbox, quay, holes=hole, smooth=3)
+        terrain = _build_fake_terrain(bbox, quay, holes=hole, smooth=3)
         col_dry = int(np.searchsorted(terrain.xs, 46.0))
         col_wet = int(np.searchsorted(terrain.xs, 54.0))
         row = int(np.searchsorted(terrain.ys, 20.0))
@@ -9781,17 +8130,14 @@ class TestTerrainGrid(unittest.TestCase):
 
         bbox = BBox(0.0, 0.0, 120.0, 120.0)
         gentle = lambda x, y: 4.0 + 0.01 * x + 0.3 * np.sin(y / 15.0)
-        terrain, saved = _build_fake_terrain(bbox, gentle)
+        terrain = _build_fake_terrain(bbox, gentle)
         self.assertAlmostEqual(terrain.grid_m, 2.0)
         self.assertEqual(terrain.n, 61)
         self.assertLess(terrain.survey_error["p95_m"], 0.01)
-        # Saved for Blender, with the surveyed copy alongside.
-        self.assertEqual(saved["heights"].shape, (61, 61))
-        self.assertIn("measured", saved)
 
         # A ground the grid cannot follow says so.
         rough = lambda x, y: 4.0 + 0.6 * np.sin(x * 2.1) * np.cos(y * 1.7)
-        coarse, _ = _build_fake_terrain(bbox, rough, grid_m=4.0)
+        coarse = _build_fake_terrain(bbox, rough, grid_m=4.0)
         self.assertGreater(coarse.survey_error["over_25cm"], 0.05)
         from src.validate import CheckReport, check_terrain
 
@@ -9827,7 +8173,8 @@ class TestTerrainGrid(unittest.TestCase):
         px = rng.uniform(11.0, 19.0, 4000)
         py = rng.uniform(0.0, 40.0, 4000)
         road = lambda x: 4.7 + 0.33 * np.abs(x - 15.0) / 4.0  # noqa: E731
-        info = lower_under(terrain, np.column_stack([px, py, road(px)]), clearance_m=0.05)
+        info = lower_under(terrain, np.column_stack([px, py, road(px)]), clearance_m=0.05,
+                           under="the road")
 
         q = np.column_stack([rng.uniform(11.2, 18.8, 500), rng.uniform(1.0, 39.0, 500)])
         ground = terrain.surface(q[:, 0], q[:, 1])
@@ -9853,7 +8200,8 @@ class TestTerrainGrid(unittest.TestCase):
         rng = np.random.default_rng(8)
         px = rng.uniform(10.0, 13.0, 6000)
         py = rng.uniform(2.0, 38.0, 6000)
-        lower_under(terrain, np.column_stack([px, py, np.full(len(px), 5.0)]), clearance_m=0.05)
+        lower_under(terrain, np.column_stack([px, py, np.full(len(px), 5.0)]), clearance_m=0.05,
+                    under="the road")
         bank_top = 6.0 - float(terrain.heights[10, 7])  # x = 14
         road_side = 6.0 - float(terrain.heights[10, 6])  # x = 12, under the road
         # Holding both below the road would have dropped the bank top by the
@@ -9861,30 +8209,10 @@ class TestTerrainGrid(unittest.TestCase):
         self.assertGreater(road_side, 1.05)
         self.assertLess(bank_top, 0.7)
         self.assertLess(bank_top, 0.5 * road_side)
-
-    def test_surface_reads_the_road_where_there_is_one(self):
-        from src.elevation import HeightRaster, TerrainResult
-        from src.geo import BBox
-
-        bbox = BBox(0.0, 0.0, 10.0, 10.0)
-        axis = np.linspace(0.0, 10.0, 6)
-        terrain = TerrainResult(
-            heights=np.full((6, 6), 1.0, dtype=np.float32), xs=axis, ys=axis,
-            bbox=bbox, center_z_nap=1.0, nodata_fraction_raw=0.0,
-            filled_fraction=0.0, geotiff_path=None, coverage_id="t",
-            resolution_m=0.5,
-        )
-        top = np.full((20, 20), np.nan)
-        top[:, :10] = 1.2  # the western half is road, rows run north-down
-        terrain.road_top = HeightRaster(top, bbox)
-        got = terrain.surface(np.array([2.0, 8.0]), np.array([5.0, 5.0]))
-        self.assertAlmostEqual(float(got[0]), 1.2)
-        self.assertAlmostEqual(float(got[1]), 1.0)
-
     def test_everything_placed_on_the_ground_uses_the_drawn_surface(self):
         """A tree, a post, a fence rail, a sleeper: placed at a height, with
         no lift to absorb a difference, so it has to be the height the model
-        draws -- the road top where there is one."""
+        draws -- the layer's top where there is one."""
         # Barriers pick the drawn surface once per feature, and the deck over
         # it where a barrier stands on a bridge (also on the drawn surface).
         for module, count in (
@@ -9899,8 +8227,8 @@ class TestTerrainGrid(unittest.TestCase):
     def test_the_built_terrain_is_checked_against_the_grid(self):
         from src.validate import CheckReport, check_built_terrain
 
-        class Grid:
-            n = 5
+        ground = types_namespace(mesh=types_namespace(
+            vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -9911,7 +8239,7 @@ class TestTerrainGrid(unittest.TestCase):
                     {"terrain": {"faces": faces, "quads": quads, "vertices": verts}}
                 ))
                 report = CheckReport()
-                check_built_terrain(report, work, Grid())
+                check_built_terrain(report, work, ground)
                 verdict = {c.name: c for c in report.checks}["terrain_built_as_planned"]
                 self.assertEqual(verdict.passed, ok, (faces, quads, verts))
                 self.assertNotIn(
@@ -9923,8 +8251,8 @@ class TestTerrainGrid(unittest.TestCase):
         diagonal everything was placed on."""
         from src.validate import CheckReport, check_built_terrain
 
-        class Grid:
-            n = 5
+        ground = types_namespace(mesh=types_namespace(
+            vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -9934,7 +8262,7 @@ class TestTerrainGrid(unittest.TestCase):
                     "exported_faces": 32 - left, "exported_non_triangles": left,
                 }}))
                 report = CheckReport()
-                check_built_terrain(report, work, Grid())
+                check_built_terrain(report, work, ground)
                 verdict = {c.name: c for c in report.checks}["terrain_exported_as_triangles"]
                 self.assertEqual(verdict.passed, ok, left)
 
@@ -11273,71 +9601,6 @@ class TestGuardrails(unittest.TestCase):
             "guardrails"], "")
 
 
-class TestPathsOverWater(unittest.TestCase):
-    """Lidar does not reflect off water, so the bare-earth grid has a hole over
-    every body and the filler interpolates across it. The result dips: measured
-    over a square kilometre of Gelderland the filled ground mid-water sits
-    1.45 m below its own bank, and a footpath draped on that follows it down
-    and disappears under the surface it is meant to cross."""
-
-    @staticmethod
-    def _body(level, ring):
-        from src.surfaces import WaterBody
-
-        return WaterBody(rings=[np.asarray(ring, dtype=float)],
-                         level_nap=level, area_m2=100.0, measured=True)
-
-    def test_a_path_does_not_dive_into_the_ditch_it_crosses(self):
-        from src.surfaces import _hold_above_water
-
-        ditch = self._body(
-            4.0, [[10, -5], [20, -5], [20, 25], [10, 25], [10, -5]]
-        )
-        points = np.array([[5.0, 10.0], [15.0, 10.0], [25.0, 10.0]])
-        # Bank, dip, bank: what the gap filler leaves behind.
-        draped = np.array([5.0, 2.6, 5.0])
-
-        held = _hold_above_water(points, draped, [ditch], 0.25)
-        self.assertAlmostEqual(held[1], 4.25, places=6)
-        # The banks are above water already and are left exactly alone.
-        self.assertAlmostEqual(held[0], 5.0, places=6)
-        self.assertAlmostEqual(held[2], 5.0, places=6)
-
-    def test_a_bridge_already_clear_of_the_water_is_left_alone(self):
-        """Held, not pinned: a real bridge rides higher than a culvert."""
-        from src.surfaces import _hold_above_water
-
-        ditch = self._body(4.0, [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]])
-        points = np.array([[5.0, 5.0]])
-        held = _hold_above_water(points, np.array([9.0]), [ditch], 0.25)
-        self.assertAlmostEqual(held[0], 9.0, places=6)
-
-    def test_each_body_holds_its_own_level(self):
-        """Levels across one area run to metres. A shared floor would lift a
-        low canal's path into the air to clear a high one."""
-        from src.surfaces import _hold_above_water
-
-        low = self._body(1.0, [[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]])
-        high = self._body(8.0, [[20, 0], [30, 0], [30, 10], [20, 10], [20, 0]])
-        points = np.array([[5.0, 5.0], [25.0, 5.0]])
-        held = _hold_above_water(points, np.array([-2.0, -2.0]), [low, high], 0.25)
-        self.assertAlmostEqual(held[0], 1.25, places=6)
-        self.assertAlmostEqual(held[1], 8.25, places=6)
-
-    def test_no_water_changes_nothing(self):
-        from src.surfaces import _hold_above_water
-
-        z = np.array([1.0, 2.0, 3.0])
-        points = np.zeros((3, 2))
-        self.assertTrue(np.array_equal(_hold_above_water(points, z, [], 0.25), z))
-        self.assertTrue(np.array_equal(_hold_above_water(points, z, None, 0.25), z))
-
-    def test_the_setting_reaches_the_config(self):
-        from src.config import DEFAULTS
-
-        self.assertEqual(DEFAULTS["surfaces"]["road_water_clearance_m"], 0.25)
-
-
 class TestCollisionLayer(unittest.TestCase):
     """Physics proxies, for a simulation rather than a picture.
 
@@ -12422,7 +10685,7 @@ class TestCollisionLayer(unittest.TestCase):
         namespace: dict = {}
         exec(body.group(0), namespace)  # noqa: S102 - our own source
         reused = namespace["reused_colliders"]()
-        self.assertIn("Terrain", reused)
+        self.assertIn("*_Terrein, *_Wegen, *_Snelweg, *_Voetpaden, *_Gras", reused)
         # One object per building now, named after its BAG pand.
         self.assertIn("Pand_*", reused)
         for name, why in reused.items():
@@ -13330,11 +11593,11 @@ class TestUIServer(unittest.TestCase):
         self.server = server
 
     def test_an_area_carries_the_settings_it_was_built_with(self):
-        """Opnieuw bouwen puts the area back on the map with its style and
-        detail. A model from before build records is known by what work/
-        says: the page's own runs leave work/<name>/ui_config.json, a
-        command-line run only the style in its scene. A folder with no model
-        in it is the start of one, and is not listed."""
+        """Opnieuw bouwen puts the area back on the map with its detail. A
+        model from before build records is known by what work/ says: the
+        page's own runs leave work/<name>/ui_config.json, a command-line run
+        nothing. A folder with no model in it is the start of one, and is not
+        listed."""
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -13344,15 +11607,15 @@ class TestUIServer(unittest.TestCase):
                 (root / "output" / name / "metadata.json").write_text("{}")
             (root / "work" / "a").mkdir(parents=True)
             (root / "work" / "a" / "ui_config.json").write_text(json.dumps(
-                {"style": "survey", "detail": "high", "export": {"collision": True}}))
+                {"detail": "high", "export": {"collision": True}}))
             (root / "work" / "b").mkdir(parents=True)
-            (root / "work" / "b" / "scene.json").write_text(json.dumps({"style": "layered"}))
+            (root / "work" / "b" / "scene.json").write_text(json.dumps({"name": "b"}))
             (root / "output" / "half").mkdir(parents=True)
             (root / "output" / "half" / "aerial.png").write_bytes(b"")
             with mock.patch.object(self.server, "REPO_ROOT", root):
                 by_name = {a["name"]: a["settings"] for a in self.server.list_areas()}
-        self.assertEqual(by_name["a"], {"style": "survey", "detail": "high", "collision": True})
-        self.assertEqual(by_name["b"], {"style": "layered"})
+        self.assertEqual(by_name["a"], {"detail": "high", "collision": True})
+        self.assertEqual(by_name["b"], {})
         self.assertEqual(by_name["c"], {})
         self.assertNotIn("half", by_name)
 
@@ -13393,26 +11656,6 @@ class TestUIServer(unittest.TestCase):
         self.assertEqual(loaded.terrain["grid_m"], 4.0)
         self.assertEqual(loaded.facade["variants"], 4)
         self.assertEqual(loaded.buildings["clip_mode"], "intersect")
-
-    def test_the_ground_layout_choice_reaches_the_build_and_comes_back(self):
-        """The form's Grondindeling: Raster or Ribbenkast, so the two can be
-        built side by side and the card says which is which."""
-        payload = {
-            "name": "somewhere",
-            "bbox": {"xmin": 136000, "ymin": 455000, "xmax": 136500, "ymax": 455500},
-            "style": "layered",
-            "mesher": "ribcage",
-        }
-        config = self.server.build_config(payload)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "c.json"
-            path.write_text(json.dumps(config))
-            self.assertEqual(load_config(path).layered["mesher"], "ribcage")
-        self.assertNotIn("layered", self.server.build_config({**payload, "mesher": None}))
-        html = (REPO_ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('name="mesher" value="ribcage"', html)
-        self.assertIn('setRadio("mesher"', html)
-
     def test_defaults_apply_when_the_form_omits_fields(self):
         config = self.server.build_config(
             {
@@ -13554,18 +11797,11 @@ class TestUIServer(unittest.TestCase):
         fine = dict(large, size_px=8192)
         self.assertGreater(estimate(fine)["seconds"], estimate(coarse)["seconds"])
 
-        # Previews cost more than every data stage put together.
-        with_preview = dict(large, preview=True)
-        without = dict(large, preview=False)
-        self.assertGreater(
-            estimate(with_preview)["seconds"], 1.5 * estimate(without)["seconds"]
-        )
-
         # Turning a source off has to make the estimate smaller.
         for flag in ("trees", "furniture", "usage", "water"):
             self.assertLess(
-                estimate({**without, flag: False, "land_cover": flag != "water"})["seconds"],
-                estimate(without)["seconds"],
+                estimate({**large, flag: False, "land_cover": flag != "water"})["seconds"],
+                estimate(large)["seconds"],
                 f"disabling {flag} did not reduce the estimate",
             )
 
@@ -13592,9 +11828,8 @@ class TestUIServer(unittest.TestCase):
         # (2 s + 8 s a square kilometre): not measured since the signs left it.
         traffic_km, traffic_quarter = 10.0, 4.0
         measured = [
-            (seconds(1000, 4096, preview=True), 468 + mesh + roofs_km + traffic_km),
-            (seconds(1000, 4096, preview=False), 218 + mesh + roofs_km + traffic_km),
-            (seconds(500, 2048, preview=False), 75 + mesh / 4 + roofs_quarter + traffic_quarter),
+            (seconds(1000, 4096), 218 + mesh + roofs_km + traffic_km),
+            (seconds(500, 2048), 75 + mesh / 4 + roofs_quarter + traffic_quarter),
         ]
         for predicted, actual in measured:
             self.assertLess(
@@ -13623,11 +11858,6 @@ class TestUIServer(unittest.TestCase):
         self.assertEqual(snapshot["stage"], "ground surfaces (BGT water)")
         self.assertGreater(snapshot["fraction"], 0.0)
         self.assertLess(snapshot["fraction"], 1.0)
-
-        # Previews run after the last numbered stage and dominate the runtime,
-        # so they get named rather than looking like a stall.
-        job.log("12:05:00 INFO pipeline | running preview.py via bpy")
-        self.assertEqual(job.snapshot(0)["stage"], "rendering previews")
 
         job.status = "done"
         job.finished = job.started + 42
@@ -13828,7 +12058,7 @@ class TestUIVersions(unittest.TestCase):
     def job(self, name: str, returncode: int, status: str = "running"):
         job = self.server.Job("j-" + name, name, {"bbox": {}}, 10.0,
                               payload={"name": name, "title": "Maliebaan, Utrecht",
-                                       "bbox": {}, "style": "layered", "sources": ["trees"]})
+                                       "bbox": {}, "detail": "standard", "sources": ["trees"]})
         job.status = status
         job.started = time.time() - 5
         job.finished = time.time()
@@ -13846,7 +12076,7 @@ class TestUIVersions(unittest.TestCase):
         self.assertEqual((out / "model.fbx").read_text(), "new")
         record = self.server.read_record(out)
         self.assertEqual(record["title"], "Maliebaan, Utrecht")
-        self.assertEqual(record["settings"], {"style": "layered", "sources": ["trees"]})
+        self.assertEqual(record["settings"], {"detail": "standard", "sources": ["trees"]})
         self.assertFalse(self.server.staging_dir("a").exists())
         kept = list((self.root / "versies" / "a").iterdir())
         self.assertEqual(len(kept), 1)
@@ -13981,10 +12211,10 @@ class TestUIVersions(unittest.TestCase):
         new run's config overwrites work/ui_config.json."""
         self.model(self.root / "output" / "a", "old")
         (self.root / "work" / "a").mkdir(parents=True)
-        (self.root / "work" / "a" / "ui_config.json").write_text(json.dumps({"style": "survey"}))
+        (self.root / "work" / "a" / "ui_config.json").write_text(json.dumps({"detail": "high"}))
         self.server.remember_current_build("a")
         record = self.server.read_record(self.root / "output" / "a")
-        self.assertEqual(record["settings"], {"style": "survey"})
+        self.assertEqual(record["settings"], {"detail": "high"})
 
     def test_deleting_a_place_removes_its_history_too(self):
         self.model(self.root / "output" / "a", "now")
@@ -14030,7 +12260,7 @@ class TestUIPage(unittest.TestCase):
     def test_the_settings_that_matter_are_explained(self):
         """Every control a first-time user has to answer carries its own help,
         rather than one note at the top of the group."""
-        for control in ("q", "size", "name", "detail", "preview", "collision"):
+        for control in ("q", "size", "name", "detail", "collision"):
             self.assertIn(
                 control, self.page.explained, f"the control {control} has no help marker"
             )
@@ -14073,70 +12303,23 @@ class TestUIPage(unittest.TestCase):
         self.assertEqual(options, set(DETAIL_PRESETS))
 
     def test_there_are_no_sliders_left(self):
-        """The ask was fewer controls. What is left: where, which style, how
-        much detail, which layers, and whether to add collision shapes and
-        previews -- and, for the layered style only, the ground layout, asked
-        for so the grid and the ribcage can be built side by side. And two for
-        street photos: adding your own, and whether Mapillary's may become
-        wall textures, which is a licence decision no default can make. The
-        goal sets the others in one go, so most builds need only that."""
+        """The ask was fewer controls. What is left: where, how much detail,
+        which layers, and whether to add collision shapes. And two for street
+        photos: adding your own, and whether Mapillary's may become wall
+        textures, which is a licence decision no default can make. The goal
+        sets the others in one go, so most builds need only that."""
         self.assertNotIn('type="range"', self.html)
         controls = set(re.findall(r'<(?:input|select)[^>]*\bid="(\w+)"', self.html))
         groups = set(re.findall(r'<input type="radio" name="(\w+)"', self.html))
-        # The model list's own search and style filter are not build
-        # settings, and neither are the 3D view's search and wireframe choice.
+        # The model list's own search is not a build setting, and neither are
+        # the 3D view's search and wireframe choice.
         self.assertEqual(
             # Outside the build form: finding models, the viewer, and the one-off
-        # setup ticked off on an area page.
-        (controls | groups) - {"modelStyle", "modelFilter", "viewerSearch", "wireMode",
-                               "setupBlender", "setupUnity"},
-            {"q", "size", "name", "goal", "style", "detail", "mesher", "preview", "collision",
-             "photoInput", "mlyTextures"},
+            # setup ticked off on an area page.
+            (controls | groups) - {"modelFilter", "viewerSearch", "wireMode",
+                                   "setupBlender", "setupUnity"},
+            {"q", "size", "name", "goal", "detail", "collision", "photoInput", "mlyTextures"},
         )
-
-    def test_the_styles_match_the_server(self):
-        """The page greys out what a style cannot have and unticks what it
-        starts without; the config decides both. Held equal here: a source
-        the page lets through in a style that cannot build it would be
-        dropped by the config with only a log line to say so."""
-        from src.config import STYLE_LOCKED, STYLE_PRESETS
-        from src.sources import SOURCES
-
-        body = re.search(r"const STYLE = \{(.*?)\n\};", self.html, re.S).group(1)
-        shown = {
-            name: {
-                key: set(re.findall(r'"(\w+)"', ids))
-                for key, ids in re.findall(r"(\w+): \[([^\]]*)\]", values)
-            }
-            for name, values in re.findall(r"(\w+):\s*\{([^}]*)\}", body)
-        }
-        self.assertEqual(set(shown), set(STYLE_PRESETS))
-        options = set(re.findall(r'name="style" value="(\w+)"', self.html))
-        self.assertEqual(options, set(STYLE_PRESETS))
-
-        def value(tree: dict, path) -> object:
-            for key in path:
-                tree = tree.get(key, {}) if isinstance(tree, dict) else {}
-            return tree if not isinstance(tree, dict) or tree else None
-
-        for style in STYLE_PRESETS:
-            locked = {
-                source.id for source in SOURCES
-                if source.toggles and all(
-                    STYLE_LOCKED[style].get(tuple(path)) is False for path in source.toggles
-                )
-            }
-            unticked = {
-                source.id for source in SOURCES
-                if source.toggles and source.id not in locked and all(
-                    value(STYLE_PRESETS[style], path) is False for path in source.toggles
-                )
-            }
-            self.assertEqual(shown[style]["locked"], locked, style)
-            self.assertEqual(shown[style]["unticked"], unticked, style)
-        sentences = re.search(r"const STYLE_PLAIN = \{(.*?)\n\};", self.html, re.S).group(1)
-        self.assertEqual(set(re.findall(r"^\s*(\w+):", sentences, re.M)), set(STYLE_PRESETS))
-
     def _js_table(self, name: str) -> str:
         return re.search(rf"const {name} = [\[{{](.*?)\n[\]}}];", self.html, re.S).group(1)
 
@@ -14174,9 +12357,7 @@ class TestUIPage(unittest.TestCase):
         for call in re.findall(r"with Stage\(\s*(.*?),\s*(?:next_step\(\)|total)", pipeline, re.S):
             printed |= set(re.findall(r'"([^"]+)"', call))
         self.assertGreater(len(printed), 15, "the stage labels are no longer found")
-        from ui import server
-
-        printed |= {server.PREVIEW_STAGE, "starting"}
+        printed |= {"starting"}
         said = set(re.findall(r'^\s*"([^"]+)": "', self._js_table("STAGE_NL"), re.M))
         self.assertEqual(sorted(printed - said), [], "stages without Dutch")
         self.assertEqual(sorted(said - printed), [], "Dutch for stages that no longer exist")
@@ -14199,24 +12380,21 @@ class TestUIPage(unittest.TestCase):
         self.assertEqual(sorted(said - names), [], "Dutch for checks that no longer exist")
 
     def test_the_goals_name_real_settings(self):
-        """A goal that names a layer, style or detail level the server does not
-        have would never match what is on screen, and show Aangepast forever."""
-        from src.config import DETAIL_PRESETS, STYLE_PRESETS
+        """A goal that names a layer or detail level the server does not have
+        would never match what is on screen, and show Aangepast forever."""
+        from src.config import DETAIL_PRESETS
         from src.sources import SOURCES
 
         body = self._js_table("GOALS")
         self.assertEqual(set(re.findall(r"^  (\w+):\s*\{", body, re.M)), {"unity", "blender", "quick"})
         options = set(re.findall(r'name="goal" value="(\w+)"', self.html))
         self.assertEqual(options, {"unity", "blender", "quick", "custom"})
-        for style in re.findall(r'style: "(\w+)"', body):
-            self.assertIn(style, STYLE_PRESETS)
         for detail in re.findall(r'detail: "(\w+)"', body):
             self.assertIn(detail, DETAIL_PRESETS)
         optional = {s.id for s in SOURCES if not s.required}
         for ids in re.findall(r"(?:only|except): \[([^\]]*)\]", body):
             for source_id in re.findall(r'"(\w+)"', ids):
                 self.assertIn(source_id, optional)
-
 
 
     def test_the_3d_view_is_there_and_starts_hidden(self):
@@ -14581,7 +12759,7 @@ class TestBuildQueue(unittest.TestCase):
         self.gate.set()
         lock = threading.Lock()
 
-        def fake_run(job, preview):
+        def fake_run(job):
             with lock:
                 self.busy += 1
                 self.most = max(self.most, self.busy)
@@ -14662,7 +12840,7 @@ class TestBuildQueue(unittest.TestCase):
             (folder / "ui_config.json").write_text(json.dumps({"name": name, "bbox": {"xmin": 1}}))
             (folder / "run.json").write_text(json.dumps({
                 "id": f"r-{name}", "name": name, "status": status, "queued_at": time.time(),
-                "estimate": 60, "preview": False, "step": 4, "total_steps": 15}))
+                "estimate": 60, "step": 4, "total_steps": 15}))
         (self.root / "work" / "cut_off" / "run.log").write_text("Step 4/15  buildings\n")
         self.assertEqual(self.server.restore_jobs(), 1)
         cut = self.server.JOBS["r-cut_off"]
@@ -14742,16 +12920,16 @@ class TestBuildQueue(unittest.TestCase):
         import zipfile
 
         folder = self.root / "output" / "zipped"
-        (folder / "preview").mkdir(parents=True)
+        (folder / "photo_checks").mkdir(parents=True)
         (folder / "model.fbx").write_bytes(b"FBX " * 1000)
         (folder / "aerial.png").write_bytes(b"\x89PNG" + bytes(500))
-        (folder / "preview" / "preview_top.png").write_bytes(b"\x89PNG")
+        (folder / "photo_checks" / "wall_1.png").write_bytes(b"\x89PNG")
         buffer = io.BytesIO()
         self.assertEqual(self.server.write_zip(folder, "zipped", buffer), 3)
         with zipfile.ZipFile(io.BytesIO(buffer.getvalue())) as archive:
             info = {i.filename: i for i in archive.infolist()}
             self.assertEqual(set(info), {"zipped/model.fbx", "zipped/aerial.png",
-                                         "zipped/preview/preview_top.png"})
+                                         "zipped/photo_checks/wall_1.png"})
             self.assertEqual(info["zipped/aerial.png"].compress_type, zipfile.ZIP_STORED)
             self.assertEqual(info["zipped/model.fbx"].compress_type, zipfile.ZIP_DEFLATED)
             self.assertEqual(archive.read("zipped/model.fbx"), b"FBX " * 1000)
@@ -17579,7 +15757,6 @@ class TestTrafficSigns(unittest.TestCase):
         heading = math.degrees(math.atan2(20, 200))
         self.assertAlmostEqual(record["facing_deg"], (90 - (180 + heading)) % 360, places=0)
         self.assertEqual(record["onderborden"], [{"code": "OTHER", "text": "uitgezonderd"}])
-
 
 
 class TestKitMaterials(unittest.TestCase):

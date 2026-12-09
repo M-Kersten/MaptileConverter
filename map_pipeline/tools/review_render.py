@@ -9,7 +9,7 @@ at eye level before the model goes to Unity.
         --blend output/<area>/model.blend --out work/_review/<label>/<area> --board
 
 Cycles on the CPU under a physical sky: it needs no display and no GPU, which
-the Workbench preview does.
+Workbench and EEVEE do.
 
 The materials render as the .blend holds them. The .blend is never saved.
 
