@@ -781,6 +781,16 @@ with PBR materials, prefabs where they exist and a report of what is missing.
    `Collision_*` with their renderers off, and the custom properties
    (`bag_id`, `build_year`, `function`) stored on a small `BuildingInfo`
    component. These are the six manual steps of the README today.
+   Check the axes first. The FBX declares Unity's own axes (up +Y, front
+   +Z) and its roots carry a rotation of -90 degrees about X. Read from the
+   file in P1.4: Unity's change of handedness will likely put a stand-in at
+   (-x, y, -z) of its placement, so the model is turned 180 degrees about Y
+   against the contract. Compare `Tree_00001` with its placement on the
+   first import; if it is turned, rotate the area root 180 degrees about Y in
+   the postprocessor and spawn under it with the manifest's x, y, z as they
+   are. An edit-mode test holds one stand-in to its placement within 1 mm.
+   Tints in `materials.json` are linear and can exceed 1 (`Fietspad` red is
+   2.5): set `_BaseColor` from them as linear values, unclamped.
 4. **Area material.** `M_aerial` per area: base map `aerial.png`, plus a
    detail map from the library at a 2 m repeat, so the photo has grain up close.
 5. **Spawner.** Reads `placements.json`, finds prefabs by the file name rule

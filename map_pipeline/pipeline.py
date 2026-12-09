@@ -83,6 +83,7 @@ from src.structures import (  # noqa: E402
     deck_surface,
     save_structures,
 )
+from src.placements import write_placements  # noqa: E402
 from src.surfaces import build_surfaces, write_land_cover  # noqa: E402
 from src.trees import (  # noqa: E402
     TreeSet,
@@ -747,6 +748,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             )
             if len(trees):
                 write_tree_list(trees, config.geo, out_dir)
+                write_placements(
+                    out_dir, config.geo, terrain.center_z_nap, trees=trees.trees
+                )
                 if bool(config.trees["geometry"]):
                     tree_texture = generate_tree_texture(
                         work_dir, size_px=int(config.trees["texture_px"])

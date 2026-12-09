@@ -67,7 +67,8 @@ today they are twelve shapes of 52 to 84 triangles.
 | Median height | 8.5 m | 8.9 m | 11.3 m |
 | Tallest | 33 m | 30 m | 30 m |
 
-Keys. Size follows the measured height.
+Keys. Size follows the measured height; a height on a bound takes the
+larger size.
 
 | Key | Height | Own height of the prefab | Variants wanted |
 |---|---|---|---|
@@ -75,8 +76,10 @@ Keys. Size follows the measured height.
 | `tree.deciduous.m` | 8 to 14 m | 11 m | 3 |
 | `tree.deciduous.l` | 14 to 22 m | 17 m | 3 |
 | `tree.deciduous.xl` | over 22 m | 26 m | 2 |
-| `tree.conifer.m` | under 14 m | 11 m | 1 |
-| `tree.conifer.l` | over 14 m | 18 m | 2 |
+| `tree.conifer.s` | under 8 m | | none |
+| `tree.conifer.m` | 8 to 14 m | 11 m | 1 |
+| `tree.conifer.l` | 14 to 22 m | 18 m | 2 |
+| `tree.conifer.xl` | over 22 m | | none |
 
 Fourteen prefabs cover every tree in every area. Conifers have the same four
 size keys as the others; with two prefabs the nearest size is used.
