@@ -43,38 +43,68 @@ class TestLayeredGround(unittest.TestCase):
         return int(self.mesh.face_kind[face]), (MATERIAL_NAMES[material] if material >= 0 else None)
 
     def test_the_bgt_is_read_the_way_the_modellers_draw_it(self):
-        from src.layered import GRASS, MOTORWAY, ROAD, WALKWAY, classify
+        """Every surface in a material of its own, read from the finest word
+        the BGT gives; what is not paved is the terrain's, not kerbed."""
+        from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY, classify
 
+        road, path = {"functie": "rijbaan lokale weg"}, {"functie": "voetpad"}
+        closed, open_ = {"fysiek_voorkomen": "gesloten verharding"}, {"fysiek_voorkomen": "open verharding"}
         cases = [
-            ("wegdeel", {"functie": "rijbaan autosnelweg", "fysiek_voorkomen": "gesloten verharding"},
-             (MOTORWAY, "Asfalt")),
-            ("wegdeel", {"functie": "rijbaan autoweg"}, (MOTORWAY, "Asfalt")),
-            ("wegdeel", {"functie": "rijbaan lokale weg", "fysiek_voorkomen": "gesloten verharding"},
-             (ROAD, "Asfalt")),
-            ("wegdeel", {"functie": "rijbaan lokale weg", "plus_fysiek_voorkomen": "klinkers"},
+            ("wegdeel", {"functie": "rijbaan autosnelweg", **closed}, (MOTORWAY, "Asfalt")),
+            ("wegdeel", {**road, **closed}, (ROAD, "Asfalt")),
+            ("wegdeel", {**road, **open_}, (ROAD, "Klinkers_Grijs")),
+            ("wegdeel", {**road, **open_, "plus_fysiek_voorkomen": "gebakken klinkers"},
              (ROAD, "Bakstenen")),
-            ("wegdeel", {"functie": "fietspad"}, (ROAD, "Fietspad")),
-            ("wegdeel", {"functie": "voetpad"}, (WALKWAY, "Beton_Geel")),
-            ("wegdeel", {"functie": "voetgangersgebied"}, (WALKWAY, "Beton_Geel")),
-            ("wegdeel", {"functie": "ruiterpad", "fysiek_voorkomen": "onverhard"}, None),
-            ("ondersteunendwegdeel", {"functie": "verkeerseiland", "fysiek_voorkomen": "open verharding"},
+            ("wegdeel", {"functie": "parkeervlak", **open_,
+                         "plus_fysiek_voorkomen": "betonstraatstenen"}, (ROAD, "Klinkers_Grijs")),
+            ("wegdeel", {"functie": "fietspad", **open_,
+                         "plus_fysiek_voorkomen": "gebakken klinkers"}, (ROAD, "Fietspad")),
+            ("wegdeel", {**path, **open_}, (WALKWAY, "Beton_Geel")),
+            ("wegdeel", {**path, **open_, "plus_fysiek_voorkomen": "tegels"},
              (WALKWAY, "Beton_Geel")),
-            ("ondersteunendwegdeel", {"functie": "verkeerseiland", "fysiek_voorkomen": "groenvoorziening"},
-             (GRASS, "Gras")),
-            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "groenvoorziening"},
-             (GRASS, "Gras")),
+            ("wegdeel", {"functie": "voetgangersgebied", **closed}, (WALKWAY, "Asfalt")),
+            ("wegdeel", {**path, "fysiek_voorkomen": "half verhard"}, (TERRAIN, "Grind")),
+            ("wegdeel", {"functie": "ruiterpad", "fysiek_voorkomen": "onverhard"},
+             (TERRAIN, "Aarde")),
+            ("ondersteunendwegdeel", {"functie": "verkeerseiland", **open_},
+             (WALKWAY, "Beton_Geel")),
+            ("ondersteunendwegdeel", {"functie": "verkeerseiland",
+                                      "fysiek_voorkomen": "groenvoorziening"}, (GRASS, "Gras")),
+            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "groenvoorziening",
+                                      "plus_fysiek_voorkomen": "planten"}, (GRASS, "Beplanting")),
             ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "half verhard"},
-             (ROAD, "Verharding")),
-            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "onverhard"}, None),
+             (TERRAIN, "Grind")),
             ("begroeidterreindeel", {"fysiek_voorkomen": "grasland overig"}, (GRASS, "Gras")),
-            ("onbegroeidterreindeel", {"fysiek_voorkomen": "gesloten verharding"},
-             (ROAD, "Verharding")),
-            ("onbegroeidterreindeel", {"fysiek_voorkomen": "zand"}, None),
+            ("begroeidterreindeel", {"fysiek_voorkomen": "loofbos"}, (GRASS, "Bosgrond")),
+            ("onbegroeidterreindeel", closed, (ROAD, "Verharding")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "erf"}, (TERRAIN, "Klinkers_Grijs")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "onverhard",
+                                       "plus_fysiek_voorkomen": "zand"}, (TERRAIN, "Zand")),
+            ("ondersteunendwaterdeel", {"type": "oever, slootkant"}, (GRASS, "Gras")),
             ("waterdeel", {"type": "watergang"}, None),
         ]
         for collection, properties, want in cases:
             with self.subTest(collection=collection, properties=properties):
                 self.assertEqual(classify(collection, properties), want)
+
+    def test_a_word_the_table_has_not_got_is_counted(self):
+        """Nothing falls through to a default unsaid: the stage logs these."""
+        from collections import Counter
+
+        from src.layered import MATERIAL_NAMES, ROAD, WORD_MATERIALS, _PAVED, classify
+        from src.materials import material
+
+        unknown = Counter()
+        got = classify("wegdeel", {"functie": "rijbaan lokale weg",
+                                   "fysiek_voorkomen": "open verharding",
+                                   "plus_fysiek_voorkomen": "glas"}, unknown)
+        self.assertEqual(got, (ROAD, "Klinkers_Grijs"))
+        self.assertEqual(unknown, Counter({("wegdeel", "glas"): 1}))
+        # And whatever it can say is a ground material of the table.
+        named = set(WORD_MATERIALS.values()) | {m for pair in _PAVED.values() for m in pair}
+        self.assertLessEqual(named, set(MATERIAL_NAMES))
+        for name in MATERIAL_NAMES:
+            material(name)
 
     def test_the_terrain_is_one_closed_sheet(self):
         from src.checks.report import CheckReport
@@ -130,13 +160,13 @@ class TestLayeredGround(unittest.TestCase):
         goes to the road beside it; nothing else moves."""
         import shapely
 
-        from src.layered import WALKWAY, _hairpins, _without_hairpins
+        from src.layered import SLOTS, WALKWAY, _hairpins, _without_hairpins
 
         walkway = shapely.Polygon([(0, 0), (10, 0), (10, 1.9), (18, 2.0), (10, 2.1),
                                    (10, 4), (0, 4)])
         pieces, removed = _without_hairpins(self._coverage(walkway))
         self.assertGreaterEqual(removed, 1)
-        trimmed = next(p for p, k in pieces if k // 16 == WALKWAY)
+        trimmed = next(p for p, k in pieces if k // SLOTS == WALKWAY)
         self.assertEqual(_hairpins(trimmed), set())
         self.assertAlmostEqual(trimmed.area, 40.0, places=6)
         self.assertAlmostEqual(sum(p.area for p, _ in pieces), 400.0, places=6)
@@ -148,21 +178,21 @@ class TestLayeredGround(unittest.TestCase):
         by corner once ate 900 m2 of Hazeldonk's footpaths."""
         import shapely
 
-        from src.layered import WALKWAY, _without_hairpins
+        from src.layered import SLOTS, WALKWAY, _without_hairpins
 
         walkway = shapely.Polygon([(0, 0), (4, 0), (19, 1.5), (4, 3), (0, 3)])
         pieces, _ = _without_hairpins(self._coverage(walkway))
-        kept = next(p for p, k in pieces if k // 16 == WALKWAY)
+        kept = next(p for p, k in pieces if k // SLOTS == WALKWAY)
         self.assertAlmostEqual(kept.area, walkway.area, places=6)
 
     def test_a_walkway_too_thin_for_kerbs_joins_its_neighbour(self):
         import shapely
 
-        from src.layered import ROAD, _without_hairpins
+        from src.layered import ROAD, SLOTS, _without_hairpins
 
         walkway = shapely.Polygon([(2, 5), (12, 5.2), (2, 5.4)])
         pieces, removed = _without_hairpins(self._coverage(walkway))
-        self.assertEqual([k // 16 for _, k in pieces], [ROAD, ROAD])
+        self.assertEqual([k // SLOTS for _, k in pieces], [ROAD, ROAD])
         self.assertAlmostEqual(sum(p.area for p, _ in pieces), 400.0, places=6)
 
     def test_each_area_is_its_layer(self):
@@ -174,6 +204,7 @@ class TestLayeredGround(unittest.TestCase):
             (1080.0, 2120.0): (ROAD, "Bakstenen"),
             (1050.0, 2073.5): (WALKWAY, "Beton_Geel"),
             (1125.0, 2125.0): (GRASS, "Gras"),
+            (1040.0, 2120.0): (TERRAIN, "Klinkers_Grijs"),
             (1010.0, 2150.0): (TERRAIN, None),
         }
         for (x, y), want in probes.items():

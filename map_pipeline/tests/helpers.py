@@ -64,12 +64,13 @@ def _layered_fixture():
     Lumpy ground with the motorway on a 2 m bank along the south, a street
     across the middle with a footpath either side and a brick side street
     off it to the north, a lawn, a green traffic island in the street (a
-    hole in the street's polygon, as the BGT has it), and a bridge deck at
-    level 1, which the layers leave to the structures stage.
+    hole in the street's polygon, as the BGT has it), a paved yard, which
+    the terrain keeps in its own material, and a bridge deck at level 1,
+    which the layers leave to the structures stage.
     """
     from src.elevation import TerrainResult
     from src.geo import BBox
-    from src.layered import GRASS, MOTORWAY, ROAD, WALKWAY, GroundArea
+    from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY, GroundArea
 
     bbox = BBox(1000.0, 2000.0, 1160.0, 2160.0)
     axis_x = np.linspace(bbox.xmin, bbox.xmax, 81)
@@ -94,6 +95,7 @@ def _layered_fixture():
         GroundArea([_rect_ring(1085.0, 2085.0, 1160.0, 2088.0)], WALKWAY, "Beton_Geel"),
         GroundArea([island], GRASS, "Gras"),
         GroundArea([_rect_ring(1100.0, 2100.0, 1150.0, 2150.0)], GRASS, "Gras"),
+        GroundArea([_rect_ring(1020.0, 2100.0, 1060.0, 2140.0)], TERRAIN, "Klinkers_Grijs"),
         GroundArea([_rect_ring(1030.0, 2000.0, 1040.0, 2045.0)], ROAD, "Asfalt", level=1),
     ]
     return terrain, areas

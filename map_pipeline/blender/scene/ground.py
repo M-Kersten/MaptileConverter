@@ -480,14 +480,16 @@ def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     _GROUND.clear()
     _GROUND.update(vertices=vertices, loops=loops, starts=starts, sizes=sizes)
 
-    materials = {name: table_material(name) for name in material_names}
     photo = aerial_material(scene, out_dir)
 
     # ---- the terrain: the ground no layer covers ---------------------------
+    # Yards, gravel and sand in their own materials, the photo (slot 0)
+    # where the BGT says nothing.
     bare = np.flatnonzero((face_object < 0) | (face_layer == 0))
     points, local, local_starts, local_sizes, used = _faces_subset(
         vertices, loops, starts, sizes, bare
     )
+    slots, slot = _slots(face_material[bare])
     with _Layer(f"{prefix}_Terrain", f"{prefix}_Terrain"):
         terrain = build_mesh_object(
             str(data["terrain_name"]),
@@ -495,9 +497,9 @@ def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
             local,
             local_starts,
             local_sizes,
-            planar_uv(points[local][:, :2], bbox_local),
-            np.zeros(len(local_sizes)),
-            [photo],
+            ground_uv(points, local, local_sizes, face_material[bare], bbox_local),
+            slot + 1,
+            [photo] + [table_material(material_names[m]) for m in slots],
             shade_smooth=True,
         )
         terrain["maptile_role"] = "terrain"
@@ -512,13 +514,13 @@ def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
         curb_group = load_curb_generator() if cfg.get("kerbs", True) else None
         made = _layer_objects(
             scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-            names, layers, lifts, material_names, materials, curb_group,
+            names, layers, lifts, material_names, curb_group,
             only=lambda layer: layer != LAYER_GRASS,
         )
     with _Layer("Terrain Cutout", "Terrain_Cutout"):
         made += _layer_objects(
             scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-            names, layers, lifts, material_names, materials, curb_group,
+            names, layers, lifts, material_names, curb_group,
             only=lambda layer: layer == LAYER_GRASS,
         )
     kerbed = sum(1 for _, layer, kerbs in made if kerbs)
@@ -591,9 +593,26 @@ def split_pinches(points, loops, starts, sizes):
     return points, loops
 
 
+def _slots(face_material):
+    """The table materials faces wear, sorted, and each face's slot among
+    them; -1, the photo, for a face in none."""
+    slots = sorted({int(m) for m in face_material if m >= 0})
+    slot_of = np.full(max(slots, default=0) + 2, -1, dtype=np.int64)
+    slot_of[slots] = np.arange(len(slots))
+    return slots, slot_of[face_material]
+
+
+def ground_uv(points, loops, sizes, face_material, bbox_local):
+    """One UV per loop (contract 4.3): metres, local x and y, on a face in a
+    table material; the photo's own on a face that wears it (material -1)."""
+    corners = points[loops][:, :2]
+    photo = np.repeat(np.asarray(face_material) < 0, sizes)[:, None]
+    return np.where(photo, planar_uv(corners, bbox_local), corners)
+
+
 def _layer_objects(
     scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-    names, layers, lifts, material_names, materials, curb_group, only,
+    names, layers, lifts, material_names, curb_group, only,
 ) -> list:
     """One object per name: its faces of the ground, where they are."""
     made = []
@@ -618,17 +637,16 @@ def _layer_objects(
         local_starts = np.concatenate([[0], np.cumsum(face_sizes)[:-1]]).astype(np.int64)
         if layer == LAYER_WALKWAY and curb_group is not None:
             points, local = split_pinches(points, local, local_starts, face_sizes)
-        slots = sorted({int(m) for m in face_material[faces] if m >= 0})
-        slot_of = {m: i for i, m in enumerate(slots)}
+        slots, slot = _slots(face_material[faces])
         obj = build_mesh_object(
             name,
             points,
             local,
             local_starts,
             face_sizes,
-            planar_uv(points[local][:, :2], bbox_local),
-            np.array([slot_of.get(int(m), 0) for m in face_material[faces]]),
-            [materials[material_names[m]] for m in slots] or [curb_material],
+            ground_uv(points, local, face_sizes, face_material[faces], bbox_local),
+            np.maximum(slot, 0),
+            [table_material(material_names[m]) for m in slots] or [curb_material],
             shade_smooth=False,
         )
         obj["maptile_role"] = LAYER_ROLES.get(layer, "ground")

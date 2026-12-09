@@ -724,6 +724,8 @@ AREA_COLLECTIONS = (
     "ondersteunendwegdeel",
     "begroeidterreindeel",
     "onbegroeidterreindeel",
+    # The banks of ditches and canals.
+    "ondersteunendwaterdeel",
 )
 
 
@@ -732,15 +734,18 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
 
     The collections land cover already read come back from the run's cache.
     """
+    from collections import Counter
+
     from .layered import LAYER_NAMES, GroundArea, classify
 
     areas = []
+    unknown: Counter = Counter()
     for collection in AREA_COLLECTIONS:
         features, stats = fetch_current(collection, bbox, **fetch_kwargs)
         result.stats_by_collection.setdefault(collection, stats.summary())
         for feature in features:
             properties = feature.get("properties") or {}
-            kind = classify(collection, properties)
+            kind = classify(collection, properties, unknown)
             if kind is None:
                 continue
             try:
@@ -757,6 +762,11 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
         name = LAYER_NAMES[area.layer]
         counts[name] = counts.get(name, 0) + 1
     result.counts["ground_areas"] = len(areas)
+    for (collection, word), count in sorted(unknown.items()):
+        LOG.warning(
+            "ground layers: %d %s with %r, a word the material table has not got: "
+            "drawn as other paving there", count, collection, word,
+        )
     LOG.info(
         "ground layers: %d areas (%s)",
         len(areas), ", ".join(f"{v} {k}" for k, v in sorted(counts.items())),

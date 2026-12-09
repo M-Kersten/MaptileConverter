@@ -80,7 +80,8 @@ class _FakeMeshObject(dict):
         self.data = _FakeMesh(vertices, loops, sizes)
         self.modifiers = _FakeModifiers()
         self.groups = {}
-        self.uvs, self.slots, self.materials = len(uvs), np.asarray(slots), list(materials)
+        self.uv, self.slots, self.materials = np.asarray(uvs), np.asarray(slots), list(materials)
+        self.uvs, self.sizes = len(uvs), np.asarray(sizes)
         owner = self
 
         class Groups:
@@ -151,7 +152,7 @@ class TestLayeredInBlender(unittest.TestCase):
 
         namespace = _process_namespace(
             {"build_layered", "_layer_objects", "_mark_layer_outlines", "_faces_subset",
-             "_GROUND", "split_pinches",
+             "_GROUND", "split_pinches", "_slots", "ground_uv",
              "_weighted_normals", "_triangulate_on_export", "set_modifier_input",
              "planar_uv", "LAYER_ROAD", "LAYER_MOTORWAY", "LAYER_WALKWAY", "LAYER_GRASS",
              "LAYER_ROLES"},
@@ -201,6 +202,37 @@ class TestLayeredInBlender(unittest.TestCase):
             with self.subTest(obj=obj.name):
                 self.assertEqual(obj.uvs, len(obj.data.loops), "one UV per loop")
                 self.assertLess(int(obj.data.loops.max()), len(obj.data.co))
+
+    def test_every_face_wears_the_table_with_uvs_in_metres(self):
+        """Contract 4.1 and 4.3: every ground face has a material of the
+        table, the terrain the photo only where the BGT says nothing; a face
+        in a table material has u, v = local x, y in metres, the photo's
+        faces the photo's UV. The fixture's yard, a 40 m square, spans 40 m
+        of UV both ways."""
+        from src.layered import MATERIAL_NAMES
+
+        _, made = self._build(self._curb_group())
+        table = {f"material {name}" for name in MATERIAL_NAMES}
+        yard = []
+        for obj in made.values():
+            with self.subTest(obj=obj.name):
+                slots = obj.slots.astype(int)
+                worn = [obj.materials[i] for i in np.unique(slots)]
+                if obj.name == "T_Terrein":
+                    self.assertEqual(obj.materials[0], "aerial")
+                    self.assertLessEqual(set(obj.materials[1:]), table)
+                else:
+                    self.assertLessEqual(set(worn), table)
+                corners = obj.data.co[obj.data.loops][:, :2]
+                photo = np.repeat([obj.materials[i] == "aerial" for i in slots], obj.sizes)
+                np.testing.assert_allclose(obj.uv[~photo], corners[~photo], atol=1e-9)
+                np.testing.assert_allclose(obj.uv[photo], (corners[photo] + 80.0) / 160.0,
+                                           atol=1e-9)
+                if "material Klinkers_Grijs" in obj.materials:
+                    at = obj.materials.index("material Klinkers_Grijs")
+                    yard.append(obj.uv[np.repeat(slots == at, obj.sizes)])
+        uv = np.concatenate(yard)
+        np.testing.assert_allclose(uv.max(axis=0) - uv.min(axis=0), [40.0, 40.0], rtol=0.01)
 
     def test_each_layer_is_the_ground_where_it_is(self):
         """A road or lawn is the ground's own faces at the ground's heights,
