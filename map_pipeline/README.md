@@ -466,11 +466,11 @@ One choice, three levels. Detail is set as ground resolution rather than pixel
 count, so a level means the same thing whatever the area size, and the pixel
 counts are derived from the box.
 
-| Detail | Aerial | Roofs | Ground grid | Facade | Normal map | Buildings per wall look |
-| --- | --- | --- | --- | --- | --- | --- |
-| Draft | 50 cm/px | on the aerial | 4 m | 256 px | off | 160 |
-| Standard | 25 cm/px | 10 cm/px, up to 48 Mpx | 2 m | 512 px | on | 80 |
-| High | 12 cm/px | 8 cm/px, up to 128 Mpx | 1 m | 1024 px | on | 40 |
+| Detail | Aerial | Roofs | Ground grid | Wall and roof textures |
+| --- | --- | --- | --- | --- |
+| Draft | 50 cm/px | on the aerial | 4 m | 256 px |
+| Standard | 25 cm/px | 10 cm/px, up to 48 Mpx | 2 m | 512 px |
+| High | 12 cm/px | 8 cm/px, up to 128 Mpx | 1 m | 1024 px |
 
 **Both dials hit a source-data ceiling**, and going past it costs time without
 adding information. The aerial layer is an 8 cm ortho, so a 1 km area is fully
@@ -526,32 +526,12 @@ would land mid-pixel and each side would round it differently. Measured across
 the join on a 3 km area, the height difference between neighbouring cells is
 *smaller* than between ordinary neighbouring cells nearby, so there is no seam.
 
-The facade normal map is the one quality lever that is not about resolution: it
-gives window reveals, sills and storey bands real relief under a moving light.
-It costs one small extra texture and survives FBX as the material's bump slot.
-It is written as `*_normal.png`, the suffix the Unity package keys off to
-import it as a normal map; without the package, set its Texture Type to
-*Normal map* by hand.
-
 Other knobs worth knowing:
 
 | Key | Default | What it does |
 | --- | --- | --- |
-| `facade.variants` | `5` | How many era styles to assign by construction year, up to `5`. The monumental and industrial styles are always present on top of these. |
-| `facade.looks_per_era` | `12` | The most looks any one era may get. A ceiling, not a count: looks are handed out per era in proportion to how many buildings wear them, so a sparse era spends one texture however high this goes. `1` switches the whole thing off. Clamped to 12. |
-| `facade.buildings_per_look` | `80` | How many buildings of one era should share a wall. The lever that actually decides how repetitive a street looks; lower buys variety at one texture each. |
-| `facade.ground_floor` | `true` | Split walls at the first-floor line and give the ground storey its own material. Churches and sheds are left whole. |
-| `facade.ground_floor_height_m` | `3.6` | Where that cut sits above each building's own ground level. |
-| `facade.photo_textures` | `true` | Photographed CC0 masonry under the generated windows, downloaded once and cached in `work/_textures/`. |
-| `facade.photo_tint` | `0.6` | How far each photograph is pulled towards its era colour. `0` keeps it as shot, `1` lands it exactly on the palette. |
-| `facade.drawn_walls` | `true` | Draw every exposed wall for itself: storeys fitted to its height, windows centred in its bays, a door, a shop front where the BAG says shop; where the street photos read a wall well enough, its measured layout and colours. `false` keeps the era tiles everywhere. |
-| `facade.drawn_walls_max` | `1500` | The most walls drawn, measured walls first, then the largest. The rest keep their era tile. |
-| `facade.drawn_px_per_m` | `25` | How finely drawn walls are drawn: 25 px/m draws a 6 cm window frame. |
-| `facade.drawn_min_quality` | `0.5` | How well the photos have to read a wall before its own layout is drawn rather than the registers' in its measured colours. |
-| `facade.monumental_tile_m` | `7.0` | Bay width for churches, towers and civic halls. |
-| `facade.monumental_bay_m` | `9.0` | Bay height for the same — a church bay, not a storey. |
-| `facade.industrial_tile_m` | `9.0` | Bay width for sheds and depots. |
-| `facade.industrial_bay_m` | `6.0` | Bay height for the same. |
+| `facade.photo_textures` | `true` | Photographed CC0 walls and roof tiles from Poly Haven, downloaded once and cached in `work/_textures/`. `false` draws them in the table's flat colours. |
+| `facade.drawn_min_quality` | `0.5` | How well the street photos have to read a wall before its own layout is built rather than the registers' in its measured colours. |
 | `trees.enabled` | `true` | Fetch BGT trees and give them AHN heights. |
 | `trees.geometry` | `true` | Also bake low-poly tree meshes into the FBX. `trees.json` is written either way. |
 | `trees.crown_search_m` | `3.0` | Radius the canopy height is taken as a maximum over. |
@@ -596,10 +576,7 @@ Other knobs worth knowing:
 | `structures.car_park_ramps` | `true` | A road below ground with no tunnel part over it gets a mouth and a short tube, where the survey shows one. |
 | `usage.enabled` | `true` | BAG building function, deciding the ground storey. |
 | `usage.addresses` | `true` | Each building's address from the BAG units in it, shown when it is clicked. About three times the records of the function alone. |
-| `facade.floor_height_m` | `3.0` | Nominal storey height for the window grid. |
-| `facade.texture_px` | `512` | Pixels per storey tile. 512 over a 4 m tile is 128 px/m. |
-| `facade.normal_map` | `true` | Write a normal map beside each facade texture. |
-| `facade.relief_depth` | `0.035` | How far window reveals and storey bands stand out. Small on purpose: a facade is nearly flat. |
+| `facade.texture_px` | `512` | Pixels a side of each wall and roof texture set; set by `detail`. |
 | `buildings.clip_mode` | `centroid` | `centroid` keeps buildings whose centre is inside the bbox. `intersect` keeps every building the API returns. |
 | `buildings.sources` | `["api", "tiles"]` | Which of 3DBAG's two services to try, in order. `["tiles"]` skips the flaky API entirely. See [When 3DBAG is down](#when-3dbag-is-down). |
 | `buildings.tiles_version` | `v20250903` | Which dated 3DBAG release the static tiles come from. Bumped by hand; releases are listed at 3dbag.nl/en/download. |
@@ -697,12 +674,13 @@ src/terrain_mesh.py the mesh the ground is built as, and the rows, grid and fill
 src/buildings.py   3DBAG API -> CityJSON -> semantic mesh data
 src/imagery.py     PDOK WMS/WMTS -> aerial.png + georeference
 src/roofs.py       the roofs at a finer resolution: rectangles, packing, roofs_00.png
-src/facade.py      generated facade textures
+src/facade.py      the era palettes of the walls
+src/facade_layout.py the openings of a wall: measured from its photos, or laid out from the registers
+src/facades/       the walls and roofs as geometry on table materials, the openings set back in them
 src/atlases.py     drawn atlases: trees, furniture, fences, concrete, rails
-src/facade_uv.py   fitting whole window bays across each wall face
+src/facade_uv.py   which wall triangles are one face of a wall
 src/materials.py   the material table: every material by name, its look and its texture
 src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's Lit shader takes
-src/textures.py    the photographed walls under the painted era tiles
 src/sources.py     the registry of datasets a model can be built from
 src/bgt.py         shared BGT client: paging, version filter, rasterising
 src/trees.py       BGT tree points, heights from AHN DSM minus DTM
@@ -717,7 +695,7 @@ src/ogcapi.py      paging an OGC API collection over an RD bbox
 src/waterworks.py  the water boards' bridges, locks and weirs, and their geometry
 src/landmarks.py   TOP10NL types, rijksmonumenten, windmill sails, wind turbines
 src/kinds.py       what kind of building each is, from OSM, TOP10NL, the monuments and the BAG
-src/doors.py       a door to every closed building, on the wall that faces its road
+src/doors.py       a door to every closed building without one, on the wall that faces its road
 src/solar.py       solar parks as tables on posts, and the arrays on the roofs, from OSM
 src/rails.py       railway, tram and metro track from BGT spoor
 src/platforms.py   station platforms, built up to the rail beside them; the station track profile
@@ -2571,39 +2549,28 @@ The points OpenStreetMap places inside a building say what its ground floor
 is: a cafe, a hotel lobby, a supermarket, a fire station's doors. A hotel's
 lobby outranks the bar in it.
 
-Each kind is built with a wall of its own (`src/facade.py`):
-
-| Kind | Wall |
-| --- | --- |
-| church | brick, tall pointed lancets, buttresses between the bays, no shopfront at its foot |
-| mosque | pale render, round-headed windows |
-| synagogue, and an old tower, station, town hall, museum or castle | the monumental wall |
-| school, hospital | bands of windows, three mullions to a pane |
-| sports hall, swimming pool, stadium, riding hall | cladding, a high band of glass |
-| greenhouse | glass in a light frame, from the ground to the eaves |
-| car park | open decks where the windows would be |
-| water tower, lighthouse, chimney, windmill, fort, prison | closed brick |
-| silo, bunker, transformer house, pumping station | closed concrete panels |
-| barn, stable | vertical boards, small windows high up |
-| shed | boards, nothing else |
-| garages | a roller door to every box |
-
-A church, a mosque or a hall is laid out in bays of its own height rather than
-in storeys, so a lancet is one tall window and not three stacked ones; a school
-and a car park keep their storeys.
+Each kind has walls and openings of its own (`src/facades/`): a church
+brick with tall lancets and no shop front at its foot; a mosque render with
+round-headed windows; a tower a door, slits up its stair and its belfry
+openings near the top; a school or an office from 1960 window bands; a hall,
+a shed or a depot steel with a roller door to the street; a greenhouse glass;
+a car park open decks, set back a metre under each floor; a water tower,
+chimney, mast or wind turbine, a silo or a transformer house closed. A
+monument with storeys, a canal house or a town hall, is laid out by them as
+any building of its age.
 
 **A petrol station's canopy is open.** The BAG registers the roof over the
 pumps as a building, and 3DBAG extrudes it from the ground into a closed box.
 Its walls are cut back to a fascia, a soffit closes it underneath, and posts
 hold it up.
 
-**Doors.** A closed wall reads as a block, and one door says what it is.
-Drawn into the wall texture it would repeat every few metres all the way
-round, so every shed, barn, kiosk and closed tower gets one of geometry
-instead (`src/doors.py`): on the wall that looks at the nearest road, on a
-barn's gable, never on a wall another building stands against. A wooden door
-has a pale frame, a barn's is two leaves, a kiosk's is flush steel. They are
-part of `Buildings`, as `Doors`, `SteelDoors` and `DoorFrames`.
+**Doors.** A closed wall reads as a block, and one door says what it is:
+every shed, barn, kiosk and closed tower without a door in its walls gets
+one of geometry (`src/doors.py`), on the wall that looks at the nearest
+road, on a barn's gable, never on a wall another building stands against. A
+wooden door has a pale frame, a barn's is two leaves, a kiosk's is flush
+steel. They are part of `Buildings`, as `Doors`, `SteelDoors` and
+`DoorFrames`.
 
 **Ground floors follow what is inside.** A cafe or restaurant gets an open
 front, a hotel a lobby band of glass, a supermarket a closed front with its
@@ -2861,36 +2828,14 @@ one window per bay, so a terrace of paired windows comes out evenly spaced, an
 office of ribbon glazing reads unreliably, and a white block with a red awning
 on every storey can be read as either. The photo textures are for those.
 
-**Walls drawn from what the photos measured.** Pasting the photographs on
+**Walls built from what the photos measured.** Pasting the photographs on
 the walls put a photograph's detail, its parked bicycles and reflections and
-half-hidden people, next to the model's own drawn detail, and the mix reads
-as uncanny. So by default (`facade.drawn_walls`) the photos are used as a
-measurement and every exposed wall is drawn for itself
-(`src/facade_layout.py`, `src/wall_atlas.py`), at the same level of detail as
-any other wall in the model: 25 px per metre (`drawn_px_per_m`), a 6 cm
-window frame, 4 cm glazing bars, an 8 cm sill standing proud of the window,
-on photographed masonry at its true size.
+half-hidden people, next to the model's own detail, and the mix reads as
+uncanny. So the photos are used as a measurement: every exposed wall is
+built from its layout (see [Materials](#materials)), measured where the
+photos read it well enough (`src/facade_layout.py`).
 
-Each read wall is straightened from each of its photos on its own, at 4 cm a
-pixel; fused into one picture they ghost wherever they disagree by a few
-centimetres. From the sharpest view, the others standing in where it sees
-nothing, the reader scores every pixel by how unlike the wall it is (glass
-is darker or bluer than brick, a frame paler, and a stone plinth or a
-plastered ground storey counts as a second wall colour when it runs across
-the wall in bands) and fits the structure rather than looking for a rhythm:
-the height is split into alternating wall and window bands and the width
-into piers and window columns, each by an exact one-dimensional segmentation.
-A canal house two windows wide has no rhythm to find; it has two windows.
-Each row and column then meet in a cell that holds a window when it looks
-like one, holds wall when it plainly is, and follows its column where no
-photo saw it; windows are lined up per row and per column; storeys follow
-from the rows; and the columns and storeys carry on over the part of the
-wall no photo saw, in the measured rhythm. The ground storey is read on its
-own: a shop front, glass between piers under a fascia, or a house front, a
-door and windows, decided by what the BAG says the building is for and by
-how much glass the photos see down there.
-
-A reading has to explain its picture to be drawn: its windows unlike the
+A reading has to explain its picture to be used: its windows unlike the
 wall, the piers between them like it (a tree, a sign or a missed window
 stands in a pier; a cornice or a sill does not), enough of the wall seen,
 two windows or more, and rows for a fair share of the storeys the wall's
@@ -2909,14 +2854,10 @@ holds for all of a building's walls.
 eaves at the era's height (a metre taller before 1920 for shops, offices and
 public buildings, and taller again for a palace of a building over 600 m²),
 3DBAG's own storey count where it is believable for the building's age,
-windows centred in bays of the era's width, attic windows in a gable, a
-shop front where the BAG says shop, and a door per house along a terrace.
-One building wears one palette on all its walls. The measured walls go
-first, then the largest, up to `drawn_walls_max` (1500); the rest keep their
-era tile. All of them are packed onto 4096 px pages, `drawn_wall_00.jpg` with
-a normal map beside it, read by the model exactly as the photo textures
-were. `output/<area>/facade_layouts.json` lists every drawn wall: where its
-layout came from, its quality, its storeys and every opening in metres.
+windows centred in bays of the era's width (one up the middle of a face too
+narrow for more), attic windows in a gable, a shop front where the BAG says
+shop, and a door per house along a terrace. One building wears one palette
+on all its walls.
 
 **Walls that wear their photos.** Only when asked for (`photos.textures`
 `own` or `all`): a wall a checked photo sees sharply,
@@ -3266,8 +3207,6 @@ a URP shader.
 
 ## Materials
 
-Three materials, by default.
-
 **`M_aerial`** carries `aerial.png` with a top-down planar UV taken from world XY
 normalised to the aerial bbox. It goes on the terrain.
 
@@ -3279,135 +3218,55 @@ ground beside it. With more than one page the materials are `M_roof_00`,
 page. `buildings.roof_cm: 0`, and the Draft level, put the roofs back on
 `M_aerial` as before, with the planar UV the terrain has.
 
-**`M_facade`** carries a generated facade. V counts storeys from the base of the
-wall, at a storey height of `wall_height / storeys`, so the top row of windows
-finishes flush with the eaves instead of being cut in half. Where a ground
-storey has been split off, V is measured from the first-floor line rather than
-from the ground, so the bottom row starts on a storey line too.
+**Walls** wear rows of the material table (`src/materials.py`,
+`src/facades/materials.py`): a shed or a hall profiled steel, a technical
+building smooth concrete, a garden shed boards, a car park cast concrete;
+every other wall its era's brick, render or stone, as the layout says it is
+built (measured where the street photos read it). The wall's colour picks
+the brick among its era's by family (red, orange, yellow, dark, grey) and
+tints the photograph towards it, in steps of 8 a channel and at most 8
+tints a row, so a street of one palette shares a few materials: a tinted
+material is named after its row and colour, `Gevel_Baksteen_Rood_985040`.
+UVs are metres along the wall and up from the building's ground, over the
+photograph's size, so a brick is a brick's size.
 
-**Every wall face gets a whole number of window bays.** U is not a fixed number
-of metres per tile. Each flat face of each building is measured, its bay count
-rounded, and the tile stretched slightly to fit, so both corners land on a tile
-edge. This is most of what makes a generated facade look designed rather than
-papered: at a fixed 4 m tile a 5.4 m Dutch house front shows one window and a
-second sliced in half by the party wall. Now it gets one bay of 5.4 m or two of
-2.7 m. Faces too narrow for even one bay — the return of a bay window, a
-chamfered corner — are centred on the tile seam, which is the blank pier between
-windows, so a half-metre sliver shows brick rather than a squashed window. The
-ground storey is fitted in the same pass as the wall above it, so a shopfront's
-divisions line up with the windows over it. `src/facade_uv.py`.
+**Openings are geometry.** Every exposed wall of at least 1.5 by 2.2 m gets
+the openings of its layout (`src/facade_layout.py`, by kind in
+`src/facades/layouts.py`): storeys to the eaves, windows in bays of its
+era's width, a door to every house along its street, a shop front where the
+BAG or OpenStreetMap says shop (glass in bays over a low stall riser, a door
+up to the glass's head, the sign board `Pui_Bord` across the front in a
+shop's colour), roller doors on a shed, window bands on an office, lancets
+on a church, and on a tower its door, slits up its stair and its belfry.
+Each opening is cut out of the wall's own 3DBAG triangles, set back by its
+reveal (Appendix B of `docs/PLAN.md`: 8 to 12 cm by era, a door 15, a shop
+front 15 to 20, a church's lancet 25) with four reveal faces in the wall's
+material, and closed at the back by a panel (`src/facades/reveals.py`). The
+buildings are hollow, so the panel is opaque: it wears the painted window,
+door or shop glass of one small atlas, `M_facade_openings`, until frames,
+glass and leaves are built in front of it. Nothing is added to a wall's
+outline, so the building stays as closed as 3DBAG made it; an opening a
+gable's slope would cut is lowered under it, by a third at most, or left
+out. A wall another building stands against gets none, and neither does
+the part of a wall a neighbour stands in front of: a look out of each
+opening may not meet another wall within a metre (checked by
+`openings_on_open_walls`).
 
-**The facade follows the building's era, not its height.** 3DBAG carries an
-original construction year on every building — 100% coverage in practice, ranging
-from 1250 to 2022 in Utrecht centre — and era predicts how a wall looks far
-better than height does. A 1890s canal house and a 1970s office block can be the
-same height and look nothing alike. Five styles run from pre-1920 brick with
-tall narrow windows, through interbellum brick, post-war plaster, and 1975-2000
-panel, to contemporary glass. Height is only the fallback when a year is missing.
+**Doors** go on the walls that face a street: a look out of the wall
+reaches an OpenStreetMap road within 30 m before any other wall. A house
+gets one on every wall of a house's width square on to its street, any
+other building one, on its widest wall to the street; along a block built
+over its car park, the ground storey starts at the street in front of it
+rather than at the building's lowest ground.
+`doors_on_houses_with_a_street_side` counts the houses that have one. A
+shed, barn or kiosk without a door in its layout gets one of geometry from
+`src/doors.py`.
 
-**And the era is not the whole story, because it was also the whole texture.**
-Era deciding the character of a wall is right. Era deciding its *pixels* meant
-every building of an age was the same building: a terrace of twelve 1890s
-houses came out identical along its whole length, which is exactly what reads
-as generated however good one house looks.
-
-So each era now gets several looks. A look varies the wall colour, the trim
-colour, the window count across, the window proportions and the bay width.
-Measured, two looks of one era differ by 19–52 mean absolute levels where two
-completely *different* eras differ by 50 — these are different buildings, not
-tints.
-
-**The looks are allocated, not spread evenly, because buildings are not.**
-Over the Bronbeek square kilometre: 1,322 buildings, **73% of them built
-between 1920 and 1945**, 580 of those between 1930 and 1934 alone. It is one
-interwar estate built in two waves. Giving every era the same count there
-spends a dozen textures on sixteen pre-1920 houses that cannot repeat, and
-still leaves the interbellum era with eighty-one buildings per wall.
-
-Each era instead gets one look per `facade.buildings_per_look` buildings *of
-that era*, capped at `facade.looks_per_era`. On Bronbeek that comes out
-`historic 1, interbellum 12, postwar 3, modern 1, contemporary 1` — 20 wall
-textures against the 62 a flat twelve would cost:
-
-| | textures | busiest wall |
-|---|---|---|
-| one wall per era | 7 | **966** buildings (73%) |
-| a flat three | 17 | 345 (26%) |
-| allocated | **20** | **91** (6.9%) |
-
-`facade.LookPlan` owns the slot arithmetic — `offsets[era] + look`, specials
-after all of them — because three places used to do it independently and a
-layout only works while they all agree. The buildings stage measures the
-allocation and the facade stage is *handed* it rather than recomputing it from
-config: a building carries a slot number, not a style, so two sides disagreeing
-about the layout puts the wrong wall on every building after the first era
-whose count changed, and nothing looks broken.
-
-A building picks its look from **its own BAG identifier**, not from a counter,
-so it keeps the same wall when the area is rebuilt, re-tiled, or fetched in a
-different order — the same reasoning as the trees taking their shape from their
-position. The hash is FNV-1a over the identifier rather than `hash()`, which is
-salted per process and would hand the same building a different wall on every
-run while the textures it indexes stayed put.
-
-Three details worth knowing:
-
-* **The colours are hand-picked per era, not jittered.** Dutch brick runs red
-  to purple-brown to yellow IJsselsteen, which is a range with gaps in it, and
-  a random walk through RGB lands in the gaps.
-* **The geometry table has three entries against four wall colours.** Four
-  would turn over in step with them, and look 4 would come out as look 0
-  wearing a different window frame. Three against four gives twelve distinct
-  combinations, which is `MAX_LOOKS_PER_ERA`; asking for more is clamped.
-* **A look borrows its era's photograph.** The photographed wall surface below
-  is keyed by style, and a look is a new style name, so `historic_1` found no
-  photograph and fell back to drawn brick — one house in three with real grain
-  and its neighbours without. `FacadeStyle.family` resolves a look back to its
-  era, and only the tint differs.
-
-Slots are laid out `era * looks + look`, with the two archetype specials after
-all of them, so an extra look does not move an era and an extra era does not
-move the specials. Materials are named after their texture —
-`M_facade_04_historic_1` — because with seventeen of them a designer
-reassigning one has to be able to tell them apart in a list.
-
-`facade.looks_per_era: 1` gives exactly what this gave before any of it
-existed, down to the texture filenames.
-
-**Two kinds of building are not a stack of storeys, and get their own
-composition.** A church has one tall volume with arched openings; dividing its
-height by three metres turned the Dom into thirty-six rows of domestic windows.
-A warehouse has a handful of large bays and long blank walls. Each building is
-classified from its height, footprint, storey count and BAG function into one of
-six archetypes — house, apartment, office, retail, industrial, monumental — and
-the two that the era styles get wrong are routed to their own style, tile width
-and bay height. Neither gets a ground-storey split: a cathedral has no
-shopfront. Over Utrecht centre that is about 5% monumental and 4% industrial.
-Classification is `classify_archetype` in `src/buildings.py`; the extra styles
-are `EXTRA_STYLES` in `src/facade.py`.
-
-**The wall under the windows is a photograph.** The generated layout gets the
-bay spacing, storey lines and window proportions right, but its wall was value
-noise, and at street level value noise reads as noise rather than as brick. One
-CC0 texture per style — from [Poly Haven](https://polyhaven.com) — is downloaded
-once, cached under `work/_textures/`, tiled to the real size the asset publishes
-so the bricks come out at 210 mm rather than at whatever fills the tile, and
-tinted towards the style's colour so the era palette survives. Which wall
-material each style paints over is `STYLE_MATERIALS`, rows of the material
-table. The windows,
-frames, sills and storey bands are still drawn on top, because those are the
-parts a photograph of a blank wall cannot supply. CC0 means no attribution
-obligation travels into whatever the model ends up in. A run with no network
-falls back to the procedural wall and says so; set `facade.photo_textures` to
-`false` to stay fully procedural. `src/textures.py`.
-
-**`M_facade_ground`** is the ground storey: shopfronts and doors rather than
-another row of the same windows. A repeating grid of identical storeys is the
-clearest sign a facade was generated, and the ground floor is what makes a
-street read as a street. Because a triangle spanning two storeys cannot switch
-texture partway through, the walls are cut along the first-floor line — per
-building, so the cut follows the terrain. Set `facade.ground_floor` to `false` to
-skip the split.
+**Pitched roofs**, steeper than 10 degrees, wear tiles chosen by their own
+8 cm photo (`src/facades/roofs.py`): red clay where a quarter of the photo is
+warm, slates on a pale roof from before 1940, dark tiles otherwise,
+corrugated steel on a shed, UVs along the eaves and up the slope. Flat roofs
+keep the photo, which shows what stands on them.
 
 Building `GroundSurface` faces are dropped — they sit under the terrain.
 
