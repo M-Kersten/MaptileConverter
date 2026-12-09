@@ -3,7 +3,7 @@
     python  blender/web_export.py --blend output/<area>/model.blend --out work/<area>/viewer.glb
     blender --background --factory-startup --python blender/web_export.py -- --blend ... --out ...
 
-process.py calls `write` itself right after it saves the .blend, so a model
+The scene build calls `write` itself right after it saves the .blend, so a model
 opens in the browser the moment its build finishes. The UI runs this script
 for a model built before there was a 3D view, and for one edited and saved in
 Blender since, which it tells by the stamp written beside the file.
@@ -28,7 +28,7 @@ What the page needs, and what this writes for it:
 * Small. Normals are bytes (KHR_mesh_quantization), and a primitive without
   a texture has no texture coordinates.
 
-Only what Blender bundles may be imported here; see the note in process.py.
+Only what Blender bundles may be imported here; see the note in scene/__init__.py.
 """
 
 from __future__ import annotations
@@ -395,7 +395,7 @@ def describe_material(material, texture_dir: Path) -> dict:
 def render_settings():
     """Every modifier as the render has it, for as long as the write runs.
 
-    The same rule as the FBX export in process.py and the TerreinLab tools:
+    The same rule as the FBX export in scene/export.py and the TerreinLab tools:
     the triangulation the model is exported with is render-only, and the
     scene is evaluated as the viewport shows it.
     """
