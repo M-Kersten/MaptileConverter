@@ -111,13 +111,6 @@ DEFAULTS: dict[str, Any] = {
     "aerial": {
         "layer": "Luchtfoto Actueel Ortho 8cm RGB",
         "size_px": 4096,
-        # How much of the flown sun to take back out, 0 to 1. The ortho is
-        # shot on one morning in late winter, so every roof and every square
-        # metre of ground carries a hard shadow at one sun angle -- measured
-        # over Bronbeek, about 20 m long at 23 degrees elevation, across 29%
-        # of the photo. An engine lighting the scene at any other hour then
-        # has two suns disagreeing. 0 leaves the photo as flown.
-        "deshadow": 1.0,
         # The PDOK WMS advertises MaxWidth/MaxHeight of 2500 and answers
         # anything larger with a ServiceException, so the mosaic is not
         # optional above 2500 px. Kept below the cap for headroom.
@@ -309,13 +302,6 @@ DEFAULTS: dict[str, Any] = {
         "default_height_m": 7.0,
         "crown_radius_ratio": 0.26,
         "trunk_height_ratio": 0.38,
-        # How far the aerial is darkened under a canopy, 0 to 1. Dutch orthos
-        # are flown leaf-off on purpose, so the ground under a tree is
-        # photographed in full sun and the leafy tree the model then stands
-        # over it reads as not touching the ground. Ambient occlusion, not a
-        # sun shadow: it is correct at any time of day and adds to a
-        # real-time shadow instead of fighting it. 0 leaves the photo alone.
-        "ground_shade": 0.35,
         # The BGT tree register is a municipal asset list, not a survey of
         # vegetation: over one square kilometre of Utrecht centre 45% of the
         # canopy above 2.5 m is nowhere near a registered tree, and the
@@ -415,9 +401,6 @@ DEFAULTS: dict[str, Any] = {
         "road_water_clearance_m": 0.25,
         # How far the bed is sunk below the water surface.
         "water_depth_m": 1.2,
-        # Grain mixed into the aerial per surface class, to counter how mushy
-        # an ortho looks close up. 0 disables it.
-        "detail_strength": 0.22,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,
@@ -849,6 +832,9 @@ RETIRED: dict[str, str] = {
     "structures.tunnel_ramp_m": (
         "a tunnel descends from each measured mouth at the grade a tunnel is built to"
     ),
+    "aerial.deshadow": "aerial.png is the photo as PDOK serves it; the engine lights the model",
+    "trees.ground_shade": "aerial.png is the photo as PDOK serves it; the engine shades the ground",
+    "surfaces.detail_strength": "aerial.png is the photo as PDOK serves it, with no grain added",
 }
 
 

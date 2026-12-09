@@ -141,16 +141,13 @@ from src.solar import solar_meshes  # noqa: E402
 from src.surfaces import (  # noqa: E402
     CLASS_NAMES,
     SurfaceSet,
-    blend_surface_detail,
     build_surfaces,
     save_surfaces,
     write_land_cover,
 )
-from src.relight import remove_cast_shadows  # noqa: E402
 from src.roofs import RoofAtlas, build_roof_atlas, roof_settings  # noqa: E402
 from src.trees import (  # noqa: E402
     TreeSet,
-    bake_canopy_shade,
     build_trees,
     write_tree_list,
 )
@@ -1013,9 +1010,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     # aerial as before.
     want_roofs = roof_settings(config.buildings)["metres_per_px"] > 0
 
-    # Five fixed stages, plus aerial relighting and the terrain mesh, plus
-    # the optional sources, plus Blender.
-    total = 7 + sum(
+    # Five fixed stages, plus the terrain mesh, plus the optional sources,
+    # plus Blender.
+    total = 6 + sum(
         (
             want_trees, want_surfaces, want_furniture, want_signs, want_barriers,
             want_usage, want_roofs, want_traffic,
@@ -1196,8 +1193,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     roof_atlas = RoofAtlas(None, note="switched off (buildings.roof_cm is 0)")
     if want_roofs:
         with Stage("roof textures (PDOK aerial)", next_step(), total):
-            # Only where the roofs are, finer than the ground. The sun comes
-            # out of it with the ground's, in the relighting stage.
+            # Only where the roofs are, finer than the ground.
             roof_atlas = build_roof_atlas(
                 config.bbox,
                 work_dir,
@@ -1485,51 +1481,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                         work_dir, size_px=int(config.trees["texture_px"])
                     )
 
-    # Everything that rewrites the aerial, in one place and in this order,
-    # because each pass reads what the one before it wrote.
-    #
-    #   1. The flown sun comes out first, while the photo still holds only
-    #      what the camera saw. It needs the buildings and the trees to cast
-    #      shadows from, which is why none of this can sit in the aerial
-    #      stage.
-    #   2. The per-class grain goes onto an evenly lit photo, so it is not
-    #      itself amplified where a shadow used to be.
-    #   3. The canopy occlusion goes on last. It is the one shading term that
-    #      belongs in a ground texture, because it is true at any hour.
-    #
-    # The roof atlas takes only the first: the same sun, shadow and gains,
-    # read at each roof pixel's own position. The grain is for ground classes
-    # and a roof has none; the canopy occlusion is the ground's, under trees
-    # that mostly stand lower than the roofs beside them.
-    with Stage("aerial relighting", next_step(), total):
-        shadow_info = remove_cast_shadows(
-            aerial.path,
-            config.bbox,
-            terrain=terrain,
-            buildings=buildings,
-            trees=trees if len(trees) else None,
-            class_grid=surfaces.class_grid,
-            strength=float(config.aerial.get("deshadow", 1.0)),
-            roofs=roof_atlas if roof_atlas.ok else None,
-        )
-        if surfaces.class_grid is not None:
-            blend_surface_detail(
-                aerial.path,
-                surfaces,
-                config.bbox,
-                strength=float(config.surfaces["detail_strength"]),
-            )
-        if len(trees):
-            bake_canopy_shade(
-                aerial.path,
-                trees,
-                config.bbox,
-                strength=float(config.trees.get("ground_shade", 0.35)),
-            )
-
-    # After the trees, whose crowns hide walls, and after the relighting,
-    # since the aerial as the model shows it is what the photos' brightness
-    # is matched to.
+    # After the trees, whose crowns hide walls.
     street_photos = StreetPhotoResult()
     observed_plan = None
     photo_textures = None
@@ -2069,11 +2021,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     {"drawn_walls": dict(photo_textures.drawn)}
                     if photo_textures is not None and getattr(photo_textures, "drawn", None) else {}
                 ),
-                # What was taken out of the aerial and what was left in it.
-                # Anyone lighting this model needs to know the photo is no
-                # longer carrying its own sun -- and, when it still is, at
-                # what angle, so they can match it.
-                **({"aerial_relighting": shadow_info} if shadow_info else {}),
                 # The roofs' own photo: what was asked, what the budget
                 # allowed, and what fetching it cost. Absent when off.
                 **(

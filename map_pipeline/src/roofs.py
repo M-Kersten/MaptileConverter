@@ -16,9 +16,9 @@ the roofs are fetched finer:
    each tile that holds any roof is one GetMap request for the part of it
    the roofs need. Every pixel lands on the same grid, so a rectangle split
    across two requests joins without a seam and nothing is resampled.
-3. **Map.** Each roof triangle gets UVs into its rectangle. The relighting
-   stage then takes the flown sun out of the atlas exactly as it does out
-   of the ground (`relight.Relighting`).
+3. **Map.** Each roof triangle gets UVs into its rectangle. The pages are
+   the photo as the service sends it, the same flight as the ground's
+   aerial, so roofs and ground match with nothing done to either.
 
 Pages are written as ``roofs_00.png`` and up beside the other textures.
 """
@@ -335,16 +335,6 @@ class RoofPlan:
         r = self.metres_per_px
         return BBox(gx + c0 * r, gy - r1 * r, gx + c1 * r, gy - r0 * r)
 
-    def pixel_centres(self, k: int) -> tuple[np.ndarray, np.ndarray]:
-        """RD x of each column and y of each row of rectangle `k`."""
-        gx, gy = self.origin
-        r = self.metres_per_px
-        c0, r0, c1, r1 = (int(v) for v in self.rects[k])
-        return (
-            gx + (np.arange(c0, c1) + 0.5) * r,
-            gy - (np.arange(r0, r1) + 0.5) * r,
-        )
-
     def uv(self, points_xy: np.ndarray, k: int) -> np.ndarray:
         """UVs of RD points inside rectangle `k`, on its page.
 
@@ -603,30 +593,6 @@ class RoofAtlas:
     def files(self) -> list[str]:
         return [path.name for path in self.paths]
 
-    def map_rects(self, fn) -> None:
-        """Rewrite every rectangle as ``fn(pixels, xs, ys)``, in place.
-
-        `xs` and `ys` are the RD centres of the rectangle's columns and rows,
-        which is all a pass over the ground needs to do the same to a roof.
-        """
-        from PIL import Image
-
-        from .imagery import _allow_large_images
-
-        if not self.ok:
-            return
-        _allow_large_images()
-        plan = self.plan
-        for page, path in enumerate(self.paths):
-            with Image.open(path) as opened:
-                pixels = np.array(opened.convert("RGB"), dtype=np.uint8)
-            for k in np.flatnonzero(plan.placement[:, 0] == page):
-                _, x, y = (int(v) for v in plan.placement[k])
-                w, h = plan.size(int(k))
-                xs, ys = plan.pixel_centres(int(k))
-                pixels[y : y + h, x : x + w] = fn(pixels[y : y + h, x : x + w], xs, ys)
-            Image.fromarray(pixels, mode="RGB").save(path)
-
     def save(self, work_dir: Path) -> Path:
         """The UVs for the Blender stage, beside buildings.npz."""
         path = Path(work_dir) / UV_FILE
@@ -781,11 +747,7 @@ def build_roof_atlas(
     paths = []
     for page, canvas in enumerate(pages):
         path = work_dir / f"{FILE_STEM}_{page:02d}.png"
-        # Quick to write, because the relighting stage normally writes it
-        # again: measured on a 29 Mpx page, 2.5 s at level 1 against 7.8 s
-        # at the default 6, for 6% more bytes. The page that ships is the
-        # relit one, at the default level, as the aerial is.
-        Image.fromarray(canvas, mode="RGB").save(path, compress_level=1)
+        Image.fromarray(canvas, mode="RGB").save(path)
         paths.append(path)
     for stale in sorted(work_dir.glob(f"{FILE_STEM}_*.png"))[len(paths):]:
         stale.unlink()
