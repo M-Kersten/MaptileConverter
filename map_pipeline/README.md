@@ -466,7 +466,7 @@ src/rails.py       railway, tram and metro track from BGT spoor
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/export.py      metadata.json and the Blender scene description
-src/validate.py    the headless checks
+src/checks/        the headless checks, one module per subject
 blender/process.py builds the scene, assigns materials, saves .blend, exports FBX
 blender/maptile_tools.py  the Blender add-on shipped beside the model
 blender/web_export.py  the scene as one binary glTF, for the 3D view
