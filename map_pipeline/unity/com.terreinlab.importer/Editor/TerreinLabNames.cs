@@ -5,7 +5,7 @@ namespace TerreinLab.Importing
     /// package keys on.
     /// </summary>
     /// <remarks>
-    /// <c>map_pipeline/tests/test_pipeline.py</c> (<c>TestUnityPackage</c>) reads these constants
+    /// <c>map_pipeline/tests/test_unity_package.py</c> (<c>TestUnityPackage</c>) reads these constants
     /// from this file and checks each against what the pipeline produces, so a rename on either
     /// side fails a test instead of silently leaving models unprocessed. Keep every constant a
     /// plain <c>public const string Name = "value";</c> line so the test can read it.

@@ -19,9 +19,7 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-
-def _ring(x0, y0, x1, y1):
-    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], dtype=float)
+from tests.helpers import _process_namespace, _rect_ring as _ring  # noqa: E402
 
 
 def _building(x0, y0, x1, y1, z=5.0):
@@ -179,9 +177,6 @@ class PavingTests(unittest.TestCase):
             self.assertEqual(entry["colour_from"], "street photos")
 
     def test_ground_uvs_are_metres_over_the_texture(self):
-        sys.path.insert(0, str(REPO_ROOT / "tests"))
-        from test_pipeline import _process_namespace
-
         ns = _process_namespace({"_paving_uv", "planar_uv"})
         points = np.array([[0.0, 0.0], [4.8, 2.4], [10.0, 10.0]])
         uv = ns["_paving_uv"](points, np.array([0, 0, 1]), np.array([2.4, 0.0]), [-10, -10, 10, 10])
