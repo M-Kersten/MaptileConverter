@@ -874,8 +874,9 @@ def classify_archetype(building: Building) -> int:
     if kind in OLD_KINDS and old and height >= 8.0:
         return ARCH_MONUMENTAL
     # A mast, a chimney, a wind turbine: nobody lives in it, whatever height
-    # with no storey count makes of it.
-    if is_slender(building):
+    # with no storey count makes of it. An old one is a church's or a town's
+    # tower, and stays one.
+    if is_slender(building) and not historic:
         return ARCH_CLOSED
 
     # The BAG's purposes, kept apart now: a school is not a restaurant. Not

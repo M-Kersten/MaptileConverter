@@ -235,7 +235,9 @@ class TestArchetypes(unittest.TestCase):
         136 m tall, no storey count, no units. With no storeys and that height
         it was a 45-storey apartment block; a mast, a chimney or a turbine is
         closed, so its walls get no windows."""
-        from src.buildings import ARCH_APARTMENT, ARCH_CLOSED, classify_archetype, is_slender
+        from src.buildings import (
+            ARCH_APARTMENT, ARCH_CLOSED, ARCH_MONUMENTAL, classify_archetype, is_slender,
+        )
 
         turbine = self._building(
             identifier="NL.IMBAG.Pand.0879100000024198", ground_z_nap=8.56,
@@ -249,3 +251,8 @@ class TestArchetypes(unittest.TestCase):
                                footprint_m2=225.0, floors=20, function=0)
         self.assertFalse(is_slender(tower))
         self.assertEqual(classify_archetype(tower), ARCH_APARTMENT)
+        # A slender tower from 1450 is a church's, with its windows.
+        bell = self._building(roof_max_nap=78.0, wall_top_nap=70.0, build_year=1450,
+                              storeys_known=False, footprint_m2=80.0)
+        self.assertTrue(is_slender(bell))
+        self.assertEqual(classify_archetype(bell), ARCH_MONUMENTAL)
