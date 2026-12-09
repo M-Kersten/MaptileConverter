@@ -303,6 +303,9 @@ python -m venv .np2 --system-site-packages
 NumPy has scheduled for removal rather than what it has already removed. Two-
 dimensional `np.cross` is on that list today.
 
+CI (`.github/workflows/tests.yml`) runs the offline tests on every push: NumPy 2
+on Python 3.13, and NumPy 1 on Python 3.12, since NumPy 1 has no wheels for 3.13.
+
 ## Configuration
 
 `config.json` carries the interesting bits; everything else has a default in
