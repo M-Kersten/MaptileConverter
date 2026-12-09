@@ -58,3 +58,7 @@ def check_surfaces(report: CheckReport, surfaces, terrain) -> None:
             f"{100 * classified:.0f}% of the grid carries a BGT surface class",
             severity="warning",
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = ((100, lambda report, run: check_surfaces(report, run.surfaces, run.terrain)),)

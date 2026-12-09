@@ -114,3 +114,11 @@ def check_trees(report: CheckReport, trees, bbox: BBox) -> None:
         unique == len(trees),
         f"{unique} distinct positions for {len(trees)} trees",
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (90, lambda report, run: check_trees(
+        report, run.trees if run.want.trees else None, run.config.bbox
+    )),
+)

@@ -180,7 +180,6 @@ class TestUnityPackage(unittest.TestCase):
     def test_the_metadata_carries_what_marks_a_model(self):
         from types import SimpleNamespace
 
-        from src.config import DEFAULTS
         from src.export import build_metadata
 
         names = self._constants("Editor/TerreinLabNames.cs")
@@ -192,8 +191,8 @@ class TestUnityPackage(unittest.TestCase):
                 grid_m=2.0, stats=lambda: {},
             ),
             aerial=SimpleNamespace(layer_title="Luchtfoto", to_dict=lambda: {"file": "aerial.png"}),
-            buildings=SimpleNamespace(stats=lambda: {}),
-            facade_cfg=DEFAULTS["facade"],
+            buildings={},
+            materials={},
             lod="2.2",
             ahn_model="DTM",
         )

@@ -697,7 +697,8 @@ src/terrain_mesh.py the mesh the ground is built as, and the rows, grid and fill
 src/buildings.py   3DBAG API -> CityJSON -> semantic mesh data
 src/imagery.py     PDOK WMS/WMTS -> aerial.png + georeference
 src/roofs.py       the roofs at a finer resolution: rectangles, packing, roofs_00.png
-src/facade.py      generated facade, tree and furniture textures
+src/facade.py      generated facade textures
+src/atlases.py     drawn atlases: trees, furniture, fences, concrete, rails
 src/facade_uv.py   fitting whole window bays across each wall face
 src/materials.py   the material table: every material by name, its look and its texture
 src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's Lit shader takes
@@ -725,10 +726,17 @@ src/passages.py    tunnels through buildings standing over a road or water
 src/tunnels.py     tunnel mouths read from the survey, the floor between them, the ground cut behind each mouth
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/addresses.py   BAG addresses per building, from the units in it
+src/stages/        the stages of the ground (ground.py), its structures
+                   (structures.py) and the buildings (buildings.py): pipeline.py
+                   calls each in turn with the run they share, and writes the
+                   blocks of scene.json and metadata.json they return
 src/export.py      metadata.json and the Blender scene description
-src/checks/        the headless checks, one module per subject
+src/checks/        the headless checks, one module per subject, each listing its
+                   own in CHECKS with its place in validation.json
 blender/scene/     builds the scene, assigns materials, saves .blend, exports FBX;
-                   main.py runs it, with a module per layer beside it
+                   main.py runs it, with a module per layer beside it; the ground,
+                   the buildings and the structures each come in by a call with
+                   (scene, work_dir, out_dir) that makes its own materials
 blender/maptile_tools.py  the Blender add-on shipped beside the model
 blender/photo_match.py  renders the model from where street photos were taken
 blender/web_export.py  the scene as one binary glTF, for the 3D view

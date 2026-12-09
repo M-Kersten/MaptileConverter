@@ -1,5 +1,8 @@
 """The buildings: one object per BAG pand, its walls, roofs and passages, and
 the doors of sheds, barns and kiosks.
+
+main.py calls `add_buildings`, which places their textures beside the FBX
+and makes their materials.
 """
 
 from __future__ import annotations
@@ -8,8 +11,11 @@ from pathlib import Path
 
 import numpy as np
 
-from scene.common import _weld_corners, build_mesh_object, log, planar_uv
-from scene.materials import table_material
+from scene.common import _Layer, _weld_corners, build_mesh_object, log, planar_uv
+from scene.export import place_texture
+from scene.materials import aerial_material, make_textured_material, table_material
+from scene.placed import build_landmarks
+from scene.structures import concrete_material
 
 
 def wall_uvs(
@@ -445,3 +451,91 @@ def build_buildings(
 # By npz key, the object each becomes and its material.
 DOOR_OBJECTS = {"doors": "Doors", "steel_doors": "SteelDoors", "door_frames": "DoorFrames"}
 DOOR_MATERIALS = {"doors": "Deur", "steel_doors": "Staaldeur", "door_frames": "Kozijn"}
+
+
+def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The buildings and their doors, in the Buildings layer, with their
+    materials: the facades, the photo, the roof atlas pages, the pages of the
+    walls drawn for themselves or wearing their photos, and the passages'
+    concrete. Returns the blocks of the summary they report: where the roofs
+    ended up, on the atlas or on the aerial, which the checks read back."""
+    facade = scene["facade"]
+    normals = facade.get("normal_files") or [None] * len(facade["files"])
+    facade_textures = [
+        (place_texture(work_dir, out_dir, name), place_texture(work_dir, out_dir, normal))
+        for name, normal in zip(facade["files"], normals)
+    ]
+    # Ground-storey textures are written last, so they are the trailing entries.
+    n_ground = int(scene["facade"].get("ground_variants", 0))
+    wall_textures = facade_textures[: len(facade_textures) - n_ground] if n_ground else facade_textures
+    ground_textures = facade_textures[len(facade_textures) - n_ground :] if n_ground else []
+
+    aerial = aerial_material(scene, out_dir)
+    # The roofs' own photo, one material per atlas page, named as the
+    # pipeline names them in the metadata; the pages kept in order, as a
+    # page's number is its material's.
+    roof_pages = []
+    roof_files = (scene.get("roofs") or {}).get("textures") or []
+    if roof_files and all((work_dir / name).is_file() for name in roof_files):
+        roof_pages = [place_texture(work_dir, out_dir, name) for name in roof_files]
+    roof_names = (scene.get("roofs") or {}).get("materials") or []
+    roof_materials = [
+        make_textured_material(
+            roof_names[i] if i < len(roof_names) else f"M_roof_{i:02d}",
+            page,
+            roughness=0.9,
+        )
+        for i, page in enumerate(roof_pages)
+    ]
+    facade_materials = [
+        make_textured_material(
+            # Named after the texture, so the slot says which era and which
+            # look it is -- "M_facade_04_historic_1" rather than
+            # "M_facade_04". With three looks an area carries seventeen wall
+            # materials, and a designer reassigning one has to be able to tell
+            # them apart in a list.
+            "M_facade"
+            if len(wall_textures) == 1
+            else f"M_facade_{colour.stem.replace('facade_', '')}",
+            colour,
+            roughness=0.75,
+            normal_path=normal,
+        )
+        for colour, normal in wall_textures
+    ]
+    ground_materials = [
+        make_textured_material(
+            f"M_facade_{colour.stem.replace('facade_', '')}",
+            colour,
+            roughness=0.6,
+            normal_path=normal,
+        )
+        for colour, normal in ground_textures
+    ]
+    # Atlas pages of walls drawn for themselves (or wearing their photos),
+    # each with its normal map where it has one. One material per page, not
+    # per building: a few draw calls for every photographed wall in the area.
+    photo_files = facade.get("photo_files", [])
+    photo_normals = facade.get("photo_normal_files") or [""] * len(photo_files)
+    photo_pages = [place_texture(work_dir, out_dir, name) for name in photo_files]
+    photo_normal_pages = [
+        place_texture(work_dir, out_dir, name) if name else None for name in photo_normals
+    ]
+    photo_materials = [
+        make_textured_material(f"M_{page.stem}", page, roughness=0.85, normal_path=normal)
+        for page, normal in zip(photo_pages, photo_normal_pages)
+    ]
+    # Cast concrete: the lining of the passages cut under buildings, as the
+    # bridges and tunnels are.
+    passage_material = concrete_material(scene, work_dir, out_dir)
+
+    roof_report: dict = {}
+    with _Layer("Buildings", "Buildings"):
+        build_buildings(
+            scene, work_dir, facade_materials, aerial, ground_materials,
+            photo_materials=photo_materials,
+            passage_material=passage_material,
+            roof_materials=roof_materials, report=roof_report,
+        )
+        build_landmarks(scene, work_dir, DOOR_OBJECTS, DOOR_MATERIALS)
+    return {"roofs": roof_report}

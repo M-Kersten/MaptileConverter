@@ -47,3 +47,11 @@ def check_traffic(report: CheckReport, traffic, bbox: BBox) -> None:
         )
     report.add("traffic_inside_bbox", inside, "every sign and line is inside the bbox")
     report.add("traffic_mesh_sound", sound, "finite vertices, valid faces and UVs")
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (150, lambda report, run: check_traffic(
+        report, run.traffic if run.want.traffic else None, run.config.bbox
+    )),
+)

@@ -28,3 +28,11 @@ def check_furniture(report: CheckReport, furniture, bbox: BBox) -> None:
         ),
         "every object is inside the bbox",
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (130, lambda report, run: check_furniture(
+        report, run.furniture if run.want.furniture else None, run.config.bbox
+    )),
+)

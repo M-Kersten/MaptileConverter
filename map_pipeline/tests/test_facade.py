@@ -595,9 +595,9 @@ class TestFacadeLooks(unittest.TestCase):
         recomputing from config and hoping they agree."""
         import inspect
 
-        import pipeline
+        from src.stages import buildings
 
-        source = inspect.getsource(pipeline.run)
+        source = inspect.getsource(buildings.facade_textures)
         self.assertIn("LookPlan(buildings.facade_looks)", source)
         self.assertIn("plan=plan", source)
 
@@ -669,7 +669,8 @@ class TestFacade(unittest.TestCase):
         self.assertLess(tile.min(), tile.mean())
 
     def test_normal_map_is_mostly_flat_and_tiles(self):
-        from src.facade import relief_to_normal_map, render_facade_layers
+        from src.atlases import relief_to_normal_map
+        from src.facade import render_facade_layers
 
         _, relief = render_facade_layers(STYLES[0], 128, seed=5)
         normal = relief_to_normal_map(relief)

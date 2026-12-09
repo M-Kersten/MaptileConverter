@@ -113,3 +113,11 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
             ),
             "tunnel walls run down to the road they enclose",
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (190, lambda report, run: check_structures(
+        report, run.structures if run.want.structures else None, run.terrain
+    )),
+)

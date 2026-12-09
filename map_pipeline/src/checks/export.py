@@ -216,3 +216,30 @@ def check_fbx_reimport(report: CheckReport, fbx_path: Path, bbox: BBox) -> None:
         f"centre at ({center_x:.1f}, {center_y:.1f}) m, within the "
         f"{allowed_x:.1f} x {allowed_y:.1f} m the overhang allows",
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+def _export(report: CheckReport, run) -> None:
+    if run.args.skip_blender:
+        return
+    export = run.config.export
+    check_export(
+        report,
+        run.out_dir,
+        work_dir=run.work_dir,
+        bbox=run.config.bbox,
+        fbx_name=str(export["fbx_name"]),
+        aerial_name=str(export["aerial_name"]),
+        metadata_name=str(export["metadata_name"]),
+        blend_name=str(export.get("blend_name", "model.blend")),
+    )
+
+
+def _fbx_reimport(report: CheckReport, run) -> None:
+    if not run.args.skip_blender and not run.args.skip_reimport_check:
+        check_fbx_reimport(
+            report, run.out_dir / str(run.config.export["fbx_name"]), run.config.bbox
+        )
+
+
+CHECKS = ((240, _export), (250, _fbx_reimport))

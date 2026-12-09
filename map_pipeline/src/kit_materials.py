@@ -49,7 +49,7 @@ def build_kit_materials(
     is how the Blender stage tells which faces become which material.
     """
     if furniture_uv is None:
-        from .facade import FURNITURE_PATCHES, furniture_uv as patch_uv
+        from .atlases import FURNITURE_PATCHES, furniture_uv as patch_uv
 
         furniture_uv = {name: list(patch_uv(name)) for name, *_rest in FURNITURE_PATCHES}
     work_dir.mkdir(parents=True, exist_ok=True)

@@ -45,3 +45,7 @@ def check_harbour(report: CheckReport, harbour) -> None:
             f"{int(tiers.sum())} containers in {len(tiers)} stacks, "
             f"{tiers.mean():.1f} high on average and {int(tiers.max())} at most",
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = ((110, lambda report, run: check_harbour(report, run.harbour)),)

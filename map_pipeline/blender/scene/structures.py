@@ -1,5 +1,8 @@
 """Structures: the harbour, the guardrails, the walls of the werven, walls and
 fences, station platforms, rails, and bridges and tunnels.
+
+main.py calls `add_barriers`, `add_guardrails` and `add_railways_and_bridges`
+(the ground's `add_waterside` builds the werven and the harbour).
 """
 
 from __future__ import annotations
@@ -10,8 +13,9 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-from scene.common import _weld_corners, build_mesh_object, log
-from scene.materials import make_textured_material, table_material
+from scene.common import _Layer, _weld_corners, build_mesh_object, log
+from scene.export import place_texture
+from scene.materials import make_cutout_material, make_textured_material, table_material
 
 
 # The harbour's objects, by kind as harbour.npz numbers them: Dutch names as
@@ -714,3 +718,70 @@ def build_structures(scene: dict, work_dir: Path, material):
         log(f"structures: {label}, {n_triangles} triangles")
 
     return objects
+
+
+def concrete_material(scene: dict, work_dir: Path, out_dir: Path):
+    """`M_structure`, the cast concrete of the bridges and tunnels and of the
+    lining of the passages cut under buildings: one texture, so one material,
+    made by whichever needs it first. None without the texture."""
+    existing = bpy.data.materials.get("M_structure")
+    if existing is not None:
+        return existing
+    concrete = place_texture(
+        work_dir, out_dir, (scene.get("structures") or {}).get("texture")
+    ) or place_texture(work_dir, out_dir, (scene.get("buildings") or {}).get("passage_texture"))
+    if concrete is None:
+        return None
+    return make_textured_material("M_structure", concrete, roughness=0.8)
+
+
+def add_barriers(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The walls, fences and hedges, in their layer, on the street furniture's
+    atlas, so only with it, and the see-through kinds on their own fence
+    texture, alpha-clipped. Like each call main.py makes here, it places its
+    textures beside the FBX, makes its own materials and returns what it adds
+    to the ground's block of the summary."""
+    fence = place_texture(work_dir, out_dir, scene.get("barriers", {}).get("texture"))
+    atlas = place_texture(work_dir, out_dir, scene.get("furniture", {}).get("texture"))
+    if atlas is None:
+        return {}
+    # The street furniture's own material, made by main.py before them.
+    material = bpy.data.materials.get("M_furniture")
+    if material is None:
+        material = make_textured_material("M_furniture", atlas, roughness=0.55)
+    with _Layer("Barriers", "Barriers"):
+        build_barriers(
+            scene, work_dir, material,
+            make_cutout_material("M_fence", fence, roughness=0.6) if fence is not None else None,
+        )
+    return {}
+
+
+def add_guardrails(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The motorway's guardrails: a barrier like the walls and fences, so in
+    their collection and under their parent. Their object's name goes into
+    the summary, which measures it against the ground as built."""
+    if not scene["layered"].get("guardrails"):
+        return {}
+    prefix = str(scene["layered"].get("prefix") or "Area")
+    with _Layer("Barriers", "Barriers"):
+        rail = build_guardrails(scene, work_dir, prefix)
+    return {"guardrail_object": rail.name} if rail is not None else {}
+
+
+def add_railways_and_bridges(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The railway track, the station platforms, and the bridges, tunnels,
+    locks and weirs, each in its layer."""
+    rail = place_texture(work_dir, out_dir, scene.get("rails", {}).get("texture"))
+    if rail is not None:
+        with _Layer("Rail", "Rails"):
+            build_rails(scene, work_dir, make_textured_material("M_rail", rail, roughness=0.7))
+
+    if (scene.get("platforms") or {}).get("file"):
+        with _Layer("Perrons", "Perrons"):
+            build_platforms(scene, work_dir)
+
+    if place_texture(work_dir, out_dir, scene.get("structures", {}).get("texture")):
+        with _Layer("Structures", "Structures"):
+            build_structures(scene, work_dir, concrete_material(scene, work_dir, out_dir))
+    return {}

@@ -442,11 +442,11 @@ class TestGuardrails(unittest.TestCase):
             self.assertFalse(load_config(path).layered["guardrails"])
 
     def test_the_scene_names_the_file_only_when_there_is_one(self):
-        import pipeline
         from src.guardrails import GuardrailSet
+        from src.stages.ground import layered_scene
 
         config = load_config(REPO_ROOT / "config.json")
-        self.assertEqual(pipeline.layered_scene(config, self.ground, None, self.built)["guardrails"],
+        self.assertEqual(layered_scene(config, self.ground, None, self.built)["guardrails"],
                          "guardrails.npz")
-        self.assertEqual(pipeline.layered_scene(config, self.ground, None, GuardrailSet())[
+        self.assertEqual(layered_scene(config, self.ground, None, GuardrailSet())[
             "guardrails"], "")

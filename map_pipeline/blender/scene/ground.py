@@ -1,6 +1,9 @@
 """The ground: the water, the terrain and the layers that are pieces of it
 (roads, walkways and grass, with their kerbs), and the summaries of what
 was drawn, which the checks read back.
+
+main.py calls `add_ground`, first, and `add_waterside`, after the buildings:
+each places its textures beside the FBX and makes its own materials.
 """
 
 from __future__ import annotations
@@ -17,9 +20,10 @@ from scene.common import (
     log,
     planar_uv,
 )
-from scene.materials import make_textured_material, srgb_to_linear, table_material
+from scene.export import place_texture
+from scene.materials import aerial_material, make_textured_material, srgb_to_linear, table_material
 from src.materials import material as table_row
-from scene.structures import _guardrail_summary
+from scene.structures import _guardrail_summary, build_harbour, build_werf
 
 
 def build_water(scene: dict, work_dir: Path, material, name: str, file: str,
@@ -421,6 +425,69 @@ def _faces_subset(vertices, loops, starts, sizes, faces):
     used, local = np.unique(face_loops, return_inverse=True)
     local_starts = np.concatenate([[0], np.cumsum(face_sizes)[:-1]]).astype(np.int64)
     return vertices[used].copy(), local.ravel(), local_starts, face_sizes, used
+
+
+def _paving_beside(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """Photographed paving for the layered ground's materials, its files
+    copied beside the FBX: the entries of the scene's `paving` whose colour
+    map is there, with the paths of the copies."""
+    paving = {}
+    for material, entry in ((scene.get("layered") or {}).get("paving") or {}).items():
+        colour = entry.get("colour")
+        if not colour or not (work_dir / colour).is_file():
+            continue
+        paving[material] = {
+            **entry,
+            "colour_path": place_texture(work_dir, out_dir, colour),
+            "normal_path": place_texture(work_dir, out_dir, entry.get("normal")),
+        }
+    return paving
+
+
+def add_ground(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The modellers' ground: the terrain on the aerial photo, and the roads,
+    walkways and grass as objects of their own in it (`build_layered`).
+    Returns the ground's block of the summary, which the calls after it add
+    to."""
+    # The photographed paving, which the bridges' decks wear too.
+    scene["_paving"] = _paving_beside(scene, work_dir, out_dir)
+    return build_layered(scene, work_dir, aerial_material(scene, out_dir))
+
+
+def add_waterside(scene: dict, work_dir: Path, out_dir: Path) -> dict:
+    """The walls of the werven, the water and the harbour, each in a layer of
+    its own, after the buildings as they have always come in the file.
+    Returns what they add to the ground's block of the summary."""
+    layered: dict = {}
+    werf_entry = scene["layered"].get("werf") or {}
+    if werf_entry.get("file") and (work_dir / werf_entry["file"]).is_file():
+        prefix = str(scene["layered"].get("prefix") or "Area")
+        with _Layer(f"{prefix}_Werven"):
+            build_werf(scene, work_dir, out_dir, werf_entry, name=f"{prefix}_Werfmuren")
+
+    if scene["layered"].get("water_surface", True):
+        # The modellers' ground in flat colours, its water too: one object,
+        # at the levels read from the survey plus any tide set in the config.
+        # Move it up or down in Blender for another tide.
+        prefix = str(scene["layered"].get("prefix") or "Area")
+        # One object, so no empty to group it under (it would share its name).
+        with _Layer(f"{prefix}_Water"):
+            water = build_water(
+                scene,
+                work_dir,
+                table_material("Water"),
+                name=f"{prefix}_Water",
+                file=str(scene["layered"].get("water_file") or "surfaces.npz"),
+                offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
+            )
+            if water is not None:
+                water["maptile_role"] = "water"
+                layered["water_object"] = water.name
+    if scene["layered"].get("harbour"):
+        prefix = str(scene["layered"].get("prefix") or "Area")
+        with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
+            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
+    return layered
 
 
 def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:

@@ -127,3 +127,13 @@ def check_passages(report: CheckReport, buildings) -> None:
             f"first {first}"
         ),
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (30, lambda report, run: check_buildings(
+        report, run.buildings, max_height_m=float(run.config.buildings["max_height_m"])
+    )),
+    (40, lambda report, run: check_buildings_on_terrain(report, run.buildings, run.terrain)),
+    (50, lambda report, run: check_passages(report, run.buildings)),
+)

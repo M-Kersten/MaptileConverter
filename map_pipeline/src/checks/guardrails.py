@@ -124,3 +124,15 @@ def check_guardrails(report: CheckReport, guardrails, ground, work_dir: Path | N
             f"{rails} posts (built for {RAIL_TOP_M:.2f})"
         ) if known else f"{seen} of {posts} posts {source}; no ground under them to measure",
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+def _guardrails(report: CheckReport, run) -> None:
+    if bool(run.config.layered.get("guardrails", True)):
+        check_guardrails(
+            report, run.guardrails, run.ground_layers,
+            work_dir=None if run.args.skip_blender else run.work_dir,
+        )
+
+
+CHECKS = ((120, _guardrails),)

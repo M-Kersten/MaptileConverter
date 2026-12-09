@@ -216,3 +216,12 @@ def check_terrain_mesh(report: CheckReport, terrain) -> None:
         + (f"; {len(mouths)} tunnel mouths opened, {mouths_m2:,.1f} m2 "
            f"and {opened} edges round them" if mouths else ""),
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (10, lambda report, run: check_bbox(report, run.config.bbox)),
+    (20, lambda report, run: check_terrain(report, run.terrain, run.config.bbox)),
+    (60, lambda report, run: check_built_terrain(report, run.work_dir, run.terrain)),
+    (70, lambda report, run: check_terrain_mesh(report, run.terrain)),
+)

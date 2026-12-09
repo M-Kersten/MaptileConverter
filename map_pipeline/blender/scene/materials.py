@@ -83,6 +83,18 @@ def make_textured_material(
     return material
 
 
+def aerial_material(scene: dict, out_dir: Path):
+    """The aerial photo, `M_aerial`, from its copy beside the FBX: the ground
+    no layer covers wears it, and the roofs the roof atlas does not hold.
+    Made once, by whichever builder needs it first."""
+    existing = bpy.data.materials.get("M_aerial")
+    if existing is not None:
+        return existing
+    return make_textured_material(
+        "M_aerial", out_dir / scene["export"]["aerial_name"], roughness=0.9
+    )
+
+
 def make_cutout_material(name: str, image_path: Path, roughness: float):
     """Textured material whose transparent pixels are actually cut away.
 
