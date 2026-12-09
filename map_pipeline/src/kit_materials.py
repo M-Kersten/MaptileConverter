@@ -1,12 +1,12 @@
 """Physically described materials for the kit the pipeline builds itself.
 
-The street furniture, the cars and the boats were drawn on two colour atlases,
-each face pointing its UVs at the middle of one flat patch. That keeps the
-streetscape to a draw call or two, and it is also why everything in it looked
-like the same plastic: a lamp post, a bench and a bollard band differed in
-colour and in nothing else. What tells steel from wood from paint on screen is
-mostly how rough the surface is, whether it is metal, and the small relief a
-normal map gives it -- none of which one colour per face can carry.
+The street furniture was drawn on a colour atlas, each face pointing its UVs
+at the middle of one flat patch. That keeps the streetscape to a draw call or
+two, and it is also why everything in it looked like the same plastic: a lamp
+post, a bench and a bollard band differed in colour and in nothing else. What
+tells steel from wood from paint on screen is mostly how rough the surface is,
+whether it is metal, and the small relief a normal map gives it -- none of
+which one colour per face can carry.
 
 So each patch becomes a *surface*: a colour, a metalness, a smoothness, and
 where it is worth it a photographed texture set -- colour, normal and
@@ -101,7 +101,7 @@ def _paint(colour: tuple[int, int, int]) -> Surface:
 
 
 # Every patch of the furniture atlas (`FURNITURE_PATCHES` in src/facade.py) by
-# name, and the car, hull and post patches of the vehicle atlas.
+# name.
 SURFACES: dict[str, Surface] = {
     # Galvanised and stainless: lamp posts, bollards, sign posts.
     "metal": Surface("steel", (168, 170, 174), 1.0, 0.55),
@@ -127,38 +127,7 @@ SURFACES: dict[str, Surface] = {
     "yellow": _paint((226, 182, 40)),
     "grey": _paint((120, 124, 126)),
     "orange": _paint((238, 112, 22)),
-    # Boats: a painted hull, and the timber of the posts they are tied to.
-    "hull": _paint((214, 216, 214)),
-    "post": Surface("wood", (200, 190, 180), 0.0, 0.2),
 }
-
-
-def car_surface(slot: int) -> str:
-    """The surface name of one car colour."""
-    return f"car_{slot}"
-
-
-def car_surfaces(car_paint) -> dict[str, Surface]:
-    """Car paint: smooth and a little metallic, with no texture to tile.
-
-    A car seen from a few metres is the reflection in it before it is anything
-    else, and a texture at paint's scale is invisible.
-    """
-    surfaces = {}
-    for slot, colour in enumerate(car_paint):
-        # The grey and silver ones are the metallic paints.
-        spread = max(colour) - min(colour)
-        metallic = 0.6 if spread < 12 and 90 < np.mean(colour) < 210 else 0.15
-        surfaces[car_surface(slot)] = Surface(None, tuple(int(c) for c in colour), metallic, 0.86)
-    return surfaces
-
-
-def vehicle_atlas_uv(n_colours: int) -> dict[str, list[float]]:
-    """Where each surface sits on the vehicle atlas (`build_vehicles` in process.py)."""
-    table = {car_surface(slot): [(slot + 0.5) / n_colours, 0.75] for slot in range(n_colours)}
-    table["hull"] = [0.25, 0.25]
-    table["post"] = [0.75, 0.25]
-    return table
 
 
 # --------------------------------------------------------------------------
@@ -276,7 +245,6 @@ def _save(pixels: np.ndarray, path: Path, mode: str) -> None:
 def build_kit_materials(
     work_dir: Path,
     *,
-    car_paint=(),
     furniture_uv: dict[str, list[float]] | None = None,
     size_px: int = 1024,
     photo: bool = True,
@@ -285,9 +253,9 @@ def build_kit_materials(
     """Write the kit's texture sets and describe its materials for scene.json.
 
     Returns the scene entry: the texture sets with their files and tile size,
-    every surface with its colour, metalness and smoothness, and the two
-    atlases as surface name to UV centre, which is how the Blender stage tells
-    which faces become which material.
+    every surface with its colour, metalness and smoothness, and the
+    furniture atlas as surface name to UV centre, which is how the Blender
+    stage tells which faces become which material.
     """
     from .textures import TextureUnavailable, texture_size_m
 
@@ -333,7 +301,6 @@ def build_kit_materials(
             "slug": spec.slug if photographed else None,
         }
 
-    surfaces = {**SURFACES, **car_surfaces(car_paint)}
     if drawn:
         LOG.warning(
             "drawing the kit surface for %s; check the network, or set "
@@ -342,7 +309,7 @@ def build_kit_materials(
         )
     LOG.info(
         "kit materials: %d surfaces on %d texture sets (%d photographed, %dpx)",
-        len(surfaces), len(sets), sum(1 for s in sets.values() if s["slug"]), size_px,
+        len(SURFACES), len(sets), sum(1 for s in sets.values() if s["slug"]), size_px,
     )
     return {
         "material_prefix": KIT_MATERIAL_PREFIX,
@@ -354,12 +321,9 @@ def build_kit_materials(
                 "metallic": surface.metallic,
                 "smoothness": surface.smoothness,
             }
-            for name, surface in surfaces.items()
+            for name, surface in SURFACES.items()
         },
-        "atlases": {
-            "M_furniture": dict(furniture_uv or {}),
-            "M_vehicle": vehicle_atlas_uv(max(1, len(car_paint))),
-        },
+        "atlases": {"M_furniture": dict(furniture_uv or {})},
     }
 
 
@@ -370,6 +334,4 @@ __all__ = [
     "SURFACES",
     "TEXTURE_SETS",
     "build_kit_materials",
-    "car_surfaces",
-    "vehicle_atlas_uv",
 ]

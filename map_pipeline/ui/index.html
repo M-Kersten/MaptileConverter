@@ -2247,7 +2247,7 @@ const DETAIL_NAME = { draft: "Concept", standard: "Standaard", high: "Hoog" };
    STYLE_LOCKED in src/config.py: "locked" sources cannot be used in the
    style at all, "unticked" ones start off and may be turned on. */
 const STYLE = {
-  layered: { locked: [], unticked: ["vehicles"] },
+  layered: { locked: [], unticked: [] },
   survey:  { locked: [], unticked: [] }
 };
 const STYLE_PLAIN = {
@@ -2280,8 +2280,8 @@ const SOURCE_GROUPS = [
     ids: ["land_cover", "trees", "water"] },
   { id: "street", name: "Straat", tip: "Lantaarns, banken, hekken en putten",
     ids: ["furniture", "osm", "barriers", "covers", "chargers"] },
-  { id: "traffic", name: "Verkeer", tip: "Strepen, borden, lichten en auto's",
-    ids: ["markings", "signs", "signals", "vehicles"] },
+  { id: "traffic", name: "Verkeer", tip: "Strepen, borden en lichten",
+    ids: ["markings", "signs", "signals"] },
   { id: "works", name: "Bruggen en spoor", tip: "Bruggen, tunnels, sluizen en spoor",
     ids: ["structures", "waterworks", "rails"] }
 ];
@@ -2295,7 +2295,7 @@ const SOURCE_NAME = {
   markings: "Rijstroken en oversteken", signals: "Verkeerslichten", covers: "Putdeksels en kolken",
   chargers: "Laadpalen", waterworks: "Bruggen, sluizen en stuwen",
   landmarks: "Kerken en monumenten",
-  vehicles: "Auto's en boten", structures: "Bruggen en tunnels", rails: "Spoor",
+  structures: "Bruggen en tunnels", rails: "Spoor",
   osm: "Straatdetails", mapillary: "Straatfoto's"
 };
 const sourceName = s => SOURCE_NAME[s.id] || s.label;
@@ -2467,7 +2467,7 @@ function settingsForEstimate() {
     signs: chosen.has("signs"),
     barriers: chosen.has("barriers"),
     traffic: ["signs", "markings", "signals", "covers"].some(id => chosen.has(id)),
-    vehicles: chosen.has("vehicles"), rails: chosen.has("rails"),
+    rails: chosen.has("rails"),
     structures: chosen.has("structures"),
     usage: chosen.has("usage"), mapillary: chosen.has("mapillary")
   });
@@ -3584,7 +3584,6 @@ const STAGE_NL = {
   "traffic lights and road markings (OSM, BGT)": "verkeerslichten en markering",
   "street furniture (BGT, NDW, OpenStreetMap, Mapillary)": "straatmeubilair",
   "walls, fences and hedges (BGT)": "muren, hekken en hagen (BGT)",
-  "cars and boats (BGT)": "auto's en boten (BGT)",
   "bridges and tunnels (BGT)": "bruggen en tunnels (BGT)",
   "railways (BGT)": "spoor (BGT)",
   "station platforms (BGT)": "perrons (BGT)",
@@ -3610,8 +3609,6 @@ const CHECK_NL = {
   bbox_width: "Breedte van het gebied (oost-west)",
   bbox_height: "Lengte van het gebied (noord-zuid)",
   blend_written: "model.blend is geschreven",
-  boats_are_on_water: "Boten liggen op het water",
-  boats_at_water_level: "Boten liggen op waterhoogte",
   bridge_roads_ride_their_decks: "Wegen op bruggen volgen het brugdek",
   building_heights_positive: "Gebouwen hebben een hoogte",
   building_heights_under_ceiling: "Geen gebouw is onwaarschijnlijk hoog",
@@ -3619,7 +3616,6 @@ const CHECK_NL = {
   buildings_have_walls_and_roofs: "Gebouwen hebben muren en daken",
   buildings_meet_terrain: "Gebouwen staan op de grond",
   buildings_present: "Gebouwen zijn er",
-  cars_upright_on_ground: "Auto's staan rechtop op de grond",
   containers_stacked_no_higher_than_six: "Containers staan hooguit zes hoog",
   cranes_as_high_as_cranes: "Kranen zijn zo hoog als kranen",
   deck_heights_measured: "Hoogtes van brugdekken zijn gemeten",
@@ -3701,8 +3697,6 @@ const CHECK_NL = {
   tunnel_mouths_read: "Tunnelingangen zijn gelezen",
   tunnel_runs_below_the_ground: "Tunnel loopt onder de grond",
   tunnel_walls_reach_the_road: "Tunnelwanden reiken tot de weg",
-  vehicles_inside_bbox: "Auto's en boten liggen in het gebied",
-  vehicles_present: "Auto's en boten zijn er",
   walkways_have_kerbs: "Stoepen hebben stoepranden",
   water_bed_below_surface: "Waterbodem ligt onder het wateroppervlak",
   water_levels_plausible: "Waterpeilen zijn aannemelijk",
@@ -3952,7 +3946,7 @@ const LAYER_NAME = {
   "Water": "Water", "Trees": "Bomen", "Street furniture": "Straatmeubilair",
   "Traffic signs": "Verkeersborden",
   "Traffic": "Lichten en markering", "Landmarks": "Molens en windturbines",
-  "Barriers": "Muren, hekken en hagen", "Vehicles": "Auto's en boten", "Rail": "Spoor",
+  "Barriers": "Muren, hekken en hagen", "Rail": "Spoor",
   "Perrons": "Perrons", "Structures": "Bruggen en tunnels", "Collision": "Collision shapes"
 };
 /* The layered style names its own collections after the area. */

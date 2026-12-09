@@ -305,6 +305,49 @@ def douglas_peucker_keep(points, tolerance: float):
     return keep
 
 
+def principal_axes(ring):
+    """The long and short axes of a polygon, and how far it runs along each.
+
+    A parking bay or a bicycle park is a long thin rectangle at whatever
+    angle the street runs, so its own shape is the only thing that says
+    which way what stands in it faces.
+    """
+    import numpy as np
+
+    centred = ring - ring.mean(axis=0)
+    # Rows of vt are the principal directions, longest first.
+    _, _, vt = np.linalg.svd(centred, full_matrices=False)
+    long_axis, short_axis = vt[0], vt[1]
+    along = centred @ long_axis
+    across = centred @ short_axis
+    # np.ptp rather than the array method: NumPy 2.0 removed ndarray.ptp().
+    return long_axis, short_axis, float(np.ptp(along)), float(np.ptp(across))
+
+
+def points_in_ring(points, ring):
+    """Even-odd point-in-polygon test, vectorised over the points.
+
+    Tested against the polygon rather than its bounding box: areas bend
+    round corners and step around trees.
+    """
+    import numpy as np
+
+    if len(points) == 0 or len(ring) < 3:
+        return np.zeros(len(points), dtype=bool)
+    x, y = points[:, 0], points[:, 1]
+    inside = np.zeros(len(points), dtype=bool)
+    x0, y0 = ring[:, 0], ring[:, 1]
+    x1, y1 = np.roll(x0, -1), np.roll(y0, -1)
+    for ax, ay, bx, by in zip(x0, y0, x1, y1):
+        if ay == by:
+            continue
+        straddles = (ay > y) != (by > y)
+        # Where the edge crosses this point's horizontal line.
+        crossing_x = ax + (y - ay) * (bx - ax) / (by - ay)
+        inside ^= straddles & (x < crossing_x)
+    return inside
+
+
 def format_warnings(warnings: Iterable[str], prefix: str = "  - ") -> str:
     return "\n".join(f"{prefix}{w}" for w in warnings)
 
@@ -319,6 +362,8 @@ __all__ = [
     "build_grid_coords",
     "douglas_peucker_keep",
     "parse_bbox",
+    "points_in_ring",
+    "principal_axes",
     "rd_bbox_to_wgs84",
     "validate_bbox",
     "wgs84_bbox_to_rd",

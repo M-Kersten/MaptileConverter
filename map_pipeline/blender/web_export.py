@@ -67,7 +67,7 @@ INSTANCE_MIN_USERS = 8
 HIDDEN_COLLECTIONS = frozenset({"Collision"})
 
 # Small things the page leaves out far off, where they would be a pixel.
-DETAIL_COLLECTIONS = frozenset({"Street furniture", "Barriers", "Vehicles"})
+DETAIL_COLLECTIONS = frozenset({"Street furniture", "Barriers"})
 
 # Geometry is merged per layer and material within square tiles, so the page
 # can leave out what is not in view: at least this big, and no more than

@@ -20,14 +20,13 @@ output/<area_name>/
 │                    per building, street, junction and tree
 ├── model.fbx        the same model for Unity: terrain, roads, rails, bridges,
 │                    tunnels, water, buildings, trees, furniture, traffic
-│                    signs, cars, boats
+│                    signs
 ├── maptile_tools.py Blender add-on: fit the ground under edited roads, re-export
 ├── aerial.png       aerial ortho of the same area
 ├── roofs_00.png …   the roofs from the same ortho at a finer resolution, packed
 │                    per building into one or a few pages (see Roofs below)
 ├── metadata.json    bbox, origin offset, CRS, source versions
 ├── trees.json       tree positions and heights, for spawning Unity prefabs
-├── vehicles.json    car and boat positions and headings, same idea
 ├── signs.json       every traffic sign: code, value, plates, facing
 ├── traffic.json     the traffic lights and the crossings, for prefabs and
 │                    for traffic logic
@@ -41,10 +40,9 @@ output/<area_name>/
 ├── furniture.png    materials and colours atlas for street furniture
 ├── signs.png        every sign face and plate the area needs, cut out
 ├── traffic.png      road paint, symbols and signal lamps
-├── vehicle.png      car paint, hull and timber atlas
 ├── kit_*.png        steel, paint, timber, stone and more for the street
-│                    furniture, cars and boats: colour, *_normal and *_ms
-│                    (metal and smoothness) per surface
+│                    furniture: colour, *_normal and *_ms (metal and
+│                    smoothness) per surface
 ├── materials.json   what every material is meant to be -- maps, tint, metal,
 │                    smoothness, cut-outs -- which the FBX cannot carry
 ├── rail.png         ballast with sleepers, and rail steel
@@ -171,9 +169,8 @@ used.
 
 The style is *Layered* (as the modellers build it) or *Survey* (the ground as
 measured). In the layered style water is cut into the ground and covered by a
-flat water object, harbours get quay faces, jetties, cranes and containers,
-and cars and boats start unticked, as the modellers' files have none; tick
-them to add them.
+flat water object, and harbours get quay faces, jetties, cranes and
+containers.
 
 The page is written for someone who has never opened a GIS or a 3D package.
 **Detail is one choice, not a panel of sliders**: Draft, Standard or High (see
@@ -333,7 +330,7 @@ browser's back button leaves the 3D view.
 render has it, so the kerbs and the export triangulation are in, as in the FBX.
 The objects of a layer are merged per material and per tile, a grid of six by
 six over the area, so a thousand buildings are a few hundred draws and the page
-skips the tiles outside the view. Street furniture, barriers and vehicles are
+skips the tiles outside the view. Street furniture and barriers are
 also left out beyond 450 m, where they would be a pixel each. The trees, ten thousand objects sharing a dozen meshes, stay
 instances (`EXT_mesh_gpu_instancing`), and normals are bytes
 (`KHR_mesh_quantization`). Every vertex carries the number of its object and
@@ -460,9 +457,9 @@ the file wins over it, so `"detail": "high", "terrain": {"grid_m": 2.0}` is High
 with a 2 m ground.
 
 Settings that no longer exist — the terrain triangulation and road mesher knobs
-in particular — still load: the run logs one line per retired key saying what
-replaced it, and otherwise ignores them. `RETIRED` in `src/config.py` is the
-list.
+in particular, and the cars and boats section — still load: the run logs one
+line per retired key or section saying what replaced it, and otherwise ignores
+them. `RETIRED` in `src/config.py` is the list.
 
 A `"crs": "EPSG:4326"` bbox is accepted too, with longitude in `xmin`/`xmax` and
 latitude in `ymin`/`ymax`. It is converted to RD New once, in `geo.py`, and
@@ -594,10 +591,6 @@ Other knobs worth knowing:
 | `export.collision` | `false` | Add invisible `Collision_*` shapes for physics. See [Collision shapes](#collision-shapes). |
 | `export.collision_tree_crowns` | `true` | Whether a tree's collider includes its canopy. `false` leaves the trunk alone, at a quarter of the triangles. |
 | `barriers.collision_thickness_m` | `0.30` | The thinnest a collider may be, which is not the thinnest a fence may look: a 6 cm panel is thin enough to tunnel through at 50 Hz. |
-| `vehicles.cars` | `true` | Lay cars out in the BGT parking bays. |
-| `vehicles.boats` | `true` | Moor boats between the BGT mooring posts. Needs `surfaces.water`. |
-| `vehicles.car_occupancy` | `0.72` | How full the bays are. 1 parks a car in every space. |
-| `vehicles.boat_occupancy` | `0.8` | The same for moorings. |
 | `rails.enabled` | `true` | Railway, tram and metro track from BGT `spoor`. |
 | `rails.step_m` | `4.0` | How far apart points along a track may get before the ground under it stops being followed. |
 | `rails.platforms` | `true` | Station platforms from BGT `kunstwerkdeel` type `perron`, built up to the rail beside them. See [Station platforms](#station-platforms). |
@@ -733,7 +726,6 @@ src/landmarks.py   TOP10NL types, rijksmonumenten, windmill sails, wind turbines
 src/kinds.py       what kind of building each is, from OSM, TOP10NL, the monuments and the BAG
 src/doors.py       a door to every closed building, on the wall that faces its road
 src/solar.py       solar parks as tables on posts, and the arrays on the roofs, from OSM
-src/vehicles.py    cars in the parking bays, boats between the mooring posts
 src/rails.py       railway, tram and metro track from BGT spoor
 src/platforms.py   station platforms, built up to the rail beside them; the station track profile
 src/structures.py  bridge decks and piers, and tunnels below ground
@@ -820,7 +812,7 @@ outliner and an empty that everything in it hangs from:
 | `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `address`, `building_name`, `occupants`, `build_year`, `height_m` and `kind` as custom properties (see [Addresses](#building-function) and [Names](#what-a-building-is)); `Doors`, `SteelDoors` and `DoorFrames` |
 | `Water` | water surfaces and beds |
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
-| `Street furniture`, `Barriers`, `Vehicles`, `Rail`, `Structures` | as named; in the layered style `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
+| `Street furniture`, `Barriers`, `Rail`, `Structures` | as named; in the layered style `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
 | `Perrons` | one object per station platform, `Perron_01` onwards from west to east, `maptile_role` `platform` (see [Station platforms](#station-platforms)) |
 | `Traffic` | `TrafficLights`, `RoadMarkings`, `RoadSymbols` and `StreetCovers` |
 | `Landmarks` | `WindmillSails`, `WindTurbines`, `SolarPanels` and `SolarPosts` |
@@ -1618,7 +1610,7 @@ coarser than asked. The mesh's other vertices take their height from that grid.
 | | Reads | Used by |
 |---|---|---|
 | `terrain.sample` | the surveyed grid, before anything was moved | road heights, buildings, bridges, and every check |
-| `terrain.surface` | what the model draws: the terrain mesh's triangles, or the road surface where there is road | trees, furniture, barriers, rails, cars |
+| `terrain.surface` | what the model draws: the terrain mesh's triangles, or the road surface where there is road | trees, furniture, barriers, rails |
 
 The split follows whether a thing is **measured against the ground** or
 **placed on what you see**. A road takes its height from the survey, because
@@ -2312,9 +2304,9 @@ the junction brings it one way only. Every approach gets a solid stop line
 across its lanes, a metre and a half before the light.
 
 **Parking bays** get white lines between their stalls. The BGT draws a row of
-bays as one polygon, so the stalls are cut the way the vehicle stage parks its
-cars: nose to tail in a strip by the kerb, side by side across a deeper bay,
-back to back in a car park. 1616 stall lines in 219 bays over the Utrecht
+bays as one polygon, so the polygon's own shape decides how the stalls run:
+nose to tail in a strip by the kerb, side by side across a deeper bay, back to
+back in a car park. 1616 stall lines in 219 bays over the Utrecht
 square.
 
 **Road symbols** are textured quads with transparent surroundings, in their
@@ -2854,44 +2846,6 @@ What is not done yet:
   not built: over them the ballast spans the cut, and the platform's side
   runs down into it.
 - Signs and canopies on a platform keep the heights they were drawn at.
-
-## Cars and boats
-
-Neither is a dataset. Nobody publishes where cars are parked or boats are
-moored. But the BGT publishes the two structures that exist *because* of them,
-and those turn out to be enough — which is why the result lands on the real
-kerbs and the real canals instead of being scattered plausibly.
-
-**Parking bays.** `wegdeel` carries `functie = parkeervlak`, one polygon per run
-of bays. Over Utrecht centre the median bay is 11 m long and 2.6 m across, which
-is a parallel bay holding two cars. The polygon's own shape decides how the cars
-in it are oriented, because it has to: a strip 2.6 m across can only hold cars
-end to end, one 5 m across can only hold them side by side, and anything wider
-is a car park and gets rows. Cars are placed on the bay's long axis at a 5.6 m
-pitch, tested against the polygon rather than its bounding box — bays bend round
-corners and step around trees, and a car placed on the box ends up in the road.
-Not every bay is full, so `vehicles.car_occupancy` leaves gaps.
-
-**Mooring posts.** `waterinrichtingselement_punt` carries `plus_type =
-meerpaal`. The median gap between neighbouring posts over the same area is
-6.7 m, which is a boat, because that is exactly what the spacing is for. Each
-post links to its nearest neighbour in range and a hull goes between them —
-nearest-only, because linking every pair inside the range lays a third boat
-across a run of three, overlapping the two real ones. Posts stand at the water's
-edge, so the boat is walked outwards from the line between them until both
-gunwales are over water, and a post with water on neither side is left alone.
-Boats float at the level of the water body they are in, which has to be per body
-because levels across one area span metres.
-
-Both leave as geometry in the FBX and as `vehicles.json`, a spawn list with
-position, heading and size, so real vehicle models can replace the boxes. Cars
-that fall outside the bbox are dropped: a bay straddling the edge comes back
-whole, and unlike a building — where cutting one opens a hole in its wall — a
-car has nothing to cut and one parked out over the void is simply wrong.
-
-Four checks cover the part that could silently go wrong: that boats are inside a
-water polygon, that their heights match a real water level, that cars are on
-ground, and that nothing landed outside the area.
 
 ## What a building is
 
@@ -3763,16 +3717,15 @@ Building `GroundSurface` faces are dropped — they sit under the terrain.
 
 ### The street furniture's materials
 
-The furniture, the barriers, the cars and the boats are drawn on two colour
-atlases, each face pointing its UVs at the middle of one flat patch: one
-draw call for the whole streetscape, and everything in it the same plastic.
+The furniture and the barriers are drawn on a colour atlas, each face
+pointing its UVs at the middle of one flat patch: one draw call for the whole
+streetscape, and everything in it the same plastic.
 A galvanised lamp post and a wooden bench differed in colour and nothing
 else, and what tells steel from wood on screen is mostly how rough a surface
 is, whether it is metal, and the relief a normal map gives it.
 
 So the patch a face points at now picks a **surface**, and the face gets that
-surface's material (`M_kit_metal`, `M_kit_wood`, `M_kit_red`, `M_kit_car_2`
-...) and UVs boxed out of its own position in metres, so a texture is sampled
+surface's material (`M_kit_metal`, `M_kit_wood`, `M_kit_red` ...) and UVs boxed out of its own position in metres, so a texture is sampled
 at its real size: a 3.6 m bench on a 1.8 m plank photo shows two lengths of
 plank. The builders do not know: anything drawn with the atlases is converted
 after it is built (`apply_kit_materials` in `blender/process.py`).
@@ -3780,8 +3733,8 @@ after it is built (`apply_kit_materials` in `blender/process.py`).
 | Surface | Texture set | Poly Haven asset |
 | --- | --- | --- |
 | metal, bronze | steel | `blue_metal_plate` |
-| paint, red, white, black, green, blue, yellow, grey, orange, hull | paint | `green_metal_rust` |
-| wood, post | wood | `weathered_brown_planks` |
+| paint, red, white, black, green, blue, yellow, grey, orange | paint | `green_metal_rust` |
+| wood | wood | `weathered_brown_planks` |
 | brick | brick | `brick_wall_10` |
 | concrete | concrete | `brushed_concrete` |
 | stone | stone | `granite_tile` |
@@ -3789,7 +3742,7 @@ after it is built (`apply_kit_materials` in `blender/process.py`).
 | rattan | weave | `hessian_230` |
 | terracotta | clay | `clay_plaster` |
 | hedge | leaf | drawn |
-| glass, water, car paint | none | smooth, no texture |
+| glass, water | none | smooth, no texture |
 
 **Surfaces that differ only in colour share one set.** The paint photograph
 is reduced to a light grey grain and the colour goes on the material, so nine
@@ -3960,7 +3913,7 @@ re-measure it.
 A run over the Bronbeek square kilometre in Arnhem, collision shapes on, passes
 62 of 62 in just over 5 minutes: a terrain of 263,601 faces following 42,367
 outline edges, 188 road objects of 17,652 faces, 1,250 buildings, 10,743
-trees, 1,007 parked cars, a 64 MB FBX and a 29 MB `.blend`. The Blender stage
+trees, a 64 MB FBX and a 29 MB `.blend`. The Blender stage
 is under half a minute of that.
 
 The road and terrain checks are the ones to read after a change to either:

@@ -77,7 +77,6 @@ from src.sources import (  # noqa: E402
     health_targets,
 )
 from src.facade import (  # noqa: E402
-    CAR_PAINT,
     GROUND_STYLES,
     LookPlan,
     generate_facade_textures,
@@ -86,7 +85,6 @@ from src.facade import (  # noqa: E402
     generate_rail_texture,
     generate_structure_texture,
     generate_tree_texture,
-    generate_vehicle_texture,
     generate_water_texture,
 )
 from src.barriers import BarrierSet, build_barriers  # noqa: E402
@@ -153,12 +151,6 @@ from src.trees import (  # noqa: E402
 )
 from src.usage import UsageSet, fetch_usage  # noqa: E402
 from src.street_photos import StreetPhotoResult, build_street_photos  # noqa: E402
-from src.vehicles import (  # noqa: E402
-    VehicleSet,
-    build_vehicles,
-    save_vehicles,
-    write_spawn_list,
-)
 from src.validate import (  # noqa: E402
     check_photo_textures,
     check_street_photos,
@@ -180,7 +172,6 @@ from src.validate import (  # noqa: E402
     check_platforms,
     check_signs,
     check_structures,
-    check_vehicles,
     check_guardrails,
     check_harbour,
     check_surfaces,
@@ -996,7 +987,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     )
     want_barriers = bool(config.barriers["enabled"])
     want_usage = bool(config.usage["enabled"])
-    want_vehicles = bool(config.vehicles["cars"] or config.vehicles["boats"])
     want_rails = bool(config.rails["enabled"])
     want_platforms = want_rails and bool(config.rails.get("platforms", True))
     want_solar = bool(config.structures.get("solar_panels", True))
@@ -1016,7 +1006,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         (
             want_trees, want_surfaces, want_furniture, want_signs, want_barriers,
             want_usage, want_roofs, want_traffic,
-            want_vehicles, want_rails, want_platforms, want_structures, want_photos,
+            want_rails, want_platforms, want_structures, want_photos,
         )
     ) + (0 if args.skip_blender else 1)
     step = 0
@@ -1685,24 +1675,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # opaque atlas is a hoarding.
                 fence_texture = generate_fence_texture(work_dir)
 
-    vehicles = VehicleSet()
-    vehicle_texture = None
-    if want_vehicles:
-        with Stage("cars and boats (BGT)", next_step(), total):
-            vehicles = build_vehicles(
-                config.bbox,
-                work_dir,
-                vehicles_cfg=config.vehicles,
-                # On the road where there is one: a parked car stands on the
-                # bay, not on the ground under it.
-                terrain_sampler=terrain.surface,
-                surfaces=surfaces if want_surfaces else None,
-            )
-            if len(vehicles):
-                save_vehicles(vehicles, work_dir / "vehicles.npz")
-                write_spawn_list(vehicles, config.geo, out_dir)
-                vehicle_texture = generate_vehicle_texture(work_dir)
-
     structures = StructureSet()
     structure_texture = None
     structure_brick = None
@@ -1903,15 +1875,14 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             paving_entry = scene_entry(build_paving_textures(used, work_dir, targets=targets))
 
     with Stage("scene description", next_step(), total):
-        # Steel, paint, wood and glass for what the furniture and vehicle
-        # atlases flattened to one colour each (src/kit_materials.py).
+        # Steel, paint, wood and glass for what the furniture atlas
+        # flattened to one colour each (src/kit_materials.py).
         kit = None
-        if (furniture_texture is not None or vehicle_texture is not None) and bool(
+        if furniture_texture is not None and bool(
             config.export.get("pbr_materials", True)
         ):
             kit = build_kit_materials(
                 work_dir,
-                car_paint=CAR_PAINT,
                 size_px=int(config.export.get("pbr_texture_px", 1024)),
                 photo=bool(config.export.get("pbr_photo_textures", True)),
             )
@@ -1939,9 +1910,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             furniture_cfg=config.furniture,
             fence_texture=fence_texture,
             barriers_cfg=config.barriers,
-            vehicle_texture=vehicle_texture,
-            vehicles_cfg=config.vehicles,
-            car_colours=len(CAR_PAINT),
             kit=kit,
             rail_texture=rail_texture,
             rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
@@ -1993,7 +1961,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 "traffic": traffic.stats(),
                 "barriers": barriers.stats(),
                 **({"guardrails": guardrails.stats()} if len(guardrails) else {}),
-                "vehicles": vehicles.stats(),
                 "railways": rails.stats(),
                 **({"platforms": platforms.stats()} if len(platforms) else {}),
                 "structures": {
@@ -2121,9 +2088,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             # The ground at a tunnel mouth was reshaped after the barriers
             # were stood on it; what stands there says nothing about them.
             mouths=getattr(getattr(terrain, "mesh", None), "mouths", None),
-        )
-        check_vehicles(
-            report, vehicles if want_vehicles else None, config.bbox, surfaces
         )
         check_rails(report, rails if want_rails else None, terrain)
         check_platforms(

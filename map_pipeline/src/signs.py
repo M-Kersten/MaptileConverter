@@ -829,7 +829,7 @@ def write_sign_list(signs: SignSet, geo, out_dir: Path, filename: str = "signs.j
     """Every sign with its code, its plates and its facing, for an engine.
 
     The FBX draws them; a driving simulation wants to know what they say.
-    Same frame and conventions as ``vehicles.json``.
+    Same frame and conventions as ``traffic.json``.
     """
     records = []
     for sign in signs.signs:

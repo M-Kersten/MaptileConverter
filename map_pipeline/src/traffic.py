@@ -1289,25 +1289,24 @@ def paint_stop_lines(
     return stats
 
 
-# Parking stalls, laid out the way the vehicle stage parks its cars in them.
 STALL_LINE_M = 0.1
+# Bay depths up to which the stalls run nose to tail, and one row nose-in.
+PARALLEL_MAX_W, BAY_MAX_W = 3.4, 7.5
+PARALLEL_PITCH, PERPENDICULAR_PITCH = 5.6, 2.6
 
 
 def paint_parking_bays(paint: GroundPaint, features: list[dict], bbox: BBox) -> dict:
     """White lines between the stalls of every BGT parking bay.
 
     The BGT draws a row of bays as one polygon, and says nothing of where one
-    stall ends. The stalls are cut the way the vehicle stage parks its cars,
-    so a car stands between two lines rather than on one: nose to tail in a
-    strip by the kerb, side by side across a deeper bay, back to back in a
-    car park.
+    stall ends. The polygon's own shape says how the stalls run: nose to
+    tail in a strip by the kerb, side by side across a deeper bay, back to
+    back in a car park.
     """
     import shapely
     from shapely.geometry import shape
 
-    from .vehicles import (
-        BAY_MAX_W, PARALLEL_MAX_W, PARALLEL_PITCH, PERPENDICULAR_PITCH, principal_axes,
-    )
+    from .geo import principal_axes
 
     stats = {"parking_bays": 0, "stall_lines": 0}
     white = flat_uv("white")
@@ -1341,7 +1340,7 @@ def paint_parking_bays(paint: GroundPaint, features: list[dict], bbox: BBox) -> 
             count = int(along // pitch)
             if count < 1:
                 continue
-            # Centred on the bay's middle, like the cars.
+            # Centred on the bay's middle.
             middle = centre + long_axis * float(
                 ((ring - centre) @ long_axis).max() + ((ring - centre) @ long_axis).min()
             ) / 2.0

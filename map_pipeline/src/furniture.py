@@ -596,7 +596,7 @@ def osm_kind(tags: dict) -> tuple[int, float] | None:
 
 def _osm_items(osm, bbox: BBox) -> list[_Item]:
     """Nodes and bicycle parking areas from OpenStreetMap."""
-    from .vehicles import principal_axes, points_in_ring
+    from .geo import principal_axes, points_in_ring
 
     items: list[_Item] = []
     for node in getattr(osm, "nodes", None) or []:
