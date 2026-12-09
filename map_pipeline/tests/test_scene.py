@@ -239,11 +239,11 @@ def _run_blender_builders(namespace, calls, rng, folder):
         "rails": {"file": "rails.npz", "kind_names": {"0": "track"}},
         "export": {"collision": True, "collision_tree_crowns": True},
         "buildings": {"file": "buildings.npz"},
-        "facade": {"floor_height_m": 3.0, "ground_floor_height_m": 3.6},
+        "facade": {},
     }
 
     for name, args in (
-        ("build_buildings", (scene, folder, ["M"], "M", ["M"], "M")),
+        ("build_buildings", (scene, folder, ["M"], "M")),
         ("build_trees", (scene, folder, "M")),
         ("build_furniture", (scene, folder, "M")),
         ("build_signs", (scene, folder, "M")),

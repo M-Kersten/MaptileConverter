@@ -17,8 +17,8 @@ MATERIAL_CALLS = {
 }
 
 # Names the code builds from a file's name, and what they come out as: the
-# wall pages, `M_<page stem>`, are photo_wall_NN or drawn_wall_NN.
-FROM_FILES = {"M_*": ("M_photo_wall_*", "M_drawn_wall_*")}
+# wall pages, `M_<page stem>`, are photo_wall_NN.
+FROM_FILES = {"M_*": ("M_photo_wall_*",)}
 
 
 def _names(node) -> set[str]:

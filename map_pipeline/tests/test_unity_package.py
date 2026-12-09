@@ -106,7 +106,9 @@ class TestUnityPackage(unittest.TestCase):
 
         from src.config import DEFAULTS
         from src.export import write_attribution
-        from src.facade import generate_facade_textures
+        from src.facades.materials import WallMaterial
+        from src.facades.openings import layout_atlas, write_atlas
+        from src.facades.sets import write_sets
         from src.surfaces import write_land_cover
 
         names = self._constants("Editor/TerreinLabNames.cs")
@@ -125,19 +127,17 @@ class TestUnityPackage(unittest.TestCase):
                 SimpleNamespace(class_grid=np.zeros((4, 4), dtype=np.uint8)), BBox(0, 0, 8, 8), out
             )
             self.assertEqual(land_cover[0].name, names["LandCoverFile"])
-            cfg = dict(
-                DEFAULTS["facade"], texture_px=32, variants=1, looks_per_era=1,
-                photo_textures=False, normal_map=True, ground_floor=False,
-            )
-            textures = generate_facade_textures(out, facade_cfg=cfg)
+            # The walls' and roofs' texture sets, and the painted openings.
+            sets = write_sets(out, [WallMaterial("Gevel_Baksteen_Rood", (150, 90, 70))],
+                              ["Dak_Leien"], size_px=32, photo=False)
+            sets.append(write_atlas(layout_atlas(), out))
 
-        normals = [normal.name for _, normal in textures if normal is not None]
-        self.assertTrue(normals, "no normal maps written to check")
-        for name in normals:
-            self.assertTrue(name.endswith(names["NormalMapSuffix"]), name)
-        # And no colour texture would be imported as one.
-        for colour, _ in textures:
-            self.assertFalse(colour.name.endswith(names["NormalMapSuffix"]), colour.name)
+        for files in sets:
+            self.assertTrue(files["normal"].endswith(names["NormalMapSuffix"]), files["normal"])
+            self.assertTrue(files["mask"].endswith(names["MaskMapSuffix"]), files["mask"])
+            # And no colour texture would be imported as either.
+            self.assertFalse(files["colour"].endswith(names["NormalMapSuffix"]), files["colour"])
+            self.assertFalse(files["colour"].endswith(names["MaskMapSuffix"]), files["colour"])
 
     def test_the_roof_pages_are_known_by_the_name_they_get(self):
         """A page is sized to what it holds; imported as a colour texture it

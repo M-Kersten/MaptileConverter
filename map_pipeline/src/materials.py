@@ -170,10 +170,9 @@ ROWS: tuple[Material, ...] = (
     _paint("M_kit_grey", srgb(120, 124, 126)),
     _paint("M_kit_orange", srgb(238, 112, 22)),
 
-    # ---- Walls (package B). The photographs the painted era tiles are drawn
-    # from (`src/textures.py`, `src/facade_layout.py`), and the six bricks,
-    # render, panels, cladding and stone the walls will wear. Flat colours
-    # and roughness are the photographs' means; a neutral row's colour is a
+    # ---- Walls (package B, `src/facades/materials.py`): the bricks of each
+    # era, render, panels, cladding, stone and boarding. Flat colours and
+    # roughness are the photographs' means; a neutral row's colour is a
     # typical one for the material.
     _row("Gevel_Baksteen_Historisch", (0.228, 0.133, 0.088), 0.94, "medieval_red_brick", 2.0),
     _row("Gevel_Baksteen_Groot", (0.409, 0.194, 0.105), 0.98, "large_red_bricks", 2.0),
@@ -196,6 +195,9 @@ ROWS: tuple[Material, ...] = (
     _row("Gevel_Staalplaat", srgb(150, 156, 158), 0.45, "box_profile_metal_sheet", 2.0,
          neutral=True),
     _row("Gevel_Natuursteen", (0.563, 0.378, 0.217), 0.88, "sandstone_blocks_04", 3.0),
+    # Weatherboarding: the garden shed, the stable. The kit's wood photograph,
+    # its boards level along the wall.
+    _row("Gevel_Hout", srgb(124, 92, 58), 0.8, "weathered_brown_planks", 1.8, smoothness=0.2),
 
     # ---- Pitched roofs (package B).
     _row("Dak_Pannen_Rood", (0.311, 0.086, 0.027), 0.92, "clay_roof_tiles_02", 2.5),
@@ -286,9 +288,7 @@ ATLASES: dict[str, str] = {
     "M_traffic_symbols": "road symbols are artwork, cut out",
     "M_rail": "ballast with the sleepers drawn in, and rail steel: 63,000 sleepers cost nothing",
     "M_tree": "stand-in crowns and trunks: Unity places the owner's trees",
-    "M_facade": "the painted era tile: package B builds walls from rows and removes it",
-    "M_facade_*": "the painted era tiles: package B builds walls from rows and removes them",
-    "M_drawn_wall_*": "walls drawn for themselves: package B removes them with the era tiles",
+    "M_facade_openings": "painted windows, doors and shop fronts: package B makes them geometry",
 }
 
 

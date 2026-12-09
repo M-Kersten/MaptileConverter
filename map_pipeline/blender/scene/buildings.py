@@ -1,5 +1,6 @@
 """The buildings: one object per BAG pand, its walls, roofs and passages, and
-the doors of sheds, barns and kiosks.
+the doors of sheds, barns and kiosks. Walls and pitched roofs wear table
+materials (`src/facades/`), flat roofs their photo.
 
 main.py calls `add_buildings`, which places their textures beside the FBX
 and makes their materials.
@@ -13,30 +14,11 @@ import numpy as np
 
 from scene.common import _Layer, _weld_corners, build_mesh_object, log, planar_uv
 from scene.export import place_texture
-from scene.materials import aerial_material, make_textured_material, table_material
+from scene.materials import (
+    aerial_material, make_pbr_material, make_textured_material, table_material,
+)
 from scene.placed import build_landmarks
 from scene.structures import concrete_material
-
-
-def wall_uvs(
-    u: np.ndarray,
-    triangles: np.ndarray,
-    building_index: np.ndarray,
-    base_z: np.ndarray,
-    floor_height: np.ndarray,
-) -> np.ndarray:
-    """Pair a fitted U with a V that counts storeys from the wall's base.
-
-    V uses an effective storey height of ``height / storeys`` so the top storey
-    finishes flush with the eaves instead of being cut mid-window, and measures
-    from ``base_z`` rather than from the ground, so a wall sitting on top of a
-    split-off ground storey still starts its first row of windows on a line.
-    """
-    corners = triangles.reshape(-1, 3)
-    base_per_corner = np.repeat(base_z[building_index], 3)
-    floor_per_corner = np.repeat(floor_height[building_index], 3)
-    v = (corners[:, 2] - base_per_corner) / floor_per_corner
-    return np.column_stack([u, v])
 
 
 def concrete_uvs(triangles: np.ndarray, tile_m: float = 6.0) -> np.ndarray:
@@ -93,23 +75,28 @@ def roof_atlas_uvs(scene: dict, work_dir: Path, n_roofs: int, n_pages: int):
 def build_buildings(
     scene: dict,
     work_dir: Path,
-    facade_materials: list,
+    wall_materials: list,
     aerial_material,
-    ground_materials: list | None = None,
+    *,
+    openings_material=None,
+    tile_materials: list | None = None,
     photo_materials: list | None = None,
     passage_material=None,
     roof_materials: list | None = None,
     report: dict | None = None,
 ):
-    """One object per building, with facade and roof material slots.
+    """One object per building, its walls, roofs and passages on their materials.
 
-    A roof is on its page of the roof atlas when there is one, each triangle
-    mapped into its building's rectangle; otherwise on the aerial, as the
-    ground is. `report`, when given, is filled with how many went where.
+    The Python stage gives every wall triangle its material -- an index into
+    `wall_materials`, one past them for a painted opening -- and its UVs;
+    and every roof triangle its tiles, an index into `tile_materials`, with
+    their UVs, or -1 for a roof on its photo: its page of the roof atlas
+    when there is one, each triangle mapped into its building's rectangle,
+    otherwise the aerial, as the ground is. `report`, when given, is filled
+    with how many went where.
 
     Walls that wear their own street photos take an atlas page's material
-    and the texture coordinates the photo stage worked out for them,
-    instead of the facade's.
+    and the texture coordinates the photo stage worked out for them.
 
     A building with a road or a canal under it also carries the tunnel's
     lining (`src/passages.py`) in `passage_material`, the concrete the
@@ -120,11 +107,6 @@ def build_buildings(
     roof_tris = data["roof_tris"]
     wall_owner = data["wall_building"]
     roof_owner = data["roof_building"]
-    has_ground = "ground_wall_tris" in data.files and bool(ground_materials)
-    ground_tris = data["ground_wall_tris"] if has_ground else np.zeros((0, 3, 3))
-    ground_owner = (
-        data["ground_wall_building"] if has_ground else np.zeros((0,), dtype=np.int32)
-    )
     has_passages = (
         "passage_tris" in data.files and len(data["passage_tris"]) > 0
     )
@@ -135,23 +117,10 @@ def build_buildings(
     if has_passages and passage_material is None:
         # Only without the concrete texture: the colour of its base.
         passage_material = table_material("M_structure")
-    ground_style = (
-        data["ground_style"]
-        if "ground_style" in data.files
-        else np.zeros(len(data["ground_z_nap"]), dtype=np.int32)
-    )
     ground_z_nap = data["ground_z_nap"]
-    # Storeys divide the wall, not the roof ridge, so the top row of windows
-    # finishes at the eaves instead of being cut in half by them.
-    wall_height_m = (
-        data["wall_height_m"] if "wall_height_m" in data.files else data["height_m"]
-    )
-    floors = data["floors"].astype(np.float64)
-    style_index = data["style_index"] if "style_index" in data.files else None
 
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
-    facade_cfg = scene["facade"]
 
     def to_local(tris: np.ndarray) -> np.ndarray:
         if len(tris) == 0:
@@ -164,189 +133,94 @@ def build_buildings(
 
     walls = to_local(wall_tris)
     roofs = to_local(roof_tris)
-    grounds = to_local(ground_tris)
     passages = to_local(passage_tris)
-    n_walls, n_roofs, n_grounds = len(walls), len(roofs), len(grounds)
-    n_passages = len(passages)
-    if n_walls + n_roofs + n_grounds == 0:
+    n_walls, n_roofs, n_passages = len(walls), len(roofs), len(passages)
+    if n_walls + n_roofs == 0:
         raise SystemExit("buildings.npz holds no triangles")
-
     ground_z_local = ground_z_nap - z_offset
-    nominal_floor = float(facade_cfg["floor_height_m"])
-    ground_floor_m = float(facade_cfg.get("ground_floor_height_m", 3.6))
 
-    archetype = (
-        data["archetype"]
-        if "archetype" in data.files
-        else np.zeros(len(ground_z_nap), dtype=np.int32)
-    )
-    # Matches src/buildings.py.
-    ARCH_INDUSTRIAL, ARCH_MONUMENTAL = 4, 5
-    # The Python side says per building how high one tile is (0: a storey)
-    # and where it cut the ground storey off. An older buildings.npz has
-    # neither, and only the two archetypes that were special then.
-    bay_from_scene = data["bay_height_m"] if "bay_height_m" in data.files else None
-    if bay_from_scene is not None:
-        special = bay_from_scene > 0
-    else:
-        special = (archetype == ARCH_MONUMENTAL) | (archetype == ARCH_INDUSTRIAL)
-
-    # Which buildings actually had a ground storey taken off them. A church and
-    # a warehouse keep their wall whole, so their base is still the ground.
-    if "ground_cut_m" in data.files and has_ground:
-        cut_m = np.asarray(data["ground_cut_m"], dtype=np.float64)
-        was_split = cut_m > 0
-    else:
-        was_split = (
-            has_ground & ~special & (wall_height_m > ground_floor_m * 1.2)
-            if has_ground
-            else np.zeros(len(ground_z_nap), dtype=bool)
-        )
-        cut_m = np.where(was_split, ground_floor_m, 0.0)
-    wall_base_z = ground_z_local + cut_m
-    # What is left for the storeys above the shopfront.
-    upper_height = np.maximum(wall_height_m - cut_m, 0.1)
-
-    # An effective storey height makes the top storey finish flush with the top
-    # of the wall rather than being clipped mid-window, and measuring from the
-    # first-floor line means the bottom row starts on one too.
-    storeys = np.where(was_split, floors - 1.0, floors)
-    storeys = np.maximum(storeys, 1.0)
-    # A storey of one metre or four means the storey count is wrong, not the
-    # height; fall back to dividing by the nominal storey and refit, so the top
-    # of the wall still lands on a line.
-    implausible = (upper_height / storeys < 1.8) | (upper_height / storeys > 6.0)
-    storeys = np.where(
-        implausible, np.maximum(1.0, np.round(upper_height / nominal_floor)), storeys
-    )
-    effective_floor = np.clip(upper_height / storeys, 1.5, 8.0)
-
-    # A church or hall has no storeys to stack, so its wall is divided into a
-    # few tall bays instead. Dividing its height by three is what turned the
-    # Dom into thirty-six rows of domestic windows.
-    if special.any():
-        bay_height = bay_from_scene if bay_from_scene is not None else np.where(
-            archetype == ARCH_INDUSTRIAL,
-            float(facade_cfg.get("industrial_bay_m", 6.0)),
-            float(facade_cfg.get("monumental_bay_m", 9.0)),
-        )
-        bay_height = np.where(bay_height > 0, bay_height, 1.0)
-        # One tile per bay, with the bay count rounded so the top of the wall
-        # lands on a tile edge.
-        bays = np.maximum(1.0, np.round(wall_height_m / bay_height))
-        effective_floor = np.where(special, wall_height_m / bays, effective_floor)
-
+    wall_materials = list(wall_materials) or [table_material(DEFAULT_WALL_MATERIAL)]
+    tile_materials = list(tile_materials or [])
     roof_materials = list(roof_materials or [])
+    photo_materials = list(photo_materials or [])
     atlas = roof_atlas_uvs(scene, work_dir, n_roofs, len(roof_materials))
-    materials = list(facade_materials) + [aerial_material]
-    aerial_slot = len(facade_materials)
+
+    materials = list(wall_materials)
+    openings_slot = len(materials)
+    materials.append(openings_material if openings_material is not None else wall_materials[0])
+    aerial_slot = len(materials)
+    materials.append(aerial_material)
     roof_slot_base = len(materials)
     if atlas is not None:
         materials.extend(roof_materials)
-    ground_slot_base = len(materials)
-    if has_ground:
-        materials.extend(ground_materials)
+    tile_slot_base = len(materials)
+    materials.extend(tile_materials)
     photo_slot_base = len(materials)
-    photo_materials = list(photo_materials or [])
     materials.extend(photo_materials)
     passage_slot = len(materials)
     if n_passages:
         materials.append(passage_material)
 
-    parts = [chunk for chunk in (walls, roofs, grounds, passages) if len(chunk)]
+    parts = [chunk for chunk in (walls, roofs, passages) if len(chunk)]
     triangles = np.concatenate(parts, axis=0)
 
-    uv_chunks = []
-    if n_walls:
-        uv_chunks.append(
-            wall_uvs(
-                data["wall_u"],
-                walls,
-                wall_owner,
-                wall_base_z,
-                effective_floor,
-            )
-        )
-    if n_roofs:
-        roof_uv = planar_uv(roofs.reshape(-1, 3)[:, :2], scene["aerial"]["bbox_local"])
-        if atlas is not None:
-            on_atlas = np.repeat(atlas[1] >= 0, 3)
-            roof_uv[on_atlas] = atlas[0][on_atlas]
-        uv_chunks.append(roof_uv)
-    if n_grounds:
-        # The ground storey gets exactly one tile vertically, so the shopfront
-        # spans it instead of repeating inside it.
-        storey = np.full(len(ground_z_local), ground_floor_m)
-        uv_chunks.append(
-            wall_uvs(
-                data["ground_wall_u"],
-                grounds,
-                ground_owner,
-                ground_z_local,
-                storey,
-            )
-        )
-    if n_passages:
-        uv_chunks.append(concrete_uvs(passages))
-    uvs = np.concatenate(uv_chunks, axis=0)
+    # Walls: their material and UVs as the Python stage cut them.
+    wall_mat = np.asarray(data["wall_material"], dtype=np.int64) if "wall_material" in data.files \
+        else np.zeros(n_walls, dtype=np.int64)
+    wall_uv = np.asarray(data["wall_uv"], dtype=np.float64).reshape(-1, 3, 2) \
+        if "wall_uv" in data.files else np.zeros((n_walls, 3, 2))
+    wall_index = np.where(wall_mat >= len(wall_materials), openings_slot,
+                          np.clip(wall_mat, 0, len(wall_materials) - 1))
 
-    material_indices = np.empty(n_walls + n_roofs + n_grounds + n_passages, dtype=np.int32)
-    if n_walls:
-        if "wall_style" in data.files and len(facade_materials) > 1:
-            # Per wall, where the street photos read walls of one building
-            # as different materials; the rest wear their building's style.
-            material_indices[:n_walls] = np.clip(
-                data["wall_style"], 0, len(facade_materials) - 1
-            )
-        elif style_index is not None and len(facade_materials) > 1:
-            material_indices[:n_walls] = np.clip(
-                style_index[wall_owner], 0, len(facade_materials) - 1
-            )
-        else:
-            material_indices[:n_walls] = 0
-    material_indices[n_walls : n_walls + n_roofs] = aerial_slot
+    # Roofs: tiles where the Python stage put them, else the photo.
+    tile = np.asarray(data["roof_material"], dtype=np.int64) if "roof_material" in data.files \
+        and tile_materials else np.full(n_roofs, -1, dtype=np.int64)
+    on_tiles = tile >= 0
+    roof_uv = planar_uv(roofs.reshape(-1, 3)[:, :2], scene["aerial"]["bbox_local"]).reshape(-1, 3, 2) \
+        if n_roofs else np.zeros((0, 3, 2))
+    roof_index = np.full(n_roofs, aerial_slot, dtype=np.int64)
+    on_atlas = np.zeros(n_roofs, dtype=bool)
     if atlas is not None:
-        material_indices[n_walls : n_walls + n_roofs] = np.where(
-            atlas[1] >= 0, roof_slot_base + atlas[1], aerial_slot
-        )
+        on_atlas = (atlas[1] >= 0) & ~on_tiles
+        roof_uv[on_atlas] = atlas[0].reshape(-1, 3, 2)[on_atlas]
+        roof_index[on_atlas] = roof_slot_base + atlas[1][on_atlas]
+    if on_tiles.any():
+        roof_uv[on_tiles] = np.asarray(data["roof_tile_uv"], dtype=np.float64)[on_tiles]
+        roof_index[on_tiles] = tile_slot_base + np.clip(tile[on_tiles], 0, len(tile_materials) - 1)
     if report is not None:
-        on_atlas = int((atlas[1] >= 0).sum()) if atlas is not None else 0
         report.update({
-            "atlas_triangles": on_atlas,
-            "aerial_triangles": int(n_roofs - on_atlas),
+            "atlas_triangles": int(on_atlas.sum()),
+            "tile_triangles": int(on_tiles.sum()),
+            "aerial_triangles": int(n_roofs - on_atlas.sum() - on_tiles.sum()),
             "materials": [
                 getattr(m, "name", str(m)) for m in roof_materials
             ] if atlas is not None else [],
+            "tiles": [getattr(m, "name", str(m)) for m in tile_materials],
         })
-    if n_grounds:
-        material_indices[n_walls + n_roofs : n_walls + n_roofs + n_grounds] = (
-            ground_slot_base
-            + np.clip(ground_style[ground_owner], 0, max(0, len(ground_materials) - 1))
-        )
+
+    uv_chunks = [wall_uv] if n_walls else []
+    if n_roofs:
+        uv_chunks.append(roof_uv)
     if n_passages:
-        material_indices[n_walls + n_roofs + n_grounds :] = passage_slot
+        uv_chunks.append(concrete_uvs(passages).reshape(-1, 3, 2))
+    corner_uv = np.concatenate(uv_chunks, axis=0)
+    material_indices = np.concatenate(
+        [chunk for chunk, count in ((wall_index, n_walls), (roof_index, n_roofs),
+                                    (np.full(n_passages, passage_slot), n_passages)) if count]
+    ).astype(np.int32)
 
     # Walls wearing their photos: the atlas page's material and its UVs.
-    if photo_materials and "wall_photo_page" in data.files:
-        corner_uv = uvs.reshape(-1, 3, 2)
-        for page_key, uv_key, offset, count in (
-            ("wall_photo_page", "wall_photo_uv", 0, n_walls),
-            ("ground_wall_photo_page", "ground_wall_photo_uv", n_walls + n_roofs, n_grounds),
-        ):
-            if not count or page_key not in data.files:
-                continue
-            page = data[page_key][:count]
-            on = page >= 0
-            if not on.any():
-                continue
-            idx = np.flatnonzero(on) + offset
+    if photo_materials and "wall_photo_page" in data.files and n_walls:
+        page = data["wall_photo_page"][:n_walls]
+        on = page >= 0
+        if on.any():
+            idx = np.flatnonzero(on)
             material_indices[idx] = photo_slot_base + np.clip(page[on], 0, len(photo_materials) - 1)
-            corner_uv[idx] = data[uv_key][:count][on]
-        uvs = corner_uv.reshape(-1, 2)
+            corner_uv[idx] = data["wall_photo_uv"][:n_walls][on]
+    uvs = corner_uv.reshape(-1, 2)
 
     owner = np.concatenate(
         [chunk for chunk, count in ((wall_owner, n_walls), (roof_owner, n_roofs),
-                                    (ground_owner, n_grounds),
                                     (passage_owner, n_passages)) if count]
     ).astype(np.int64)
     ids = (
@@ -430,15 +304,16 @@ def build_buildings(
         objects.append(obj)
 
     log(
-        f"buildings: {len(objects)} objects, {n_walls} wall triangles, "
-        f"{n_roofs} roof triangles, {n_grounds} ground-storey triangles"
+        f"buildings: {len(objects)} objects, {n_walls} wall triangles "
+        f"({int((wall_index == openings_slot).sum())} painted openings), "
+        f"{n_roofs} roof triangles, {int(on_tiles.sum())} of them on tiles"
         + (
             f", {n_passages} passage triangles under "
             f"{len(np.unique(passage_owner))} buildings"
             if n_passages else ""
         )
         + (
-            f"; {int((atlas[1] >= 0).sum())} roof triangles on "
+            f"; {int(on_atlas.sum())} roof triangles on "
             f"{len(roof_materials)} roof atlas page(s)"
             if atlas is not None
             else ""
@@ -447,28 +322,44 @@ def build_buildings(
     return objects
 
 
+# A wall with no material of its own: a buildings file written without one.
+DEFAULT_WALL_MATERIAL = "Gevel_Baksteen_Rood"
+
 # The doors of sheds, barns and kiosks (src/doors.py): part of the buildings.
 # By npz key, the object each becomes and its material.
 DOOR_OBJECTS = {"doors": "Doors", "steel_doors": "SteelDoors", "door_frames": "DoorFrames"}
 DOOR_MATERIALS = {"doors": "Deur", "steel_doors": "Staaldeur", "door_frames": "Kozijn"}
 
 
+def table_set_material(entry: dict, work_dir: Path, out_dir: Path):
+    """A wall's or a roof's material from its scene entry: the texture set
+    beside the FBX, the colour it is multiplied by, metal and smoothness.
+    Without its files, the row's flat look."""
+    maps = {key: place_texture(work_dir, out_dir, entry.get(key)) for key in ("colour", "normal", "mask")}
+    if not all(maps.values()):
+        maps = None
+    return make_pbr_material(
+        entry["name"], entry.get("base_rgb") or (255, 255, 255),
+        float(entry.get("metallic", 0.0)), float(entry.get("smoothness", 0.2)), maps,
+    )
+
+
 def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     """The buildings and their doors, in the Buildings layer, with their
-    materials: the facades, the photo, the roof atlas pages, the pages of the
-    walls drawn for themselves or wearing their photos, and the passages'
-    concrete. Returns the blocks of the summary they report: where the roofs
-    ended up, on the atlas or on the aerial, which the checks read back."""
+    materials: the walls' and the pitched roofs' table materials, the
+    painted openings, the photo, the roof atlas pages, the pages of the walls
+    wearing their photos, and the passages' concrete. Returns the blocks of
+    the summary they report: where the roofs ended up, on tiles, on the
+    atlas or on the aerial, which the checks read back."""
     facade = scene["facade"]
-    normals = facade.get("normal_files") or [None] * len(facade["files"])
-    facade_textures = [
-        (place_texture(work_dir, out_dir, name), place_texture(work_dir, out_dir, normal))
-        for name, normal in zip(facade["files"], normals)
-    ]
-    # Ground-storey textures are written last, so they are the trailing entries.
-    n_ground = int(scene["facade"].get("ground_variants", 0))
-    wall_textures = facade_textures[: len(facade_textures) - n_ground] if n_ground else facade_textures
-    ground_textures = facade_textures[len(facade_textures) - n_ground :] if n_ground else []
+    wall_materials = [table_set_material(e, work_dir, out_dir) for e in facade.get("walls") or []]
+    tile_materials = [table_set_material(e, work_dir, out_dir) for e in facade.get("roof_tiles") or []]
+    openings = facade.get("openings") or {}
+    openings_material = (
+        table_set_material({**openings, "base_rgb": (255, 255, 255), "metallic": 0.0,
+                            "smoothness": 0.35}, work_dir, out_dir)
+        if openings.get("name") else None
+    )
 
     aerial = aerial_material(scene, out_dir)
     # The roofs' own photo, one material per atlas page, named as the
@@ -487,34 +378,9 @@ def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
         )
         for i, page in enumerate(roof_pages)
     ]
-    facade_materials = [
-        make_textured_material(
-            # Named after the texture, so the slot says which era and which
-            # look it is -- "M_facade_04_historic_1" rather than
-            # "M_facade_04". With three looks an area carries seventeen wall
-            # materials, and a designer reassigning one has to be able to tell
-            # them apart in a list.
-            "M_facade"
-            if len(wall_textures) == 1
-            else f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.75,
-            normal_path=normal,
-        )
-        for colour, normal in wall_textures
-    ]
-    ground_materials = [
-        make_textured_material(
-            f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.6,
-            normal_path=normal,
-        )
-        for colour, normal in ground_textures
-    ]
-    # Atlas pages of walls drawn for themselves (or wearing their photos),
-    # each with its normal map where it has one. One material per page, not
-    # per building: a few draw calls for every photographed wall in the area.
+    # Atlas pages of walls wearing their photos, each with its normal map
+    # where it has one. One material per page, not per building: a few draw
+    # calls for every photographed wall in the area.
     photo_files = facade.get("photo_files", [])
     photo_normals = facade.get("photo_normal_files") or [""] * len(photo_files)
     photo_pages = [place_texture(work_dir, out_dir, name) for name in photo_files]
@@ -532,9 +398,9 @@ def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     roof_report: dict = {}
     with _Layer("Buildings", "Buildings"):
         build_buildings(
-            scene, work_dir, facade_materials, aerial, ground_materials,
-            photo_materials=photo_materials,
-            passage_material=passage_material,
+            scene, work_dir, wall_materials, aerial,
+            openings_material=openings_material, tile_materials=tile_materials,
+            photo_materials=photo_materials, passage_material=passage_material,
             roof_materials=roof_materials, report=roof_report,
         )
         build_landmarks(scene, work_dir, DOOR_OBJECTS, DOOR_MATERIALS)

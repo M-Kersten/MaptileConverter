@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .facades.roofs import atlas_colours
 from .geo import BBox
 
 LOG = logging.getLogger(__name__)
@@ -584,6 +585,8 @@ class RoofAtlas:
     fetch: dict = field(default_factory=dict)
     # Why there is no atlas, when there is none.
     note: str = ""
+    # Per building: what the pages say its pitched roof is (`facades.roofs`).
+    colours: list = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -759,6 +762,7 @@ def build_roof_atlas(
         roof_uv=uv,
         roof_page=page_of,
         roof_rect=rect_of,
+        colours=atlas_colours(roofs, uv, page_of, pages),
         fetch={
             "requests": len(windows),
             "megapixels": round(megapixels, 2),
