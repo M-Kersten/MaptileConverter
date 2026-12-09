@@ -77,13 +77,16 @@ FASCIA_M = 0.65
 FRAME_M = 0.07
 BULKHEAD_M = 0.45
 DOOR_W_M, DOOR_H_M = 1.05, 2.3
+# Narrower than this a face holds no window; up to two windows' width it
+# holds one, this far from either end at least.
+NARROW_M, NARROW_MARGIN_M = 1.5, 0.35
 
 
 @dataclass
 class Opening:
     """A hole in the wall: a window, a door, or a shop's glass."""
 
-    kind: str  # "window", "door", "shop"
+    kind: str  # "window", "door", "shop", "fascia", "roller", "band", "lancet", ...
     # Metres along the wall from its left end, seen from outside.
     x0: float
     x1: float
@@ -1065,8 +1068,12 @@ def layout_from_data(
     # Columns: bays of the era's width, windows centred in them.
     margin = 0.45
     usable = width_m - 2 * margin
-    if usable < 1.2:
-        columns = []  # a strip of wall between two others: no room for a window
+    if width_m < NARROW_M:
+        columns = []  # a pier between two others: no room for a window
+    elif usable < 1.2:
+        # A narrow face, the side of a bay or a wing: one window up its middle.
+        w = min(era.window_w, width_m - 2 * NARROW_MARGIN_M)
+        columns = [(width_m / 2 - w / 2, width_m / 2 + w / 2)]
     else:
         bay_m = era.bay * (1.2 if grand else 1.0)
         n = max(1, int(round(usable / bay_m)))
@@ -1097,15 +1104,20 @@ def layout_from_data(
     top = layout.floors[1] if len(layout.floors) > 1 else min(eave, ground_z + ground)
     g0 = ground_z
     if layout.ground == "shop":
+        # Glass in bays between piers over a low stall riser, and the door in
+        # the widest bay up to the glass's head (`layouts.tidy` cuts the glass
+        # back either side of it); the sign board over them (`fascia`).
         fascia_z0 = top - FASCIA_M - 0.1
         runs = _glass_between(columns, width_m) if columns else ([(0.3, width_m - 0.3)] if width_m > 1.4 else [])
         for a, b in runs:
             layout.openings.append(Opening("shop", a, b, g0 + BULKHEAD_M, fascia_z0))
         if runs and entrance:
+            # In the middle of the widest bay; a bay too narrow for glass
+            # beside it is all door.
             widest = max(runs, key=lambda r: r[1] - r[0])
-            if widest[1] - widest[0] > DOOR_W_M + 0.6:
+            if widest[1] - widest[0] >= DOOR_W_M + 0.2:
                 x0 = 0.5 * (widest[0] + widest[1]) - DOOR_W_M / 2
-                layout.openings.append(Opening("door", x0, x0 + DOOR_W_M, g0, g0 + DOOR_H_M + 0.2))
+                layout.openings.append(Opening("door", x0, x0 + DOOR_W_M, g0, fascia_z0))
         fascia_rgb = tuple(int(v) for v in rng.choice(
             np.array([(38, 40, 44), (64, 32, 30), (30, 52, 44), (196, 190, 176), (44, 56, 82)]), axis=0))
         layout.fascia = (fascia_z0, top - 0.1, fascia_rgb)
