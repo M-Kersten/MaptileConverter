@@ -451,6 +451,7 @@ going between gates.
 | Date | Step | Commit | Result |
 |---|---|---|---|
 | 2026-12-09 | Plan version 2 written for `sweet-ride` | see git log | Version 1 run on hold at `bf44dfc`; its work is listed in section 8 |
+| 2026-12-09 | P0.1 baseline | d098e5e, 9e2a2d9, 6412ab0 | Branch `claude/plan-v2-orchestrator` from `919f63d`. Tests: `test_pipeline.py --offline` 889 run, 4 skipped, 49 s; `python -m unittest tests.test_street_photos tests.test_street_detail tests.test_facade_layout` 75 + 33 + 13, 5 s (these three take no `--offline`). Lines: Python outside tests 66,545 (66,159 plus the review tool's 386), tests 22,024, C# 5,621, README 4,178. Golden configs from `63790ca`; `tools/review_render.py` from `318855d` without `--library`. Online builds (objects / triangles / materials in use / buildings / trees / seconds): centrum 930 / 271,602 / 69 / 635 / 261 / 360, woonwijk 1,796 / 197,847 / 48 / 673 / 1,103 / 231, bedrijven 556 / 86,114 / 32 / 27 / 504 / 140, nieuwbouw 686 / 136,687 / 48 / 232 / 425 / 141. Slowest stages: buildings (centrum 125 s, woonwijk 58 s), traffic signs 25 to 44 s, aerial relighting 11 to 19 s. Centrum exits 1: `decks_above_the_ground_they_cross` fails at 96.2 % on the base. Nieuwbouw did not build on the base: `src/passages.py` `opening()` met a self-crossing mitred buffer (GEOS TopologyException); fixed with `buffer(0)` only where GEOS refuses, so the other areas build the same. Counts from the .blend, collision left out. Baseline boards in `work/_review/baseline/`, camera spots in its `views.json` files. |
 
 ---
 
