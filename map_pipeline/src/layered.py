@@ -3,7 +3,8 @@
 The hand-made Hazeldonk model the modellers work from is built in layers,
 each a separate object a person can grab:
 
-* **Terrain**, with the aerial on it.
+* **Terrain**, with the aerial on it where the BGT says nothing, and what
+  the BGT says it is elsewhere: yards, bare soil, sand (`TERRAIN_MATERIALS`).
 * **Roads, the motorway, walkways and grass**, each a separate set of faces.
   Their own colour, no photo.
 * **Kerbs** are not modelled at all: every walkway and traffic island is a flat
@@ -56,31 +57,21 @@ LAYER_WORDS = {ROAD: "Wegen", MOTORWAY: "Snelweg", WALKWAY: "Voetpaden", GRASS: 
 # Gras are the hand-made file's own; Fietspad and Verharding are the two
 # surfaces their square did not need a colour for. Sierbestrating, Tegels,
 # Betonstenen and Grind are what the BGT says a street is paved with where it
-# says (`paving_material`): a city centre is brick and setts from wall to
-# wall, not yellow concrete.
+# says: a city centre is brick and setts from wall to wall, not yellow
+# concrete. Erf, Aarde, Zand, Beplanting and Bosgrond are the ground the BGT
+# names but does not pave: yards, bare soil and fields, sand, planting beds
+# and the floor of a wood. Which BGT word is which: `ground_words`.
 MATERIAL_NAMES = (
     "Asfalt", "Bakstenen", "Fietspad", "Verharding", "Beton_Geel", "Beton", "Gras",
     "Sierbestrating", "Tegels", "Betonstenen", "Grind",
+    "Erf", "Aarde", "Zand", "Beplanting", "Bosgrond",
 )
+# Each layer's face codes are numbered from layer * STRIDE, one per material.
+STRIDE = 32
 
-# What a BGT surface is paved with, by its `plus_fysiek_voorkomen` (matched by
-# substring: "gebakken klinkers", "betonstraatstenen") and failing that its
-# `fysiek_voorkomen`. Over the Ganzenmarkt in Utrecht 116 of 153 road parts
-# say which; in Bourtange 73 of 73.
-PAVING_WORDS: tuple[tuple[str, str], ...] = (
-    ("klinker", "Bakstenen"),
-    ("sierbestrating", "Sierbestrating"),
-    ("natuursteen", "Sierbestrating"),
-    ("betonstraatst", "Betonstenen"),  # -steen, -stenen
-    ("grasbeton", "Betonstenen"),
-    ("tegel", "Tegels"),
-    ("asfalt", "Asfalt"),
-    ("beton", "Verharding"),
-    ("grind", "Grind"),
-    ("schelpen", "Grind"),
-    ("puin", "Grind"),
-    ("half verhard", "Grind"),
-)
+# The terrain's own materials: the ground no layer covers that the BGT names
+# (`ground_words`). Where it names nothing the terrain wears the aerial.
+TERRAIN_MATERIALS = ("Erf", "Aarde", "Zand", "Beplanting", "Bosgrond")
 
 # The surfaces each layer can be drawn in. A road takes what it is paved with;
 # a walkway too, and Beton_Geel, the modellers' own walkway, where the BGT does
@@ -99,6 +90,8 @@ PRIORITY = (
     + tuple((ROAD, material) for material in ROAD_MATERIALS)
     + tuple((WALKWAY, material) for material in WALKWAY_MATERIALS)
     + ((ROAD, "Beton_Geel"), (ROAD, "Verharding"), (ROAD, "Grind"), (GRASS, "Gras"))
+    + tuple((GRASS, material) for material in ("Beplanting", "Bosgrond", "Aarde", "Zand"))
+    + tuple((TERRAIN, material) for material in TERRAIN_MATERIALS)
 )
 
 # How far a walkway may stand above the road beside it, measured in the
@@ -121,17 +114,17 @@ ISLAND_MAX_M2 = 2500.0
 DEFAULT_OFFSETS = {ROAD: 0.0, MOTORWAY: 0.0, WALKWAY: 0.0, GRASS: 0.0}
 
 # Ground under water: terrain, carved down to a bed, with no layer on it. A
-# terrain code of its own (material slot 15, which no material uses) only so
+# terrain code of its own (the last slot, which no material uses) only so
 # the mesher can tell it apart; it comes out as plain terrain.
-WATER_CODE = TERRAIN * 16 + 15
-# Under a retaining wall: terrain, slot 14, carrying the drop from the street
-# on one side to the wharf on the other (`werf`), under the wall standing on
-# it. Plain terrain once built.
-WALL_CODE = TERRAIN * 16 + 14
+WATER_CODE = TERRAIN * STRIDE + STRIDE - 1
+# Under a retaining wall: terrain, the slot before, carrying the drop from the
+# street on one side to the wharf on the other (`werf`), under the wall
+# standing on it. Plain terrain once built.
+WALL_CODE = TERRAIN * STRIDE + STRIDE - 2
 # Where the ground is cut away: behind a tunnel's mouth, under the cap over
-# its roof (`tunnels.mouth_holes`). Slot 13, a region of its own so the hole
-# has edges of its own, and its faces left out once built.
-HOLE_CODE = TERRAIN * 16 + 13
+# its roof (`tunnels.mouth_holes`). A slot of its own, a region of its own so
+# the hole has edges of its own, and its faces left out once built.
+HOLE_CODE = TERRAIN * STRIDE + STRIDE - 3
 # The survey's ridge under a bridge spills past the deck's outline: the
 # bare earth is drawn in across the gap and read on a half-metre grid. Water
 # points this near a deck are put on the bed like those under it.
@@ -143,12 +136,12 @@ DITCH_DEPTH_M = 0.6
 
 
 def _code(layer: int, material: str) -> int:
-    return layer * 16 + MATERIAL_NAMES.index(material)
+    return layer * STRIDE + MATERIAL_NAMES.index(material)
 
 
 def _split_code(code):
     code = np.asarray(code, dtype=np.int64)
-    return code // 16, code % 16
+    return code // STRIDE, code % STRIDE
 
 
 # ---------------------------------------------------------------------------
@@ -167,80 +160,9 @@ class GroundArea:
     functie: str = ""  # the BGT's own word for it: "voetpad op trap" is a stair
 
 
-def paving_material(physical: str, plus: str, default: str) -> str:
-    """What a surface is paved with, from the BGT's words for it."""
-    for token, material in PAVING_WORDS:
-        if token in plus:
-            return material
-    if "half verhard" in physical:
-        return "Grind"
-    return default
-
-
 def is_stair(functie: str) -> bool:
     """A BGT footpath that is a flight of steps: "voetpad op trap"."""
     return "trap" in str(functie or "").lower()
-
-
-def classify(collection: str, properties: dict) -> tuple[int, str] | None:
-    """``(layer, material)`` for one BGT polygon; None leaves it to the terrain.
-
-    The motorway is apart because the modellers keep it apart. Footpaths and
-    paved traffic islands are walkways: the curb generator raises them. Green
-    traffic islands start as grass and become islands when paving surrounds
-    them (`ISLAND_SHARE`). Paving that is no road -- a forecourt, a hard verge
-    -- is laid flat without kerbs. Yards, sand and water stay terrain. Each
-    takes the material the BGT says it is paved with (`paving_material`).
-
-    A flight of steps ("voetpad op trap") is laid flat as road, under the
-    steps the barriers stage stands on it: a kerb round a stair is no kerb.
-    """
-    from .surfaces import CLASS_CYCLE, CLASS_FOOTPATH, road_class
-
-    functie = str(properties.get("functie") or "").strip().lower()
-    physical = str(properties.get("fysiek_voorkomen") or "").strip().lower()
-    plus = str(properties.get("plus_fysiek_voorkomen") or "").strip().lower()
-    paved = "verhard" in physical and "onverhard" not in physical
-    green = "groen" in physical or "gras" in plus or "begroeid" in physical
-
-    if collection == "wegdeel":
-        if "rijbaan" in functie and ("autosnelweg" in functie or "autoweg" in functie):
-            return MOTORWAY, "Asfalt"
-        if is_stair(functie):
-            return ROAD, paving_material(physical, plus, "Verharding")
-        code = road_class(functie, plus or physical)
-        if code == CLASS_FOOTPATH:
-            closed = "gesloten" in physical
-            return WALKWAY, paving_material(physical, plus, "Verharding" if closed else "Beton_Geel")
-        if code == CLASS_CYCLE:
-            material = paving_material(physical, plus, "Fietspad")
-            # A cycle path in brick is brick; in asphalt it is red asphalt.
-            return ROAD, ("Fietspad" if material in ("Asfalt", "Verharding") else material)
-        if "onverhard" in physical:
-            return None  # a track across a field is the field
-        # Open paving is laid in elements, and asphalt is closed paving by
-        # definition: an open carriageway the BGT says no more of is brick,
-        # which is what most of them are.
-        material = paving_material(physical, plus, "Bakstenen" if "open" in physical else "Asfalt")
-        if material in ("Verharding", "Beton_Geel"):
-            material = "Asfalt"
-        return ROAD, material
-    if collection == "ondersteunendwegdeel":
-        if "verkeerseiland" in functie:
-            return (WALKWAY, paving_material(physical, plus, "Beton_Geel")) if paved else (GRASS, "Gras")
-        if green:
-            return GRASS, "Gras"
-        if paved:
-            return ROAD, paving_material(physical, plus, "Verharding")
-        return None
-    if collection == "begroeidterreindeel":
-        return GRASS, "Gras"
-    if collection == "onbegroeidterreindeel":
-        if not paved:
-            return None
-        # A forecourt in open paving is pavers; in closed paving, concrete.
-        return ROAD, paving_material(physical, plus, "Betonstenen" if "open" in physical else "Verharding")
-    return None
 
 
 def flush_walkways(
@@ -550,6 +472,18 @@ def build_layered_ground(
         for code in order
         if code in by_code
     ]
+    # The strips under the werf walls and the holes win outright, and no other
+    # outline crosses them. The BGT's yards and paths meet a wall's strip at
+    # its edges, inside its padding, and cut it lengthwise into strips too
+    # thin to keep (`_regions`): where yards met it on both sides, the drop
+    # went with them, and the wharf rose to the street up a slope.
+    whole = [g for code, g in layers if code in (WALL_CODE, HOLE_CODE)]
+    if whole:
+        whole = shapely.union_all(np.array(whole, dtype=object))
+        layers = [
+            (code, g if code in (WALL_CODE, HOLE_CODE) else _polygonal(g.difference(whole)))
+            for code, g in layers
+        ]
     pieces = _regions(frame, layers, station_m=1e9) if layers else [(frame, 0)]
     pieces = _simplify(pieces, outline_m, frame)
     pieces = _islands(pieces)
@@ -574,7 +508,7 @@ def build_layered_ground(
         | {_code(ROAD, m) for m in ("Beton_Geel", "Verharding", "Grind")},
         # What the curb generator kerbs: no thin strip of anything else goes
         # into it while it has another neighbour.
-        kerbed_codes={k for _, k in pieces if k // 16 == WALKWAY},
+        kerbed_codes={k for _, k in pieces if k // STRIDE == WALKWAY},
         quays=quays,
         **({"near_m": float(square_m)} if square_m else {}),
     )
@@ -597,12 +531,15 @@ def build_layered_ground(
             return min(near)[1] if near else None
 
         z, shaded = _under_decks(
-            points + [ox, oy], z, loops, sizes, (np.asarray(codes) // 16 == TERRAIN) & (np.asarray(codes) % 16 == 15),
+            points + [ox, oy], z, loops, sizes, np.asarray(codes) == WATER_CODE,
             under_decks, ground_at if ground_at is not None else terrain.sample,
             water_level_at=water_level_at,
         )
     face_layer, face_material = _split_code(codes)
-    face_material = np.where(face_layer == TERRAIN, -1, face_material)
+    # The terrain wears a material only where the BGT names it; the water's
+    # bed, the walls' drop and what the BGT names nothing wear the aerial.
+    named = np.isin(face_material, [MATERIAL_NAMES.index(m) for m in TERRAIN_MATERIALS])
+    face_material = np.where((face_layer == TERRAIN) & ~named, -1, face_material)
     face_layer, face_material, blunted = _blunt_walkway_tips(
         points, loops, sizes, face_layer, face_material,
     )
@@ -980,16 +917,15 @@ def _islands(pieces):
     """Green pieces paving surrounds become islands: raised and kerbed."""
     import shapely
 
-    layers = np.array([k // 16 for _, k in pieces])
+    layers = np.array([k // STRIDE for _, k in pieces])
     paved = np.flatnonzero(np.isin(layers, (ROAD, MOTORWAY, WALKWAY)))
     if not len(paved):
         return pieces
     paved_geoms = np.array([pieces[i][0] for i in paved], dtype=object)
     tree = shapely.STRtree(paved_geoms)
-    island = _code(WALKWAY, "Gras")
     out = list(pieces)
     for i, (polygon, code) in enumerate(pieces):
-        if code // 16 != GRASS or polygon.area > ISLAND_MAX_M2:
+        if code // STRIDE != GRASS or polygon.area > ISLAND_MAX_M2:
             continue
         ring = polygon.exterior
         near = tree.query(polygon.buffer(0.05), predicate="intersects")
@@ -997,7 +933,8 @@ def _islands(pieces):
             continue
         around = shapely.union_all(paved_geoms[near]).buffer(0.05)
         if ring.intersection(around).length >= ISLAND_SHARE * ring.length:
-            out[i] = (polygon, island)
+            # Raised, in what grows on it.
+            out[i] = (polygon, WALKWAY * STRIDE + code % STRIDE)
     return out
 
 
@@ -1075,7 +1012,7 @@ def _without_hairpins(pieces, limit_deg: float = HAIRPIN_DEG):
     for _ in range(50):
         drop = set()
         for polygon, code in pieces:
-            if code // 16 == WALKWAY:
+            if code // STRIDE == WALKWAY:
                 drop |= _hairpins(polygon, limit_deg, HAIRPIN_MAX_M2)
         if not drop:
             break
@@ -1108,13 +1045,13 @@ def _without_hairpins(pieces, limit_deg: float = HAIRPIN_DEG):
     # shares most outline with.
     walkways = [
         i for i, (p, k) in enumerate(pieces)
-        if k // 16 == WALKWAY and _hairpins(p, limit_deg) and (
+        if k // STRIDE == WALKWAY and _hairpins(p, limit_deg) and (
             shapely.maximum_inscribed_circle(p).length < SLIVER_M
             or (p.area <= SLIVER_MAX_M2 and _hairpins(p, HAIRPIN_ALWAYS_DEG))
         )
     ]
     if walkways:
-        others = [i for i, (_, k) in enumerate(pieces) if k // 16 != WALKWAY]
+        others = [i for i, (_, k) in enumerate(pieces) if k // STRIDE != WALKWAY]
         tree = shapely.STRtree(np.array([pieces[i][0] for i in others], dtype=object))
         pieces = list(pieces)
         for i in walkways:
@@ -1192,13 +1129,12 @@ __all__ = [
     "MATERIAL_NAMES",
     "MOTORWAY",
     "ROAD",
+    "STRIDE",
     "TERRAIN",
+    "TERRAIN_MATERIALS",
     "WALKWAY",
-    "PAVING_WORDS",
     "build_layered_ground",
-    "classify",
     "flush_walkways",
     "is_stair",
     "object_name",
-    "paving_material",
 ]

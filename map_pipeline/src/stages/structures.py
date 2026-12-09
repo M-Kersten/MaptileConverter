@@ -17,7 +17,6 @@ from ..atlases import (
     generate_fence_texture,
     generate_furniture_texture,
     generate_rail_texture,
-    generate_structure_texture,
 )
 from ..furniture import save_furniture
 from ..platforms import (
@@ -231,11 +230,9 @@ def bridges_and_tunnels(run) -> None:
     )
     if len(structures.tris):
         save_structures(structures, work_dir / "structures.npz")
-        run.structure_texture = generate_structure_texture(work_dir)
+        table_set(run, "M_structure")
         if structures.counts.get("bridge_bodies"):
-            from ..werf import generate_brick_texture
-
-            run.structure_brick = generate_brick_texture(work_dir)
+            table_set(run, "M_bridge_brick")
         run.deck_paving = _deck_paving(surfaces)
     if structures.bridges or structures.locks or structures.weirs:
         write_bridge_list(structures, config.geo, out_dir)
@@ -249,11 +246,56 @@ def bridges_and_tunnels(run) -> None:
     run.structures = structures
 
 
+def table_set(run, name: str) -> Path:
+    """The photographed set of row `name` of the material table: colour,
+    normal and mask maps at `export.pbr_texture_px` (`polyhaven.texture_set`),
+    the colour scaled to the row's `hue` where it has one. Written once a run,
+    under its photograph's name, so rows sharing one share its files (and
+    their hue), and listed for scene.json in `run.table_sets`, by which the
+    Blender stage makes the row's material. Returns the colour map."""
+    from .. import polyhaven
+    from ..materials import material
+
+    sets = run.table_sets
+    if name not in sets:
+        row = material(name)
+        stem = "set_" + polyhaven.stem(row.texture)
+        shared = next((e for e in sets.values() if e["colour"] == stem + ".png"), None)
+        if shared is None:
+            export = run.config.export
+            shared, missed = polyhaven.texture_set(
+                row, run.work_dir, stem,
+                size_px=int(export.get("pbr_texture_px", 1024)),
+                photo=bool(export.get("pbr_photo_textures", True)),
+            )
+            if missed:
+                LOG.warning("%s: no photograph (%s); drawn in its flat colour", name, missed)
+            elif row.hue is not None:
+                _scale_to_hue(run.work_dir / shared["colour"], row.hue)
+        sets[name] = shared
+    return run.work_dir / sets[name]["colour"]
+
+
+def _scale_to_hue(path: Path, hue) -> None:
+    """A colour map scaled so its mean is `hue` (linear RGB, as rows hold it),
+    every brick and joint where it was (`polyhaven.tint`)."""
+    import numpy as np
+    from PIL import Image
+
+    from ..materials import srgb8
+    from ..polyhaven import tint
+
+    with Image.open(path) as image:
+        pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
+    Image.fromarray(tint(pixels, srgb8(hue), 1.0).astype(np.uint8)).save(path)
+
+
 def concrete_texture(run) -> Path:
     """The concrete the bridges and tunnels are cast in, which the passages
-    cut under buildings are lined in too: the bridges stage's, or made here
-    for a run without any."""
-    return run.structure_texture or generate_structure_texture(run.work_dir)
+    cut under buildings are lined in too: the colour map of `M_structure`,
+    the bridges stage's, or made here for a run without any. The Blender
+    stage's `concrete_material` makes the material of it."""
+    return table_set(run, "M_structure")
 
 
 def railways(run) -> None:
@@ -363,6 +405,7 @@ __all__ = [
     "decks",
     "railways",
     "station_platforms",
+    "table_set",
     "tree_free_railway",
     "walls_and_fences",
 ]

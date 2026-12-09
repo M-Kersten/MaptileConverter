@@ -66,7 +66,8 @@ class TestLayeredGround(unittest.TestCase):
         self.assertEqual((stats["measured"], stats["flush"]), (2, 1))
 
     def test_the_bgt_is_read_the_way_the_modellers_draw_it(self):
-        from src.layered import GRASS, MOTORWAY, ROAD, WALKWAY, classify
+        from src.ground_words import classify
+        from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY
 
         cases = [
             ("wegdeel", {"functie": "rijbaan autosnelweg", "fysiek_voorkomen": "gesloten verharding"},
@@ -79,7 +80,10 @@ class TestLayeredGround(unittest.TestCase):
             ("wegdeel", {"functie": "fietspad"}, (ROAD, "Fietspad")),
             ("wegdeel", {"functie": "voetpad"}, (WALKWAY, "Beton_Geel")),
             ("wegdeel", {"functie": "voetgangersgebied"}, (WALKWAY, "Beton_Geel")),
-            ("wegdeel", {"functie": "ruiterpad", "fysiek_voorkomen": "onverhard"}, None),
+            ("wegdeel", {"functie": "ruiterpad", "fysiek_voorkomen": "onverhard"}, (TERRAIN, "Aarde")),
+            # An unpaved footpath is no kerbed walkway: the sand it is.
+            ("wegdeel", {"functie": "voetpad", "fysiek_voorkomen": "onverhard", "plus_fysiek_voorkomen": "zand"},
+             (TERRAIN, "Zand")),
             ("ondersteunendwegdeel", {"functie": "verkeerseiland", "fysiek_voorkomen": "open verharding"},
              (WALKWAY, "Beton_Geel")),
             ("ondersteunendwegdeel", {"functie": "verkeerseiland", "fysiek_voorkomen": "groenvoorziening"},
@@ -111,16 +115,50 @@ class TestLayeredGround(unittest.TestCase):
              (ROAD, "Verharding")),
             ("wegdeel", {"functie": "voetpad op trap", "plus_fysiek_voorkomen": "gebakken klinkers"},
              (ROAD, "Bakstenen")),
-            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "onverhard"}, None),
+            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "onverhard"},
+             (TERRAIN, "Aarde")),
             ("begroeidterreindeel", {"fysiek_voorkomen": "grasland overig"}, (GRASS, "Gras")),
             ("onbegroeidterreindeel", {"fysiek_voorkomen": "gesloten verharding"},
              (ROAD, "Verharding")),
-            ("onbegroeidterreindeel", {"fysiek_voorkomen": "zand"}, None),
+            # The ground the BGT names and does not pave, as the golden areas
+            # have it: yards, bare and construction ground, sand, bark.
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "erf"}, (TERRAIN, "Erf")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "onverhard"}, (TERRAIN, "Aarde")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "onverhard", "plus_fysiek_voorkomen": "zand"},
+             (TERRAIN, "Zand")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "onverhard",
+                                       "plus_fysiek_voorkomen": "boomschors"}, (TERRAIN, "Beplanting")),
+            ("onbegroeidterreindeel", {"fysiek_voorkomen": "zand"}, (TERRAIN, "Zand")),
+            # And the green ground in what grows there.
+            ("begroeidterreindeel", {"fysiek_voorkomen": "loofbos"}, (GRASS, "Bosgrond")),
+            ("begroeidterreindeel", {"fysiek_voorkomen": "groenvoorziening",
+                                     "plus_fysiek_voorkomen": "heesters"}, (GRASS, "Beplanting")),
+            ("begroeidterreindeel", {"fysiek_voorkomen": "groenvoorziening",
+                                     "plus_fysiek_voorkomen": "planten"}, (GRASS, "Beplanting")),
+            ("begroeidterreindeel", {"fysiek_voorkomen": "groenvoorziening",
+                                     "plus_fysiek_voorkomen": "gras- en kruidachtigen"}, (GRASS, "Gras")),
+            ("begroeidterreindeel", {"fysiek_voorkomen": "bouwland"}, (GRASS, "Aarde")),
+            ("ondersteunendwegdeel", {"functie": "berm", "fysiek_voorkomen": "groenvoorziening",
+                                      "plus_fysiek_voorkomen": "planten"}, (GRASS, "Beplanting")),
             ("waterdeel", {"type": "watergang"}, None),
+            ("ondersteunendwaterdeel", {"type": "oever, slootkant"}, (GRASS, "Gras")),
+            ("ondersteunendwaterdeel", {"type": "slik"}, (TERRAIN, "Aarde")),
         ]
         for collection, properties, want in cases:
             with self.subTest(collection=collection, properties=properties):
                 self.assertEqual(classify(collection, properties), want)
+
+    def test_every_word_for_the_ground_names_a_photographed_material(self):
+        """What the BGT names is drawn at eye level in a photograph at its
+        size, not the aerial and not a flat colour."""
+        from src.ground_words import GREEN_WORDS, PAVING_WORDS, UNPAVED_WORDS
+        from src.layered import MATERIAL_NAMES
+        from src.paving import paving_row
+
+        for _, name in GREEN_WORDS + UNPAVED_WORDS + PAVING_WORDS + (("", "Aarde"), ("", "Gras")):
+            with self.subTest(material=name):
+                self.assertIn(name, MATERIAL_NAMES)
+                self.assertIsNotNone(paving_row(name))
 
     def test_the_terrain_is_one_closed_sheet(self):
         from src.checks import CheckReport, check_terrain_mesh
@@ -175,13 +213,13 @@ class TestLayeredGround(unittest.TestCase):
         goes to the road beside it; nothing else moves."""
         import shapely
 
-        from src.layered import WALKWAY, _hairpins, _without_hairpins
+        from src.layered import STRIDE, WALKWAY, _hairpins, _without_hairpins
 
         walkway = shapely.Polygon([(0, 0), (10, 0), (10, 1.9), (18, 2.0), (10, 2.1),
                                    (10, 4), (0, 4)])
         pieces, removed = _without_hairpins(self._coverage(walkway))
         self.assertGreaterEqual(removed, 1)
-        trimmed = next(p for p, k in pieces if k // 16 == WALKWAY)
+        trimmed = next(p for p, k in pieces if k // STRIDE == WALKWAY)
         self.assertEqual(_hairpins(trimmed), set())
         self.assertAlmostEqual(trimmed.area, 40.0, places=6)
         self.assertAlmostEqual(sum(p.area for p, _ in pieces), 400.0, places=6)
@@ -193,21 +231,21 @@ class TestLayeredGround(unittest.TestCase):
         by corner once ate 900 m2 of Hazeldonk's footpaths."""
         import shapely
 
-        from src.layered import WALKWAY, _without_hairpins
+        from src.layered import STRIDE, WALKWAY, _without_hairpins
 
         walkway = shapely.Polygon([(0, 0), (4, 0), (19, 1.5), (4, 3), (0, 3)])
         pieces, _ = _without_hairpins(self._coverage(walkway))
-        kept = next(p for p, k in pieces if k // 16 == WALKWAY)
+        kept = next(p for p, k in pieces if k // STRIDE == WALKWAY)
         self.assertAlmostEqual(kept.area, walkway.area, places=6)
 
     def test_a_walkway_too_thin_for_kerbs_joins_its_neighbour(self):
         import shapely
 
-        from src.layered import ROAD, _without_hairpins
+        from src.layered import ROAD, STRIDE, _without_hairpins
 
         walkway = shapely.Polygon([(2, 5), (12, 5.2), (2, 5.4)])
         pieces, removed = _without_hairpins(self._coverage(walkway))
-        self.assertEqual([k // 16 for _, k in pieces], [ROAD, ROAD])
+        self.assertEqual([k // STRIDE for _, k in pieces], [ROAD, ROAD])
         self.assertAlmostEqual(sum(p.area for p, _ in pieces), 400.0, places=6)
     def test_each_area_is_its_layer(self):
         from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY

@@ -784,6 +784,7 @@ AREA_COLLECTIONS = (
     "ondersteunendwegdeel",
     "begroeidterreindeel",
     "onbegroeidterreindeel",
+    "ondersteunendwaterdeel",  # the banks of the water
 )
 
 
@@ -792,7 +793,8 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
 
     The collections land cover already read come back from the run's cache.
     """
-    from .layered import LAYER_NAMES, GroundArea, classify
+    from .ground_words import classify
+    from .layered import LAYER_NAMES, GroundArea
 
     areas = []
     for collection in AREA_COLLECTIONS:
@@ -950,28 +952,10 @@ def write_land_cover(
 
 
 __all__ = [
-    "CLASS_CYCLE",
-    "CLASS_FOOTPATH",
-    "CLASS_GREEN",
-    "CLASS_KERB",
-    "CLASS_NAMES",
-    "CLASS_NONE",
-    "CLASS_PARKING",
-    "CLASS_PAVED",
-    "CLASS_QUAY",
-    "CLASS_ROAD",
-    "CLASS_ROAD_BRICK",
-    "CLASS_TRANSIT",
-    "CLASS_UNPAVED",
-    "CLASS_WATER",
-    "RoadPart",
-    "SurfaceSet",
-    "WaterBody",
-    "build_surfaces",
-    "clip_polygon_to_bbox",
-    "clip_ring_to_bbox",
-    "road_class",
-    "triangulate_water",
-    "save_surfaces",
+    "CLASS_CYCLE", "CLASS_FOOTPATH", "CLASS_GREEN", "CLASS_KERB", "CLASS_NAMES",
+    "CLASS_NONE", "CLASS_PARKING", "CLASS_PAVED", "CLASS_QUAY", "CLASS_ROAD",
+    "CLASS_ROAD_BRICK", "CLASS_TRANSIT", "CLASS_UNPAVED", "CLASS_WATER", "RoadPart",
+    "SurfaceSet", "WaterBody", "build_surfaces", "clip_polygon_to_bbox",
+    "clip_ring_to_bbox", "road_class", "triangulate_water", "save_surfaces",
     "write_land_cover",
 ]

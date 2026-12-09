@@ -16,7 +16,8 @@ pieces of about six metres, one per cellar. That strip is
   side so the mesher keeps it, whose edge on the street side is at the
   street's height and on the wharf side at the wharf's: the drop is the strip;
 * a wall standing on it (`build_werf_walls`), from just under the wharf to the
-  street, brick, a cellar door and a window to every six metres of it. Its top
+  street, in old brick (`M_werfmuur`, UVs in metres), with a cellar door and a
+  window to every six metres of the side the wharf sees, as geometry. Its top
   is flush with the street and covers the steep strip; its face is the wall
   the wharf sees.
 
@@ -46,10 +47,28 @@ READ_M = (0.35, 0.8)
 # The wall's foot this far under the wharf, its top this far over the street.
 FOOT_SINK_M = 0.25
 TOP_LIFT_M = 0.02
-# The texture: one cellar front, door and window, to this much wall.
-TILE_W_M = 6.0
-TILE_H_M = 4.0
 VERTEX_EVERY_M = 1.0
+
+# One cellar front to every `CELLAR_M` of the wall the wharf sees: an arched
+# plank door and an arched window, each a panel standing `PROUD_M` off the
+# brick. Each is (from the cellar's start along the wall, width, sill over
+# the wharf, height to the crown of its arch), in metres. Under a lower
+# street it is lower, to keep `HEADROOM_M` of brick over its crown, down to
+# `LOWEST_SHARE` of its height; under a lower one still there is none.
+CELLAR_M = 6.0
+DOOR = (1.2, 1.4, 0.0, 2.4)
+WINDOW = (3.9, 0.95, 1.0, 1.2)
+PROUD_M = 0.03
+HEADROOM_M = 0.25
+LOWEST_SHARE = 0.75
+ARCH_STEPS = 8
+# A side of the wall faces the wharf where the ground beyond it lies this far
+# under the wall's top.
+WHARF_BELOW_M = 1.0
+# The wall, the doors and the windows: their rows in the material table, by
+# the kind each triangle has.
+WALL, DOOR_KIND, WINDOW_KIND = 0, 1, 2
+WERF_MATERIALS = ("M_werfmuur", "Deur", "Kelderraam")
 
 
 def retaining_walls(features, bbox) -> list:
@@ -93,10 +112,13 @@ def wall_band(polygon):
 
 @dataclass
 class WerfSet:
-    """Cellar walls: triangles in RD and NAP, and their UVs in texture tiles."""
+    """Cellar walls: triangles in RD and NAP, their UVs in metres (along the
+    wall and up from the wharf, or across the coping), and what each is
+    (`WALL`, `DOOR_KIND`, `WINDOW_KIND`, by `WERF_MATERIALS`)."""
 
     tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     uvs: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 2)))
+    kinds: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))
     counts: dict = field(default_factory=dict)
 
     def __len__(self) -> int:
@@ -142,8 +164,54 @@ def _densify(ring: np.ndarray, every: float) -> np.ndarray:
     return np.asarray(out)
 
 
+def _arched(x0: float, width: float, sill: float, height: float) -> np.ndarray:
+    """An arched opening's outline in the wall's plane, (along, up),
+    anticlockwise seen from in front: a rectangle under a half circle."""
+    r = 0.5 * width
+    spring = sill + height - r
+    angles = np.linspace(0.0, np.pi, ARCH_STEPS + 1)
+    arch = np.column_stack([x0 + r + r * np.cos(angles), spring + r * np.sin(angles)])
+    return np.vstack([[x0, sill], [x0 + width, sill], arch])
+
+
+def _cellar_fronts(a, b, top: float, wharf_at, *, out: list) -> int:
+    """The doors and windows along one side of a wall the wharf sees, from
+    `a` to `b` (RD, the wall's outline anticlockwise, so the side looks to the
+    right of a to b), as ``(triangles, uvs, kind)`` added to `out`. `wharf_at`
+    is the wharf's height at a point in front of the side. Returns how many
+    cellars got a front."""
+    a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
+    length = float(np.hypot(*(b - a)))
+    along = (b - a) / max(length, 1e-9)
+    facing = np.array([along[1], -along[0]])
+    fronts = 0
+    for start in np.arange(0.0, length - DOOR[0] - DOOR[1] + 1e-9, CELLAR_M):
+        made = False
+        for kind, (x0, width, sill, height) in ((DOOR_KIND, DOOR), (WINDOW_KIND, WINDOW)):
+            x0 = start + x0
+            if x0 + width > length - 0.2:
+                continue
+            middle = a + along * (x0 + 0.5 * width)
+            base = float(wharf_at(middle + facing * READ_M[1]))
+            if not np.isfinite(base):
+                continue
+            height = min(height, top - HEADROOM_M - base - sill)
+            if height < LOWEST_SHARE * (DOOR if kind == DOOR_KIND else WINDOW)[3]:
+                continue
+            outline = _arched(x0, width, base + sill, height)
+            fan = np.array([[0, i, i + 1] for i in range(1, len(outline) - 1)])
+            points = (a[None, :] + outline[:, :1] * along[None, :] + facing * PROUD_M)
+            corners = np.column_stack([points, outline[:, 1]])
+            for tri in fan:
+                out.append((corners[tri], outline[tri], kind))
+            made = True
+        fronts += int(made)
+    return fronts
+
+
 def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> WerfSet:
-    """A brick wall on every retaining strip, from its wharf to its street.
+    """A brick wall on every retaining strip, from its wharf to its street,
+    with a cellar front to every `CELLAR_M` of the side the wharf sees.
 
     `ground_at(x, y)` is the ground as drawn: the walls meet it at its own
     heights, so the street runs onto their tops and the wharf to their feet.
@@ -153,7 +221,9 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
     result = WerfSet()
     tris: list[np.ndarray] = []
     uvs: list[np.ndarray] = []
-    built, low, metres = 0, 0, 0.0
+    kinds: list[int] = []
+    openings: list = []
+    built, low, metres, fronts = 0, 0, 0.0, 0
     for polygon in walls:
         band = wall_band(polygon)
         if band.is_empty or band.geom_type != "Polygon":
@@ -180,25 +250,25 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
         # its coping is level where the street is.
         top = tops + TOP_LIFT_M
         foot = feet - FOOT_SINK_M
+        base = float(np.median(feet))
         n = len(points)
         along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
         closing = float(np.hypot(*(points[0] - points[-1])))
         for i in range(n):
             j = (i + 1) % n
-            u0 = along[i] / TILE_W_M
-            u1 = (along[i] + (np.hypot(*(points[j] - points[i])) if j else closing)) / TILE_W_M
+            u0 = along[i]
+            u1 = along[i] + (np.hypot(*(points[j] - points[i])) if j else closing)
             a_lo = [*points[i], foot[i]]
             b_lo = [*points[j], foot[j]]
             b_hi = [*points[j], top[j]]
             a_hi = [*points[i], top[i]]
-            # The door stands on the wharf: up the texture from the wall's foot
-            # where it is seen, the wharf, not from under it.
-            v = lambda z, base: (z - base) / TILE_H_M  # noqa: E731
-            base_i, base_j = feet[i], feet[j]
+            # Metres up from the wharf, one level along the wall, so the
+            # courses run level wherever the wharf slopes.
             tris.append(np.array([a_lo, b_lo, b_hi]))
-            uvs.append(np.array([[u0, v(foot[i], base_i)], [u1, v(foot[j], base_j)], [u1, v(top[j], base_j)]]))
+            uvs.append(np.array([[u0, foot[i] - base], [u1, foot[j] - base], [u1, top[j] - base]]))
             tris.append(np.array([a_lo, b_hi, a_hi]))
-            uvs.append(np.array([[u0, v(foot[i], base_i)], [u1, v(top[j], base_j)], [u0, v(top[i], base_i)]]))
+            uvs.append(np.array([[u0, foot[i] - base], [u1, top[j] - base], [u0, top[i] - base]]))
+            kinds.extend((WALL, WALL))
         # The top, the coping, flush with the street.
         try:
             caps = np.asarray(
@@ -212,121 +282,62 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
             if np.cross(tri[1] - tri[0], tri[2] - tri[0])[2] < 0:
                 tri = tri[[0, 2, 1]]
             tris.append(tri)
-            # The coping in the texture's brick band above the door.
-            uvs.append(tri[:, :2] / TILE_W_M * np.array([1.0, 0.0]) + np.array([0.0, 0.99]))
+            # The coping, in metres across it.
+            uvs.append(tri[:, :2] - points[0])
+            kinds.append(WALL)
+        # The cellars open onto the wharf: along each side of the outline
+        # whose ground beyond lies well under the wall's top.
+        corners = np.asarray(band.exterior.coords)[:, :2]
+        if np.sum(corners[:-1, 0] * corners[1:, 1] - corners[1:, 0] * corners[:-1, 1]) < 0:
+            corners = corners[::-1]
+        street = float(np.median(top))
+
+        def wharf_at(point):
+            return float(np.asarray(ground_at(np.array([point[0]]), np.array([point[1]])), dtype=np.float64)[0])
+
+        for a, b in zip(corners[:-1], corners[1:]):
+            side = b - a
+            middle = 0.5 * (a + b) + np.array([side[1], -side[0]]) / max(np.hypot(*side), 1e-9) * READ_M[1]
+            if wharf_at(middle) <= street - WHARF_BELOW_M:
+                fronts += _cellar_fronts(a, b, street - TOP_LIFT_M, wharf_at, out=openings)
         built += 1
         metres += 0.5 * float(band.length)
+    for tri, uv, kind in openings:
+        tris.append(tri)
+        uvs.append(uv)
+        kinds.append(kind)
     if tris:
         result.tris = np.asarray(tris, dtype=np.float64)
         result.uvs = np.asarray(uvs, dtype=np.float64)
-    result.counts = {"walls": built, "walls_too_low": low, "wall_length_m": round(metres, 1)}
+        result.kinds = np.asarray(kinds, dtype=np.int8)
+    result.counts = {
+        "walls": built, "walls_too_low": low, "wall_length_m": round(metres, 1),
+        "cellar_fronts": fronts,
+    }
     if built:
         LOG.info(
-            "werven: %d cellar walls, %.0f m along the wharves; %d retaining walls too low for one",
-            built, metres, low,
+            "werven: %d cellar walls, %.0f m along the wharves, %d cellar fronts; "
+            "%d retaining walls too low for one",
+            built, metres, fronts, low,
         )
     return result
 
 
 def save_werf(werf: WerfSet, path: Path) -> Path:
-    np.savez_compressed(path, tris=werf.tris, uvs=werf.uvs)
+    np.savez_compressed(
+        path, tris=werf.tris, uvs=werf.uvs, kinds=werf.kinds,
+        material_names=np.array(WERF_MATERIALS, dtype=str),
+    )
     return path
 
 
-def _brick(w: int, h: int, px_per_m: int) -> np.ndarray:
-    """`w` by `h` pixels of old red brick at `px_per_m`, drawn: courses of
-    21 by 6.5 cm in half bond. Package A draws the bridges' and wharves' brick
-    from its row in the material table (`M_bridge_brick`) instead."""
-    rng = np.random.default_rng(5)
-    brick = np.zeros((h, w, 3))
-    course = max(2, int(0.065 * px_per_m))
-    length = max(4, int(0.21 * px_per_m))
-    for row in range(0, h, course):
-        offset = (row // course % 2) * length // 2
-        for col in range(-offset, w, length):
-            tone = np.array([128, 72, 56]) * rng.uniform(0.82, 1.12)
-            brick[row:row + course - 1, max(col, 0):col + length - 1] = tone
-        brick[row + course - 1:row + course] = (150, 140, 128)
-    return brick
-
-
-def generate_brick_texture(work_dir: Path, *, px_per_m: int = 128, size_m: float = 4.0) -> tuple[Path, Path]:
-    """Plain old brick, `size_m` square, for the sides and arches of bridges."""
-    from PIL import Image
-
-    from .atlases import relief_to_normal_map
-
-    n = int(size_m * px_per_m)
-    colour = _brick(n, n, px_per_m)
-    relief = colour.mean(axis=2) / 255.0 * 0.4
-    colour_path = Path(work_dir) / "bridge_brick.png"
-    normal_path = Path(work_dir) / "bridge_brick_normal.png"
-    Image.fromarray(np.clip(colour, 0, 255).astype(np.uint8)).save(colour_path)
-    Image.fromarray(relief_to_normal_map(relief)).save(normal_path)
-    return colour_path, normal_path
-
-
-def generate_werf_texture(work_dir: Path, *, px_per_m: int = 128) -> tuple[Path, Path]:
-    """The cellar front: brick, an arched door and an arched window, tiling.
-
-    `TILE_W_M` by `TILE_H_M`, the door's foot on the bottom edge where the
-    wharf is.
-    """
-    from PIL import Image
-
-    from .atlases import relief_to_normal_map
-
-    w, h = int(TILE_W_M * px_per_m), int(TILE_H_M * px_per_m)
-    colour = _brick(w, h, px_per_m).copy()
-    relief = colour.mean(axis=2) / 255.0 * 0.4
-
-    yy, xx = np.mgrid[0:h, 0:w]
-    up = (h - 1 - yy) / px_per_m  # metres above the wharf
-    across = xx / px_per_m
-
-    def arch(x0, width, sill, height):
-        """Inside an arched opening: a rectangle with a half circle on top."""
-        r = width / 2.0
-        cx = x0 + r
-        spring = sill + height - r
-        body = (across >= x0) & (across <= x0 + width) & (up >= sill) & (up <= spring)
-        crown = ((across - cx) ** 2 + (up - spring) ** 2 <= r * r) & (up > spring)
-        return body | crown
-
-    door = arch(1.2, 1.5, 0.0, 2.6)
-    door_reveal = arch(1.08, 1.74, 0.0, 2.72) & ~door
-    window = arch(3.9, 0.95, 1.1, 1.35)
-    window_reveal = arch(3.8, 1.15, 1.0, 1.5) & ~window
-    stone = (200, 192, 176)
-    colour[door_reveal] = stone
-    colour[window_reveal] = stone
-    # A plank door, dark with age, and the window's glass with its bars.
-    planks = (np.floor(across / 0.18) % 2).astype(bool)
-    colour[door] = np.where(planks[door, None], (70, 46, 32), (60, 40, 28))
-    colour[window] = (34, 40, 46)
-    bars = window & ((np.abs(((across - 3.9) % 0.32) - 0.16) < 0.02) | (np.abs(up - 1.75) < 0.025))
-    colour[bars] = (210, 206, 196)
-    # The top band: the coping stone of the street's edge.
-    colour[up >= TILE_H_M - 0.12] = stone
-    relief[door] -= 0.25
-    relief[window] -= 0.2
-    relief[door_reveal | window_reveal] += 0.05
-    colour_path = Path(work_dir) / "werf_wall.png"
-    normal_path = Path(work_dir) / "werf_wall_normal.png"
-    Image.fromarray(np.clip(colour, 0, 255).astype(np.uint8)).save(colour_path)
-    Image.fromarray(relief_to_normal_map(relief)).save(normal_path)
-    return colour_path, normal_path
-
-
 __all__ = [
+    "CELLAR_M",
     "MIN_DROP_M",
-    "TILE_H_M",
-    "TILE_W_M",
     "WALL_PAD_M",
+    "WERF_MATERIALS",
     "WerfSet",
     "build_werf_walls",
-    "generate_brick_texture",
-    "generate_werf_texture",
     "retaining_walls",
     "save_werf",
     "wall_band",

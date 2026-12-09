@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tests.helpers import _rect_ring
+from tests.helpers import _rect_ring, types_namespace
 
 
 class TestStructures(unittest.TestCase):
@@ -309,9 +309,13 @@ class TestDeckSlab(unittest.TestCase):
     viaduct a bridge is mostly its edge and its underside."""
 
     class _Flat:
+        geotiff_path = None
+
         @staticmethod
         def sample(x, y):
             return np.zeros(np.shape(np.atleast_1d(x)))
+
+        ground = sample
 
     @staticmethod
     def _deck(x0, x1, y0=0.0, y1=10.0):
@@ -433,3 +437,105 @@ class TestDeckSlab(unittest.TestCase):
         check_structures(report, built, self._Flat())
         result = {c.name: c for c in report.checks}["decks_above_the_ground_they_cross"]
         self.assertTrue(result.passed, result.detail)
+
+    def test_the_check_holds_a_deck_to_the_ground_the_survey_saw_not_its_gaps(self):
+        """Under a canal bridge the survey has no return, and its grid is drawn
+        in from the streets either side, a ridge over the deck; the ground as
+        built is the canal bed. Where the survey did see the ground over the
+        deck's top, the deck is buried."""
+        import tempfile
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from src.checks import CheckReport, check_structures
+
+        built = self._build([(0.0, 20.0, 4.0)])
+
+        def verdict(survey_value):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "dtm.tif"
+                band = np.full((40, 80), survey_value, dtype=np.float32)
+                with rasterio.open(
+                    path, "w", driver="GTiff", width=80, height=40, count=1, dtype="float32",
+                    crs="EPSG:28992", transform=from_origin(-10.0, 15.0, 0.5, 0.5),
+                    nodata=3.4028235e38,
+                ) as out:
+                    out.write(band, 1)
+                terrain = types_namespace(
+                    geotiff_path=path,
+                    sample=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 5.0),
+                    ground=lambda x, y: np.zeros(np.shape(np.atleast_1d(x))),
+                )
+                report = CheckReport()
+                check_structures(report, built, terrain)
+            return {c.name: c for c in report.checks}["decks_above_the_ground_they_cross"].passed
+
+        self.assertTrue(verdict(3.4028235e38), "no return under the deck: the canal bed counts")
+        self.assertFalse(verdict(5.0), "the survey saw ground over the deck: buried")
+
+
+class TestTableSets(unittest.TestCase):
+    """The structures wear rows of the material table, photographed."""
+
+    def test_rows_sharing_a_photograph_share_its_files_scaled_to_their_hue(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from PIL import Image
+
+        import src.polyhaven as polyhaven
+        from src.materials import material, srgb8
+        from src.stages.structures import table_set
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            rng = np.random.default_rng(1)
+            maps = {}
+            for kind, base in (("diffuse", (150, 130, 120)), ("normal", (128, 128, 255)), ("arm", (255, 200, 0))):
+                pixels = np.clip(np.array(base) + rng.normal(0, 20, (64, 64, 3)), 0, 255)
+                maps[kind] = folder / f"photo_{kind}.png"
+                Image.fromarray(pixels.astype(np.uint8)).save(maps[kind])
+            fetched = []
+
+            def fetch_map(slug, work_dir, *, kind="diffuse", timeout_s=60.0):
+                fetched.append((slug, kind))
+                return maps[kind]
+
+            run = SimpleNamespace(config=SimpleNamespace(export={"pbr_texture_px": 32}),
+                                  work_dir=folder, table_sets={})
+            with mock.patch.object(polyhaven, "fetch_map", fetch_map):
+                bridge = table_set(run, "M_bridge_brick")
+                quay = table_set(run, "M_werf_brick")
+            self.assertEqual(bridge, quay)
+            self.assertEqual(len(fetched), 3, "one download of each map for both rows")
+            entry = run.table_sets["M_werf_brick"]
+            self.assertEqual(entry["slug"], "medieval_red_brick")
+            self.assertEqual(entry["tile_m"], material("M_werf_brick").size_m)
+            for key in ("colour", "normal", "mask"):
+                self.assertTrue((folder / entry[key]).is_file())
+            with Image.open(bridge) as image:
+                mean = np.asarray(image.convert("RGB"), dtype=np.float64).reshape(-1, 3).mean(axis=0)
+            np.testing.assert_allclose(mean, srgb8(material("M_bridge_brick").hue), atol=3.0)
+
+    def test_the_concrete_the_passages_are_lined_in_is_made_once(self):
+        """`concrete_texture` serves the passages under buildings, with or
+        without bridges: the M_structure set, made the first time."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import src.polyhaven as polyhaven
+        from src.stages.structures import concrete_texture
+
+        def unreachable(*args, **kwargs):
+            raise polyhaven.TextureUnavailable("no network")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run = SimpleNamespace(config=SimpleNamespace(export={"pbr_texture_px": 16}),
+                                  work_dir=Path(tmp), table_sets={})
+            with mock.patch.object(polyhaven, "fetch_map", unreachable):
+                first = concrete_texture(run)
+                again = concrete_texture(run)
+            self.assertEqual(first, again)
+            self.assertTrue(first.is_file())
+            self.assertEqual(list(run.table_sets), ["M_structure"])

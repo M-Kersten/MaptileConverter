@@ -461,7 +461,7 @@ class WerfTests(unittest.TestCase):
     def test_a_cellar_wall_stands_from_the_wharf_to_the_street(self):
         import shapely
 
-        from src.werf import FOOT_SINK_M, TOP_LIFT_M, build_werf_walls
+        from src.werf import FOOT_SINK_M, TOP_LIFT_M, WALL, build_werf_walls
 
         wall = shapely.box(0.0, -0.15, 6.0, 0.15)
         werf = build_werf_walls([wall], self._step)
@@ -469,11 +469,46 @@ class WerfTests(unittest.TestCase):
         z = werf.tris[:, :, 2]
         self.assertAlmostEqual(float(z.max()), 5.1 + TOP_LIFT_M, places=6)
         self.assertAlmostEqual(float(z.min()), 1.2 - FOOT_SINK_M, places=6)
-        # The texture's foot on the wharf: v = 0 at 1.2 m, about 1 at the street.
-        v = werf.uvs[:, :, 1][werf.tris[:, :, 2] > 5.0]
-        np.testing.assert_allclose(v, (5.1 + TOP_LIFT_M - 1.2) / 4.0, atol=0.011)
-        foot = werf.uvs[:, :, 1][werf.tris[:, :, 2] < 1.0]
-        np.testing.assert_allclose(foot, -FOOT_SINK_M / 4.0, atol=1e-6)
+        # The brick in metres up from the wharf, where the wall is seen from:
+        # the face's top 3.9 m up, its foot under the wharf.
+        brick = werf.kinds == WALL
+        faces = brick & (np.ptp(werf.tris[:, :, 2], axis=1) > 1.0)
+        v = werf.uvs[faces][:, :, 1][werf.tris[faces][:, :, 2] > 5.0]
+        np.testing.assert_allclose(v, 5.1 + TOP_LIFT_M - 1.2, atol=0.011)
+        foot = werf.uvs[faces][:, :, 1][werf.tris[faces][:, :, 2] < 1.0]
+        np.testing.assert_allclose(foot, -FOOT_SINK_M, atol=1e-6)
+
+    def test_the_cellars_open_onto_the_wharf_and_not_the_street(self):
+        """A door and a window to the cellar, on the side the wharf sees,
+        facing it, standing on it; nothing on the street side."""
+        import shapely
+
+        from src.werf import DOOR_KIND, PROUD_M, WINDOW_KIND, build_werf_walls
+
+        werf = build_werf_walls([shapely.box(0.0, -0.15, 6.0, 0.15)], self._step)
+        self.assertEqual(werf.counts["cellar_fronts"], 1)
+        for kind in (DOOR_KIND, WINDOW_KIND):
+            panel = werf.tris[werf.kinds == kind]
+            self.assertGreater(len(panel), 0)
+            # In front of the wharf side, the wall's outline at y = -0.31.
+            self.assertTrue(np.all(panel[:, :, 1] < -0.31))
+            np.testing.assert_allclose(panel[:, :, 1], -0.31 - PROUD_M, atol=1e-6)
+            normal = np.cross(panel[:, 1] - panel[:, 0], panel[:, 2] - panel[:, 0])
+            self.assertTrue(np.all(normal[:, 1] < 0), "the panels face the wharf")
+        door = werf.tris[werf.kinds == DOOR_KIND]
+        self.assertAlmostEqual(float(door[:, :, 2].min()), 1.2, places=6)
+
+    def test_a_wall_too_low_for_a_door_gets_none(self):
+        import shapely
+
+        from src.werf import build_werf_walls
+
+        def low(x, y):
+            return np.where(np.asarray(y, dtype=float) > 0.0, 3.0, 1.2) + 0.0 * np.asarray(x, dtype=float)
+
+        werf = build_werf_walls([shapely.box(0.0, -0.15, 6.0, 0.15)], low)
+        self.assertGreater(len(werf), 0)
+        self.assertEqual(werf.counts["cellar_fronts"], 0)
 
     def test_a_wall_too_low_to_be_a_werf_is_left_out(self):
         import shapely

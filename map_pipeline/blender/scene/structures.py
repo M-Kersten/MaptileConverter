@@ -1,13 +1,13 @@
-"""Structures: the harbour, the guardrails, the walls of the werven, walls and
-fences, station platforms, rails, and bridges and tunnels.
+"""Structures: the guardrails, walls and fences, station platforms, rails,
+and bridges and tunnels.
 
 main.py calls `add_barriers`, `add_guardrails` and `add_railways_and_bridges`
-(the ground's `add_waterside` builds the werven and the harbour).
+(the ground's `add_waterside`, in `waterside.py`, builds the werven and the
+harbour).
 """
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import bpy
@@ -15,123 +15,19 @@ import numpy as np
 
 from scene.common import _Layer, _weld_corners, build_mesh_object, log
 from scene.export import place_texture
-from scene.materials import make_cutout_material, make_textured_material, table_material
+from scene.materials import make_cutout_material, make_pbr_material, make_textured_material, table_material
+from src.materials import material as table_row, srgb8
 
 
-# The harbour's objects, by kind as harbour.npz numbers them: Dutch names as
-# the modellers name theirs, and a plain material each. Cranes and containers
-# are painted, each in one of the paints harbour.npz names.
-HARBOUR_OBJECTS = {
-    "quay": "Kademuren", "jetty": "Steigers", "pontoon": "Pontons",
-    "mooring_post": "Meerpalen", "catwalk": "Loopbruggen", "fender": "Remmingswerk",
-    "railing": "Leuningen", "pile": "Steigerpalen", "bollard": "Bolders",
-    "ladder": "Kadetrappen", "crane_rail": "Kraanbanen", "crane": "Kranen",
-    "container": "Containers",
-}
-HARBOUR_MATERIALS = {
-    "quay": "Beton", "jetty": "Hout", "pontoon": "Ponton", "mooring_post": "Meerpaal",
-    "catwalk": "Beton", "fender": "Hout", "railing": "Staal", "pile": "Meerpaal",
-    "bollard": "Gietijzer", "ladder": "Staal", "crane_rail": "Staal", "crane": "Staal",
-    "container": "Container_Grijs",
-}
-# Painted steel: the railings along bridges and catwalks.
 RAILING_MATERIAL = "Staal"
 # The road through a tunnel: the ground's own asphalt, by name, so the model
 # has one asphalt rather than two.
 TUNNEL_ROAD_MATERIAL = "Asfalt"
 
 
-def _werf_brick(scene: dict, work_dir: Path):
-    """The old brick of the cellar walls, as a material, or None without any."""
-    entry = (scene.get("layered") or {}).get("werf") or {}
-    name = entry.get("brick")
-    if not name or not (work_dir / name).is_file():
-        return None
-    existing = bpy.data.materials.get("M_werf_brick")
-    if existing is not None:
-        return existing
-    folder = Path(scene.get("_out_dir") or work_dir)
-    for file in (name, entry.get("brick_normal")):
-        if file and (work_dir / file).is_file() and (work_dir / file).resolve() != (folder / file).resolve():
-            shutil.copyfile(work_dir / file, folder / file)
-    normal = entry.get("brick_normal")
-    return make_textured_material(
-        "M_werf_brick", folder / name, 0.85,
-        folder / normal if normal and (folder / normal).is_file() else None,
-    )
-
-
 # Lock gates are tarred timber, their balance beams painted white, a weir is
 # steel: no texture says any of that better than the colour does.
 STRUCTURE_MATERIALS = {"lock_gate": "Sluisdeur", "lock_beam": "Balans", "weir": "Stuw"}
-
-
-def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
-    """Quay faces, jetties, cranes, containers and the rest: one object per kind.
-
-    A kind is one material, except where its triangles carry a paint of
-    their own (a crane's colour, a container's): those get a slot each.
-    """
-    import bmesh
-
-    path = work_dir / str(scene["layered"]["harbour"])
-    if not path.is_file():
-        return []
-    data = np.load(path)
-    tris = data["tris"].astype(np.float64)
-    kinds = data["tri_kind"].astype(np.int64)
-    names = [str(n) for n in data["kind_names"]]
-    paints = (
-        data["tri_paint"].astype(np.int64) if "tri_paint" in data.files
-        else np.full(len(kinds), -1, dtype=np.int64)
-    )
-    paint_names = [str(n) for n in data["paint_names"]] if "paint_names" in data.files else []
-    origin_x, origin_y = scene["origin_rd"]
-    z_offset = float(scene["ground_z_offset_nap"])
-    tris = tris - [origin_x, origin_y, z_offset]
-    made = []
-    for k, kind in enumerate(names):
-        sel = tris[kinds == k]
-        if not len(sel) or kind not in HARBOUR_OBJECTS:
-            continue
-        word = HARBOUR_OBJECTS[kind]
-        # Slot 0 is the kind's own material; each paint used gets the next.
-        slots = [HARBOUR_MATERIALS[kind]]
-        painted = paints[kinds == k]
-        slot_of = np.zeros(len(sel), dtype=np.int64)
-        for paint in np.unique(painted[painted >= 0]):
-            slot_of[painted == paint] = len(slots)
-            slots.append(paint_names[paint])
-        materials = [table_material(name) for name in slots]
-        corners = sel.reshape(-1, 3)
-        n = len(sel)
-        uvs = np.column_stack([corners[:, 0] / 2.0, corners[:, 1] / 2.0])
-        brick = _werf_brick(scene, work_dir) if kind == "quay" else None
-        if brick is not None:
-            # Where the streets have cellar walls the quays are their brick.
-            materials[0], uvs = brick, _face_uv(sel, 4.0)
-        obj = build_mesh_object(
-            f"{prefix}_{word}",
-            corners,
-            np.arange(n * 3),
-            np.arange(0, n * 3, 3),
-            np.full(n, 3),
-            uvs,
-            slot_of,
-            materials,
-            shade_smooth=False,
-        )
-        # One vertex per corner, and the faces turned outwards.
-        bm = bmesh.new()
-        bm.from_mesh(obj.data)
-        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        bm.to_mesh(obj.data)
-        bm.free()
-        obj["maptile_role"] = f"harbour_{kind}"
-        made.append(obj.name)
-        log(f"harbour: {obj.name}, {n} triangles")
-    return made
 
 
 # The corners of every guardrail post's foot and the top of the rail at every
@@ -236,50 +132,6 @@ def _guardrail_summary(obj, ground, height_on) -> dict:
             rail_top_max_m=round(float(max(heights)), 4),
         )
     return out
-
-
-def build_werf(scene: dict, work_dir: Path, out_dir: Path, entry: dict, *, name: str):
-    """The walls between the canal streets and their wharves (`src/werf.py`).
-
-    Brick, a cellar door and a window to every six metres, from just under the
-    wharf to the street's edge. One object, one material: the texture tiles
-    along every wall, its UVs written by the pipeline in tiles.
-    """
-    data = np.load(work_dir / entry["file"])
-    tris = np.asarray(data["tris"], dtype=np.float64)
-    if not len(tris):
-        return None
-    uvs = np.asarray(data["uvs"], dtype=np.float64).reshape(-1, 2)
-    origin_x, origin_y = scene["origin_rd"]
-    z_offset = float(scene["ground_z_offset_nap"])
-    points = tris.reshape(-1, 3) - [origin_x, origin_y, z_offset]
-    texture, normal = entry.get("texture"), entry.get("normal")
-    material = None
-    if texture and (work_dir / texture).is_file():
-        for file in (texture, normal):
-            if file and (work_dir / file).is_file() and (work_dir / file).resolve() != (out_dir / file).resolve():
-                shutil.copyfile(work_dir / file, out_dir / file)
-        material = make_textured_material(
-            "M_werfmuur", out_dir / texture, 0.85,
-            out_dir / normal if normal and (out_dir / normal).is_file() else None,
-        )
-    else:
-        material = table_material("M_werfmuur")
-    n = len(tris)
-    obj = build_mesh_object(
-        name,
-        points,
-        np.arange(n * 3),
-        np.arange(0, n * 3, 3),
-        np.full(n, 3),
-        uvs,
-        np.zeros(n),
-        [material],
-        shade_smooth=False,
-    )
-    obj["maptile_role"] = "werf_wall"
-    log(f"werven: {name}, {n} triangles")
-    return obj
 
 
 def _face_uv(triangles: np.ndarray, tile: float) -> np.ndarray:
@@ -620,13 +472,15 @@ def _rail_quads(triangles, uv):
     return np.asarray(corners), np.asarray(corner_uv), np.asarray(sizes, dtype=np.int64)
 
 
-def build_structures(scene: dict, work_dir: Path, material):
+def build_structures(scene: dict, work_dir: Path, material, brick=None):
     """Bridge decks, the piers under them, tunnels below the ground, and the
     gates of locks and the crests of weirs.
 
     One object per kind, so a deck can be given a drivable collider and a pier
-    cannot, and so the tunnel is selectable on its own. The sides and arch of
-    a canal bridge are brick, with their own material.
+    cannot, and so the tunnel is selectable on its own. `material` is the cast
+    concrete, `M_structure`; the sides and arch of a canal bridge are `brick`,
+    `M_bridge_brick`, where it is given. UVs in metres over each material's
+    size in the table.
     """
     structures_file = scene.get("structures", {}).get("file")
     if not structures_file or not (work_dir / structures_file).is_file():
@@ -641,19 +495,7 @@ def build_structures(scene: dict, work_dir: Path, material):
     z_offset = float(scene["ground_z_offset_nap"])
     names = scene.get("structures", {}).get("kind_names", {})
     entry = scene.get("structures", {})
-    # Brick for a bridge's sides and arch; its deck in the street's own paving.
-    brick = None
-    if entry.get("brick_texture") and (work_dir / entry["brick_texture"]).is_file():
-        folder = scene.get("_out_dir")
-        target = Path(folder) if folder else work_dir
-        for file in (entry.get("brick_texture"), entry.get("brick_normal")):
-            if file and (work_dir / file).is_file() and (work_dir / file).resolve() != (target / file).resolve():
-                shutil.copyfile(work_dir / file, target / file)
-        normal = entry.get("brick_normal")
-        brick = make_textured_material(
-            "M_bridge_brick", target / entry["brick_texture"], 0.85,
-            target / normal if normal and (target / normal).is_file() else None,
-        )
+    # A bridge's deck in the street's own paving.
     deck_material, deck_tile = None, 2.0
     paving = (scene.get("_paving") or {}).get(entry.get("deck_paving") or "")
     if paving:
@@ -686,10 +528,9 @@ def build_structures(scene: dict, work_dir: Path, material):
         # corner of every face, so after a weld the UVs follow `indices` rather
         # than `corners` -- and the loop indices have to be `indices` too, or
         # they address a buffer that no longer exists at that length.
-        tile = 6.0
-        own = material
+        own, tile = material, set_tile(scene, "M_structure")
         if label in ("bridge_side", "arch") and brick is not None:
-            own, tile = brick, 4.0
+            own, tile = brick, set_tile(scene, "M_bridge_brick")
         elif label == "deck" and deck_material is not None:
             own, tile = deck_material, deck_tile
         elif label == "railing":
@@ -699,8 +540,11 @@ def build_structures(scene: dict, work_dir: Path, material):
             # Lock gates, their balance beams and weirs: a colour each.
             own = table_material(STRUCTURE_MATERIALS[label])
         elif label == "tunnel_road":
-            # A tunnel's floor is the road through it.
+            # A tunnel's floor is the road through it, at the size its
+            # photographed paving has on the street.
             own = table_material(TUNNEL_ROAD_MATERIAL)
+            paving = (scene.get("_paving") or {}).get(TUNNEL_ROAD_MATERIAL) or {}
+            tile = float(paving.get("tile_m", tile))
         uvs = _face_uv(corners[indices].reshape(-1, 3, 3), tile)
         objects.append(
             build_mesh_object(
@@ -720,19 +564,37 @@ def build_structures(scene: dict, work_dir: Path, material):
     return objects
 
 
-def concrete_material(scene: dict, work_dir: Path, out_dir: Path):
-    """`M_structure`, the cast concrete of the bridges and tunnels and of the
-    lining of the passages cut under buildings: one texture, so one material,
-    made by whichever needs it first. None without the texture."""
-    existing = bpy.data.materials.get("M_structure")
+def set_tile(scene: dict, name: str, default: float = 1.0) -> float:
+    """Metres one repeat of a row's photographed set covers, as scene.json
+    lists the set (`table_sets`); `default` without one."""
+    entry = (scene.get("table_sets") or {}).get(name) or {}
+    return float(entry.get("tile_m") or default)
+
+
+def textured_row(scene: dict, name: str, work_dir: Path, out_dir: Path):
+    """The material of row `name` of the material table, wearing its
+    photographed set (`table_sets` in scene.json, written by the pipeline's
+    `structures.table_set`): colour, normal and mask placed beside the FBX,
+    described for Unity by `make_pbr_material`. Without the set, the row's
+    flat look. Made once, by whichever builder needs it first."""
+    existing = bpy.data.materials.get(name)
     if existing is not None:
         return existing
-    concrete = place_texture(
-        work_dir, out_dir, (scene.get("structures") or {}).get("texture")
-    ) or place_texture(work_dir, out_dir, (scene.get("buildings") or {}).get("passage_texture"))
-    if concrete is None:
-        return None
-    return make_textured_material("M_structure", concrete, roughness=0.8)
+    entry = (scene.get("table_sets") or {}).get(name) or {}
+    maps = {key: place_texture(work_dir, out_dir, entry.get(key)) for key in ("colour", "normal", "mask")}
+    if not all(maps.values()):
+        return table_material(name)
+    row = table_row(name)
+    # A photograph keeps its own colour unless it is a neutral grain.
+    colour = srgb8(row.rgb) if row.neutral else (255, 255, 255)
+    return make_pbr_material(name, colour, float(row.metallic), float(row.smoothness), maps)
+
+
+def concrete_material(scene: dict, work_dir: Path, out_dir: Path):
+    """`M_structure`, the cast concrete of the bridges and tunnels and of the
+    lining of the passages cut under buildings: one material, made by
+    whichever needs it first (`textured_row`)."""
+    return textured_row(scene, "M_structure", work_dir, out_dir)
 
 
 def add_barriers(scene: dict, work_dir: Path, out_dir: Path) -> dict:
@@ -781,7 +643,11 @@ def add_railways_and_bridges(scene: dict, work_dir: Path, out_dir: Path) -> dict
         with _Layer("Perrons", "Perrons"):
             build_platforms(scene, work_dir)
 
-    if place_texture(work_dir, out_dir, scene.get("structures", {}).get("texture")):
+    if scene.get("structures", {}).get("file"):
         with _Layer("Structures", "Structures"):
-            build_structures(scene, work_dir, concrete_material(scene, work_dir, out_dir))
+            build_structures(
+                scene, work_dir, concrete_material(scene, work_dir, out_dir),
+                brick=textured_row(scene, "M_bridge_brick", work_dir, out_dir)
+                if "M_bridge_brick" in (scene.get("table_sets") or {}) else None,
+            )
     return {}

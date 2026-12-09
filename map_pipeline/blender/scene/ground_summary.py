@@ -1,0 +1,191 @@
+"""The ground's summaries: what was drawn, measured in Blender, for the
+checks to read back (`blender_summary.json`)."""
+
+from __future__ import annotations
+
+import bpy
+import numpy as np
+
+from scene.structures import _guardrail_summary
+
+
+# The whole ground, terrain and layers together, in
+# scene coordinates: what `_layered_summary` measures each layer against now
+# that no one object holds all of it.
+_GROUND = {}  # type: dict
+
+
+# How many of the lowest and the highest layer vertices the summary lists.
+EXTREMES = 50
+
+
+def _layered_summary(layered: dict) -> dict:
+    """What the modifiers actually made of the layers, for the checks.
+
+    Faces per walkway object once evaluated, so a check can tell kerbs from a
+    flat outline; and how high every evaluated vertex of every layer stands
+    above the ground, by role, so it can tell a road lying on the ground from
+    one that floats or sinks, and a kerb at its height from a runaway one.
+    """
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    from mathutils.geometry import barycentric_transform
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    tree = None
+    if _GROUND:
+        # The whole ground as built, laid flat, so the nearest point of it is
+        # the point straight below, edge of the area included; the height is
+        # then read off the same triangle standing up. The layers are part of
+        # it, so a road reads 0 above it and a kerb its own height.
+        g_vertices, g_starts, g_sizes = _GROUND["vertices"], _GROUND["starts"], _GROUND["sizes"]
+        g_loops = _GROUND["loops"]
+        fans = g_sizes - 2
+        face = np.repeat(np.arange(len(g_sizes)), fans)
+        step = np.arange(int(fans.sum())) - np.repeat(np.cumsum(fans) - fans, fans) + 1
+        first = g_starts[face]
+        tris = [tuple(t) for t in np.column_stack(
+            [g_loops[first], g_loops[first + step], g_loops[first + step + 1]]
+        ).tolist()]
+        standing = [Vector(p) for p in g_vertices.tolist()]
+        flat = [Vector((p.x, p.y, 0.0)) for p in standing]
+        tree = BVHTree.FromPolygons(flat, tris)
+
+    def height_on(surface, x, y):
+        """The height of a (tree, flat, standing, triangles) surface straight below."""
+        on_tree, on_flat, on_standing, on_tris = surface
+        point, _, index, _ = on_tree.find_nearest(Vector((x, y, 0.0)))
+        if index is None:
+            return None
+        a, b, c = on_tris[index]
+        return barycentric_transform(
+            point, on_flat[a], on_flat[b], on_flat[c],
+            on_standing[a], on_standing[b], on_standing[c],
+        ).z
+
+    def own_surface(obj):
+        """An object's own faces as built, laid flat, as `height_on` reads them.
+
+        A kerb is put back at the height of the walkway straight below it,
+        or of its nearest edge where it stands just past it -- on a quay, at
+        the quay top, not the canal bed under it -- so that is what it is
+        measured against.
+        """
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        matrix = obj.matrix_world
+        up = [matrix @ v.co for v in mesh.vertices]
+        down = [Vector((p.x, p.y, 0.0)) for p in up]
+        faces = [tuple(t.vertices) for t in mesh.loop_triangles]
+        return BVHTree.FromPolygons(down, faces), down, up, faces
+
+    raw, evaluated = 0, 0
+    heights: dict[str, list] = {}
+    missed: dict[str, int] = {}
+    beyond: dict[str, float] = {}
+    for name in layered.get("objects", []):
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        role = str(obj.get("maptile_role", "ground"))
+        holder = obj.evaluated_get(depsgraph)
+        mesh = holder.to_mesh()
+        try:
+            if role == "walkway":
+                raw += len(obj.data.polygons)
+                evaluated += len(mesh.polygons)
+            if tree is None:
+                continue
+            co = np.empty(len(mesh.vertices) * 3)
+            mesh.vertices.foreach_get("co", co)
+            matrix = np.asarray(obj.matrix_world)
+            world = co.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            # How far the modifiers carried anything past the object's own
+            # outline: a runaway kerb mitre shows here and nowhere else.
+            own = np.empty(len(obj.data.vertices) * 3)
+            obj.data.vertices.foreach_get("co", own)
+            own = own.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            if len(own) and len(world):
+                past = max(
+                    float((own[:, :2].min(axis=0) - world[:, :2].min(axis=0)).max()),
+                    float((world[:, :2].max(axis=0) - own[:, :2].max(axis=0)).max()),
+                    0.0,
+                )
+                beyond[role] = max(beyond.get(role, 0.0), past)
+            # Straight up from the ground the layer is part of: a road or a
+            # lawn reads 0, a walkway its kerb.
+            surface = own_surface(obj) if role == "walkway" else (tree, flat, standing, tris)
+            for x, y, z in world:
+                ground = height_on(surface, x, y)
+                if ground is None:
+                    missed[role] = missed.get(role, 0) + 1
+                    continue
+                gap = z - ground
+                if not np.isfinite(gap):
+                    missed[role] = missed.get(role, 0) + 1
+                    continue
+                heights.setdefault(role, []).append(gap)
+        finally:
+            holder.to_mesh_clear()
+    guardrail = {}
+    rail = bpy.data.objects.get(str(layered.get("guardrail_object") or ""))
+    if rail is not None and tree is not None:
+        guardrail = _guardrail_summary(rail, (tree, flat, standing, tris), height_on)
+    above = {
+        role: {
+            "min_m": round(float(np.min(values)), 4),
+            "max_m": round(float(np.max(values)), 4),
+            "vertices": len(values),
+            # The extremes, so a check can count how many miss its band.
+            "lowest_m": [round(float(v), 4) for v in np.sort(values)[:EXTREMES]],
+            "highest_m": [round(float(v), 4) for v in np.sort(values)[::-1][:EXTREMES]],
+            "missed": missed.get(role, 0),
+            "beyond_outline_m": round(beyond.get(role, 0.0), 3),
+        }
+        for role, values in heights.items()
+        if values
+    }
+    return {
+        "walkway_faces": raw,
+        "walkway_faces_evaluated": evaluated,
+        "height_above_terrain": above,
+        **({"guardrail": guardrail} if guardrail else {}),
+    }
+
+
+def _terrain_summary(names: list[str]) -> dict:
+    """Vertex and face counts of the ground as built, for the checks to read.
+
+    `names` is every object the ground is made of: their faces are added up
+    and their vertices counted once per place, since two objects meeting
+    along an edge each carry its vertices.
+    """
+    objects = [bpy.context.scene.objects.get(n) for n in names]
+    objects = [o for o in objects if o is not None and o.type == "MESH"]
+    if not objects:
+        return {}
+    faces = quads = 0
+    places = []
+    for obj in objects:
+        mesh = obj.data
+        totals = np.empty(len(mesh.polygons), dtype=np.int64)
+        mesh.polygons.foreach_get("loop_total", totals)
+        faces += len(totals)
+        quads += int((totals == 4).sum())
+        co = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get("co", co)
+        matrix = np.asarray(obj.matrix_world)
+        places.append(co.reshape(-1, 3)[:, :2] @ matrix[:2, :2].T + matrix[:2, 3])
+    places = np.concatenate(places)
+    vertices = (
+        len(places) if len(objects) == 1
+        else len(np.unique(np.rint(places * 1000.0).astype(np.int64), axis=0))
+    )
+    return {
+        "vertices": int(vertices),
+        "faces": int(faces),
+        "quads": int(quads),
+        # A grid is quads, every adaptive mesh is triangles. One number tells
+        # you which of the two the model actually contains.
+        "triangles": int(faces - quads),
+    }

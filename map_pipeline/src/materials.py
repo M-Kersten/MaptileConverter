@@ -123,12 +123,24 @@ ROWS: tuple[Material, ...] = (
          smoothness=0.15, hue=srgb(130, 126, 118)),
     _row("Grind", (0.3515, 0.2961, 0.2016), 0.9, "gravel_floor", 2.25,
          smoothness=0.05, hue=srgb(160, 148, 124)),
-    # Ground the BGT names that wears the aerial today (package A). Flat
-    # colours and roughness are the photographs' means.
-    _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0),
-    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0),
-    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0),
-    _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0),
+    # The ground the BGT names but does not pave (`ground_words.GREEN_WORDS`,
+    # `UNPAVED_WORDS`). Flat colours, roughness and hues are the photographs'
+    # means. Bare soil, sand and yards take much of the aerial's colour, which
+    # tells pale construction sand from dark ploughed land and an industrial
+    # yard from a garden; under planting and trees the aerial sees the plants.
+    _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0,
+         smoothness=0.02, hue=srgb(88, 63, 40)),
+    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0,
+         smoothness=0.06, hue=srgb(145, 135, 93), aerial_share=0.3),
+    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0,
+         smoothness=0.04, hue=srgb(130, 114, 91)),
+    _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0,
+         smoothness=0.12, hue=srgb(80, 56, 27), aerial_share=0.3),
+    # The BGT's yards ("erf"): round every house, shed and works, and nothing
+    # says what they are. Grey 60 cm garden tiles, the commonest answer, and
+    # apart from the street's own paving.
+    _row("Erf", (0.179, 0.182, 0.171), 0.84, "large_floor_tiles_02", 3.0,
+         smoothness=0.16, hue=srgb(117, 118, 115), aerial_share=0.5),
     _row("Water", (0.018, 0.045, 0.05), 0.08, kind="water"),
 
     # ---- The street furniture (`src/kit_materials.py`): one row per patch of
@@ -210,11 +222,11 @@ ROWS: tuple[Material, ...] = (
     # Galvanised: its metal map is read.
     _row("Dak_Golfplaat", (0.1, 0.098, 0.083), 0.52, "corrugated_iron_02", 2.7, metallic=1.0),
 
-    # ---- Drawn on atlases of their own until package A draws them from these
-    # rows: the cast concrete of bridges, tunnels and passages, and the old
-    # brick of bridges, quays and the cellar walls of the werven (the cellar
-    # doors and windows become geometry). The flat look is what Blender shows
-    # where the atlas is missing; `hue` is the colour the brick is to be given.
+    # ---- The structures: the cast concrete of bridges, tunnels and passages,
+    # and the old brick of bridges, quays and the cellar walls of the werven
+    # (their doors and windows are geometry, `src/werf.py`). Photographed sets
+    # (`stages.structures.table_set`), the brick scaled to `hue`; rows sharing
+    # a photograph share its files, so they agree on `hue`.
     _row("M_structure", (0.3, 0.3, 0.29), 0.8, "concrete_wall_007", 2.16),
     _row("M_bridge_brick", (0.2, 0.09, 0.06), 0.85, "medieval_red_brick", 2.0,
          hue=srgb(122, 70, 54)),
@@ -227,6 +239,8 @@ ROWS: tuple[Material, ...] = (
     _row("Deur", (0.16, 0.13, 0.1), 0.7),
     _row("Staaldeur", (0.3, 0.32, 0.31), 0.45),
     _row("Kozijn", (0.82, 0.81, 0.77), 0.55),
+    # The cellar windows of the werven (`src/werf.py`): old dark glass.
+    _row("Kelderraam", (0.02, 0.025, 0.03), 0.12, kind="glass"),
 
     # ---- Landmarks: windmill sails, wind turbines, solar panels.
     _row("Wieken", (0.12, 0.09, 0.07), 0.8),

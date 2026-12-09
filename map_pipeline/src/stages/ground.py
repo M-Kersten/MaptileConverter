@@ -11,9 +11,11 @@ Set on the run by the package, for the stages after these and the checks:
 `surfaces`, `ground_layers` (the ground as built, also `terrain.layers`,
 with `terrain.mesh` its mesh), `harbour`, `guardrails`, `deck_plan` and
 `deck_at` (the top of a bridge deck at a point, or None), `paving_seen`,
-`barriers`, `structures`, `rails` and `platforms`. The rest is what its
-stages hand each other; `structures.concrete_texture` is the concrete the
-passages under buildings are lined in.
+`barriers`, `structures`, `rails` and `platforms`, and `table_sets`, the
+photographed sets of the table's rows its structures wear
+(`structures.table_set`). The rest is what its stages hand each other;
+`structures.concrete_texture` is the concrete the passages under buildings
+are lined in.
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ def start(run) -> None:
     run.canal_decks = ()
     run.ground_layers = None
     run.harbour = HarbourSet()
-    run.werf_files = None
+    run.werf = None
     run.guardrails = GuardrailSet()
     # The tunnels, when the layered ground has to know their mouths first.
     run.early_tunnels = None
@@ -66,8 +68,7 @@ def start(run) -> None:
     run.barriers = BarrierSet()
     run.fence_texture = None
     run.structures = StructureSet()
-    run.structure_texture = None
-    run.structure_brick = None
+    run.table_sets = {}
     run.deck_paving = None
     run.rails = RailSet()
     run.rail_texture = None
@@ -156,7 +157,6 @@ def terrain_and_layers(run) -> None:
     canal_decks, level_dsm = run.canal_decks, run.level_dsm
     harbour = HarbourSet()
     werf = None
-    werf_files = None
     guardrails = GuardrailSet()
     # The tunnels, when the layered ground has to know their mouths first.
     early_tunnels = None
@@ -272,15 +272,17 @@ def terrain_and_layers(run) -> None:
     }
     if surfaces.walls and settings.get("werven", True):
         # A brick wall on each, from the wharf to the street, with
-        # the cellars' doors in it.
-        from ..werf import build_werf_walls, generate_werf_texture, save_werf
+        # the cellars' doors in it; the quays along them their brick too.
+        from ..werf import build_werf_walls, save_werf
+        from .structures import table_set
 
         werf = build_werf_walls(surfaces.walls, ground_layers.surface_at)
         if len(werf):
-            from ..werf import generate_brick_texture
-
             save_werf(werf, work_dir / "werf.npz")
-            werf_files = generate_werf_texture(work_dir) + generate_brick_texture(work_dir)
+            table_set(run, "M_werfmuur")
+            table_set(run, "M_werf_brick")
+        else:
+            werf = None
     if surfaces.water and bool(settings.get("harbour", True)):
         # Quay faces, jetties, pontoons and mooring posts, at the
         # water levels just read and the ground just built; and the
@@ -314,8 +316,8 @@ def terrain_and_layers(run) -> None:
             ),
             work_dir=work_dir,
         )
-    run.ground_layers, run.harbour, run.werf_files, run.guardrails = (
-        ground_layers, harbour, werf_files, guardrails,
+    run.ground_layers, run.harbour, run.werf, run.guardrails = (
+        ground_layers, harbour, werf, guardrails,
     )
     run.early_tunnels, run.mouths_cut = early_tunnels, mouths_cut
 
@@ -368,7 +370,7 @@ def paving_textures(run) -> None:
 
 
 def layered_scene(
-    config: PipelineConfig, ground, harbour=None, guardrails=None, paving=None, werf_files=None,
+    config: PipelineConfig, ground, harbour=None, guardrails=None, paving=None, werf=None,
 ) -> dict:
     """What the Blender stage needs to build the modellers' ground."""
     settings = config.layered
@@ -402,15 +404,10 @@ def layered_scene(
         # Beside photographed paving the hand-made file's white kerb glares:
         # grey concrete, as kerbs are.
         "curb_rgb": [0.3, 0.3, 0.29] if paving else None,
-        # The walls between canal streets and their wharves (`src/werf.py`).
-        "werf": (
-            {
-                "file": "werf.npz", "texture": werf_files[0].name, "normal": werf_files[1].name,
-                # The quays of a street with cellar walls are its old brick too.
-                "brick": werf_files[2].name, "brick_normal": werf_files[3].name,
-            }
-            if werf_files else {}
-        ),
+        # The walls between canal streets and their wharves (`src/werf.py`),
+        # in M_werfmuur, and the quays along them in M_werf_brick
+        # (`table_sets`).
+        "werf": {"file": "werf.npz"} if werf is not None and len(werf) else {},
         "stats": {
             k: v for k, v in ground.stats.items()
             if k in ("faces", "vertices", "quad_share", "grid_error_max_m")
@@ -424,9 +421,6 @@ def scene(run) -> dict:
     (`layered`), which goes last."""
     barriers_cfg = run.config.barriers
     fence_texture, rail_texture = run.fence_texture, run.rail_texture
-    structure_texture, structure_brick, deck_paving = (
-        run.structure_texture, run.structure_brick, run.deck_paving,
-    )
     return {
         # Barriers share the furniture atlas, so they are gated on the same
         # texture existing rather than on one of their own.
@@ -458,28 +452,27 @@ def scene(run) -> dict:
         # Station platforms (`src/platforms.py`): one object each, in plain
         # materials by name, so a photographed paving of the same name wins.
         "platforms": {"file": "platforms.npz"} if len(run.platforms) else {},
+        # Cast concrete, M_structure; the sides and arches of bridge bodies
+        # in M_bridge_brick (`table_sets`), the top of their decks in the
+        # ground's own paving.
         "structures": (
             {
                 "file": "structures.npz",
-                "texture": structure_texture.name,
                 "kind_names": {str(k): v for k, v in STRUCTURE_KIND_NAMES.items()},
-                # Brick for the sides and arches of bridge bodies, and the
-                # ground's own paving for the top of their decks.
-                **(
-                    {"brick_texture": structure_brick[0].name, "brick_normal": structure_brick[1].name}
-                    if structure_brick else {}
-                ),
-                **({"deck_paving": deck_paving} if deck_paving else {}),
+                **({"deck_paving": run.deck_paving} if run.deck_paving else {}),
             }
-            if structure_texture is not None
+            if len(run.structures.tris)
             else {}
         ),
+        # The rows of the material table the structures wear photographed:
+        # each row's colour, normal and mask maps (`structures.table_set`).
+        "table_sets": dict(run.table_sets),
         # The modellers' ground: the coarse terrain with roads, walkways and
         # grass as their own objects in it, and the walkways carry the curb
         # generator.
         "layered": layered_scene(
             run.config, run.ground_layers, run.harbour, guardrails=run.guardrails,
-            paving=run.paving_entry, werf_files=run.werf_files,
+            paving=run.paving_entry, werf=run.werf,
         ),
     }
 
