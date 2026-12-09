@@ -380,15 +380,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "furniture": {
         "enabled": True,
-        # OpenStreetMap fills in what the municipality did not register:
-        # bicycle racks, litter bins, post boxes. Only where the BGT has no
-        # object of the same kind close by.
-        "osm": True,
         # Public charging points from NDW's national register.
         "chargers": True,
-        # Tables, chairs and parasols in front of every cafe OpenStreetMap
-        # says has seats outside.
-        "terraces": True,
         # A ceiling on bicycles in racks, which are the one piece of
         # furniture that comes by the thousand near a station.
         "max_bicycles": 1500,
@@ -405,9 +398,11 @@ DEFAULTS: dict[str, Any] = {
         "flagpole_height_m": 7.0,
         "catenary_height_m": 7.5,
         # What the BGT does not register, from OpenStreetMap: benches, bins,
-        # bicycle racks, fountains, post boxes, statues and memorials, and the
-        # café terraces (src/street_objects.py, src/terraces.py). Westerwolde
-        # and Súdwest-Fryslân register no street furniture at all.
+        # bicycle racks, fountains, post boxes, statues and memorials, only
+        # where the BGT has no object of the same kind close by; and the café
+        # terraces, tables, chairs and parasols wherever OpenStreetMap says a
+        # cafe has seats outside (src/street_objects.py, src/terraces.py).
+        # Westerwolde and Súdwest-Fryslân register no street furniture at all.
         "osm": True,
         "osm_url": "https://api.openstreetmap.org/api/0.6/map",
         "terraces": True,

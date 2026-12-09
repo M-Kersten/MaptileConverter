@@ -1627,26 +1627,6 @@ class TestServiceFailures(unittest.TestCase):
 
         self.assertEqual(host_of("https://api.3dbag.nl/collections/pand"), "api.3dbag.nl")
 
-    def test_preflight_reports_every_service_that_is_down(self):
-        from src import http_util
-
-        original = http_util.check_reachable
-        try:
-            http_util.check_reachable = lambda url, timeout=8.0: (
-                ("3dbag" not in url), "connection timed out"
-            )
-            down = http_util.preflight(
-                {
-                    "buildings (3DBAG)": "https://api.3dbag.nl/collections/pand/items",
-                    "AHN terrain (PDOK)": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
-                }
-            )
-        finally:
-            http_util.check_reachable = original
-
-        self.assertEqual(len(down), 1)
-        self.assertIn("api.3dbag.nl", down[0])
-        self.assertIn("buildings (3DBAG)", down[0])
 
 
 class TestOfflineBuilds(unittest.TestCase):
@@ -13981,8 +13961,7 @@ class TestTraffic(unittest.TestCase):
             raise OSError("unreachable")
 
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch("src.osm.get_with_retry", down), \
-                mock.patch.object(module, "get_with_retry", down):
+                mock.patch("src.osm.get_with_retry", down):
             empty = build_traffic(bbox, Path(tmp), traffic_cfg={}, terrain=Terrain(), fetch_bgt=down)
             self.assertEqual(len(empty), 0)
             self.assertFalse((Path(tmp) / "traffic.npz").exists())

@@ -31,7 +31,6 @@ everything in this file runs, and is tested, without Blender.
 
 from __future__ import annotations
 
-import gzip
 import json
 import logging
 from dataclasses import dataclass, field
@@ -40,8 +39,8 @@ from typing import Callable
 
 import numpy as np
 
-from .geo import BBox, RD_CRS, WGS84_CRS, _transformer
-from .http_util import get_with_retry, short_error
+from .geo import BBox
+from .http_util import short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -1564,12 +1563,10 @@ def build_traffic(
     signs the signs stage placed (`signs.SignSet`): drawn there, and read here
     only for the teeth painted under a give-way sign.
     """
-    from .bgt import CACHE_DIRNAME, fetch_current
+    from .bgt import fetch_current
     from .osm_ways import OsmData, fetch_osm_ways
 
     fetch_bgt = fetch_bgt or fetch_current
-    cache_dir = work_dir / CACHE_DIRNAME
-    want_signs = bool(traffic_cfg.get("signs", True))
     want_signals = bool(traffic_cfg.get("signals", True))
     want_markings = bool(traffic_cfg.get("markings", True))
     want_covers = bool(traffic_cfg.get("covers", True))

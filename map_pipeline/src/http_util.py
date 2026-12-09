@@ -338,19 +338,6 @@ def probe_targets(
     return results
 
 
-def preflight(services: dict[str, str], timeout: float = 8.0) -> list[str]:
-    """Check every service a run needs, and report the ones that are down.
-
-    Takes label -> URL, for callers with one service per label.
-    """
-    results = probe_targets({url: label for label, url in services.items()}, timeout)
-    return [
-        f"{label} at {host_of(url)}: {results[url][1]}"
-        for label, url in services.items()
-        if not results[url][0]
-    ]
-
-
 __all__ = [
     "CONNECT_TIMEOUT_S",
     "ServiceError",
@@ -366,7 +353,6 @@ __all__ = [
     "keep_downloads",
     "kept_path",
     "looks_like_xml",
-    "preflight",
     "probe_targets",
     "short_error",
 ]
