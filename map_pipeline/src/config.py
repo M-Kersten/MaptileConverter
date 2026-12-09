@@ -1109,6 +1109,14 @@ def load_config(path: str | Path) -> PipelineConfig:
         raise ValueError(
             "layered.curb.height_offset_curb_m must be between 0 and the kerb height"
         )
+    from .materials import material
+
+    for key in ("curb_material", "walkway_material"):
+        if curb.get(key):
+            try:
+                material(curb[key])
+            except KeyError as exc:
+                raise ValueError(f"layered.curb.{key}: {exc.args[0]}") from None
 
     photos = merged["photos"]
     for secret in ("mapillary_token", "token", "access_token"):

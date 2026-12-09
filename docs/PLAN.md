@@ -133,6 +133,13 @@ One row per material:
 | `neutral` | the photograph is reduced to grain and `rgb` gives the hue |
 | `metallic`, `smoothness` | where the set has no map |
 | `kind` | `opaque`, `cutout`, `glass` or `water` |
+| `hue` | ground paving only: the colour its photograph is scaled to, where it differs from the modellers' flat `rgb` |
+| `aerial_share` | ground paving only: how far the colour read from the aerial wins over `hue` |
+
+Colours in the table are linear RGB; rows written in sRGB use the `srgb()`
+helper. `ATLASES` in the same module lists each material still drawn on an
+atlas, with the reason it stays one or the row that replaces it; `PHOTOS`
+lists the photo materials.
 
 Rules:
 
@@ -144,27 +151,33 @@ Rules:
 New rows the packages need, with Poly Haven sets checked on 2026-12-08
 (size of one repeat in metres):
 
-| Use | Set | Size |
-|---|---|---|
-| Red brick | `brick_wall_09` | 2.01 |
-| Red-brown brick | `brick_wall_001` | 3.0 |
-| Purple-brown brick | `brick_wall_10` | 1.9 |
-| Yellow brick | `brick_wall_12` | 1.9 |
-| Grey modern brick | `brick_wall_003` | 4.0 |
-| Old orange brick | `brick_wall_07` | 1.7 |
-| Plaster | `white_plaster_02` | 1.0 |
-| Concrete panels | `concrete_slab_wall` | 2.3 |
-| Profiled steel cladding | `box_profile_metal_sheet` | 2.0 |
-| Stone | `sandstone_blocks_04` | 3.0 |
-| Clay pantiles | `clay_roof_tiles_02` | 2.5 |
-| Dark roof tiles | `grey_roof_01` | 8.0 |
-| Slates | `roof_slates_03` | 3.0 |
-| Thatch | `riet_01` | 2.5 |
-| Corrugated steel roof | `corrugated_iron_02` | 2.7 |
-| Bare soil, fields | `farm_soil` | 2.0 |
-| Forest floor | `forrest_ground_01` | 2.0 |
-| Sand | `coast_sand_01` | 15.0 |
-| Planting beds | `wood_chips` | read from the catalogue |
+| Use | Row | Set | Size |
+|---|---|---|---|
+| Red brick | `Gevel_Baksteen_Rood` | `brick_wall_09` | 2.01 |
+| Red-brown brick | `Gevel_Baksteen_Roodbruin` | `brick_wall_001` | 3.0 |
+| Purple-brown brick | `Gevel_Baksteen_Paars` | `brick_wall_10` | 1.9 |
+| Yellow brick | `Gevel_Baksteen_Geel` | `brick_wall_12` | 1.9 |
+| Grey modern brick (reads pale grey-beige) | `Gevel_Baksteen_Grijs` | `brick_wall_003` | 4.0 |
+| Old orange brick | `Gevel_Baksteen_Oranje` | `brick_wall_07` | 1.7 |
+| Plaster | `Gevel_Stuc` | `white_plaster_02` | 1.0 |
+| Concrete panels | `Gevel_Betonpanelen` | `concrete_slab_wall` | 2.3 |
+| Profiled steel cladding (the set is red: neutral, grey) | `Gevel_Staalplaat` | `box_profile_metal_sheet` | 2.0 |
+| Stone | `Gevel_Natuursteen` | `sandstone_blocks_04` | 3.0 |
+| Clay pantiles | `Dak_Pannen_Rood` | `clay_roof_tiles_02` | 2.5 |
+| Dark roof tiles | `Dak_Pannen_Antraciet` | `grey_roof_01` | 8.0 |
+| Slates | `Dak_Leien` | `roof_slates_03` | 3.0 |
+| Thatch | `Dak_Riet` | `riet_01` | 2.5 |
+| Corrugated steel roof | `Dak_Golfplaat` | `corrugated_iron_02` | 2.7 |
+| Bare soil, fields | `Aarde` | `farm_soil` | 2.0 |
+| Forest floor | `Bosgrond` | `forrest_ground_01` | 2.0 |
+| Sand | `Zand` | `coast_sand_01` | 15.0 |
+| Planting beds | `Beplanting` | `wood_chips` | 2.0 |
+
+Every slug and size was checked against the Poly Haven catalogue on
+2026-12-09 (`tests/test_live_services.py` repeats the check online). The
+wall photographs the painted facade tiles use today are rows too
+(`Gevel_Baksteen_Historisch`, `_Groot`, `_Modern`, `Gevel_Stuc_Geverfd`,
+`Gevel_Beton_Glad`, `Gevel_Beton_Bekisting`, `Gevel_Betonblokken`).
 
 ### 4.2 UVs
 

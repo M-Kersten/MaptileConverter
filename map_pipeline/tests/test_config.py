@@ -162,3 +162,19 @@ class TestConfig(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 load_config(path)
+
+
+class TestCurbMaterial(unittest.TestCase):
+    def test_a_curb_material_not_in_the_table_stops_the_config(self):
+        """Blender would only find out at the end of the data stages."""
+        raw = {
+            "name": "kerb",
+            "bbox": {"crs": "EPSG:28992", "xmin": 136000, "ymin": 455000,
+                     "xmax": 136400, "ymax": 455400},
+            "layered": {"curb": {"curb_material": "Graniet"}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "kerb.json"
+            path.write_text(json.dumps(raw))
+            with self.assertRaisesRegex(ValueError, "curb_material.*Graniet"):
+                load_config(path)
