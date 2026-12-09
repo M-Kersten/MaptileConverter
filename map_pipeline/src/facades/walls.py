@@ -336,6 +336,11 @@ class WallMesh:
     # Per triangle: the painted opening's cell, -1 for wall.
     opening: np.ndarray
     area_m2: dict = field(default_factory=dict)
+    # Per triangle: which opening it fills, -1 for wall; `openings[i]` is
+    # ``(face key, Opening, WallFace)``, the rectangle whose edges the wall
+    # was cut along, for B2 to set back and build in.
+    opening_id: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int32))
+    openings: list = field(default_factory=list)
 
 
 def _face_frame(face):
@@ -373,7 +378,8 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
 
     materials: list[WallMaterial] = []
     slot: dict[WallMaterial, int] = {}
-    out_tris, out_owner, out_mat, out_uv, out_cell = [], [], [], [], []
+    out_tris, out_owner, out_mat, out_uv, out_cell, out_id = [], [], [], [], [], []
+    openings: list = []
     area: dict[str, float] = {}
     order = np.argsort(face_of, kind="stable")
     bounds = np.searchsorted(face_of[order], np.arange(len(keys) + 1))
@@ -412,6 +418,7 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
         corners = pieces.reshape(-1, 3)
         s = corners[:, 0] * tangent[0] + corners[:, 1] * tangent[1]
         cell = np.full(len(pieces), -1, dtype=np.int32)
+        which = np.full(len(pieces), -1, dtype=np.int32)
         uv = np.zeros((len(pieces), 3, 2), dtype=np.float64)
         if found is not None:
             cs = s.reshape(-1, 3).mean(axis=1) - s0
@@ -422,6 +429,8 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
                     continue
                 c = atlas.cell_for(o, layout, era)
                 cell[inside] = c
+                which[inside] = len(openings)
+                openings.append((key, o, face))
                 u0, v0, u1, v1 = atlas.cell_uv(c)
                 ps = s.reshape(-1, 3)[inside] - s0
                 pz = pieces[inside][:, :, 2]
@@ -447,12 +456,14 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
         out_mat.append(np.where(on_wall, slot[wall], -1).astype(np.int16))
         out_uv.append(uv)
         out_cell.append(cell)
+        out_id.append(which)
     material = np.concatenate(out_mat)
     material[material < 0] = len(materials)
     return WallMesh(
         tris=np.concatenate(out_tris), building=np.concatenate(out_owner), material=material,
         uv=np.concatenate(out_uv).astype(np.float32), materials=materials,
         opening=np.concatenate(out_cell), area_m2=area,
+        opening_id=np.concatenate(out_id), openings=openings,
     )
 
 

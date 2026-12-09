@@ -104,6 +104,13 @@ class TestPlan(unittest.TestCase):
         self.assertNotIn("window", kinds[2])
         self.assertIn("band", kinds[3])
         self.assertEqual(plan.building_material[2].row, "Gevel_Staalplaat")
+        # Each opening is exactly the cells cut out for it, ready to be set back.
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        area = _area(mesh.tris)
+        self.assertEqual(len(mesh.openings), sum(len(l.openings) for _, l, _ in plan.layouts.values()))
+        for k, (_key, o, _face) in enumerate(mesh.openings):
+            self.assertAlmostEqual(float(area[mesh.opening_id == k].sum()), o.width_m * o.height_m,
+                                   places=6, msg=o)
 
     def test_a_wind_turbine_gets_no_windows(self):
         from src.buildings import assign_archetypes
