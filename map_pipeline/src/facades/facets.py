@@ -131,15 +131,18 @@ def wall_facets(tris: np.ndarray, faces: np.ndarray) -> list[Facet]:
         else:
             planes.append((normal, float(normal @ centre[surface]), [int(surface)]))
 
+    plane_of = np.full(count, -1)
+    for index, (_, _, members) in enumerate(planes):
+        plane_of[members] = index
+    plane_of = plane_of[faces]
     facets = []
-    for normal, offset, members in planes:
+    for index, (normal, offset, _) in enumerate(planes):
         along = np.array([-normal[1], normal[0], 0.0])
-        member = np.isin(faces, members)
-        mine = tris[member]
-        merged = outline(np.stack([mine @ along, mine[:, :, 2]], axis=-1), faces[member])
+        mine = tris[plane_of == index]
+        merged = outline(np.stack([mine @ along, mine[:, :, 2]], axis=-1), faces[plane_of == index])
         if merged is None:
             continue
-        corners = np.unique(mine.reshape(-1, 3), axis=0)
+        corners = mine.reshape(-1, 3)
         for part in shapely.get_parts(merged):
             if part.geom_type == "Polygon" and part.area > 0.01:
                 facets.append(Facet(normal, offset, shapely.orient_polygons(part), corners))

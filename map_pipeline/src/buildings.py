@@ -41,7 +41,7 @@ WALL = "WallSurface"
 ROOF = "RoofSurface"
 GROUND = "GroundSurface"
 # 3DBAG also emits OuterFloorSurface for overhanging parts. It faces downward
-# and is treated as roof-like so it picks up aerial texture rather than facade.
+# and is treated as roof-like; the facades give it the wall's material.
 OUTER_FLOOR = "OuterFloorSurface"
 
 DEFAULT_FLOOR_HEIGHT_M = 3.0
