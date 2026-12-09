@@ -57,21 +57,33 @@ _LIGHTER = (1.3, 1.3, 1.3)
 
 ROWS: tuple[Material, ...] = (
     # ---- ground. The first seven are the modellers' own, with their colours.
+    # Tints that are not 1 were chosen on eye-level swatches (P1.3); the mean
+    # each gives in Unity is in its comment.
     _row("Asfalt", (0.0496, 0.0496, 0.0496), 0.5, "clean_asphalt", 2.1),
     _row("Bakstenen", (0.1414, 0.0969, 0.0822), 0.5, "herringbone_brick_03", 1.98),
-    # Red asphalt: the asphalt's set, tinted by the flat colours' ratio.
+    # Red asphalt: the asphalt's set tinted to an oxide red, mean (0.15, 0.04, 0.03).
     _row("Fietspad", (0.2, 0.045, 0.035), 0.6, "clean_asphalt", 2.1,
-         tint=(1.0, 0.23, 0.18)),
+         tint=(2.5, 0.6, 0.5)),
     _row("Verharding", (0.25, 0.25, 0.24), 0.7, "asphalt_04", 4.04),
-    _row("Beton_Geel", (0.6146, 0.4983, 0.1433), 0.5, "concrete_pavement", 1.8),
-    # 2500 mm square, from api.polyhaven.com/info/brushed_concrete.
-    _row("Beton", (0.8, 0.8, 0.8), 0.5, "brushed_concrete", 2.5),
-    _row("Gras", (0.0697, 0.1031, 0.0007), 1.0, "leafy_grass", 2.0),
-    _row("Klinkers_Grijs", (0.232, 0.176, 0.111), 0.94, "herringbone_brick_02", 1.84),
-    _row("Grind", (0.298, 0.236, 0.151), 0.87, "gravel_ground_01", 3.0),
+    # Beige-yellow tiles from a grey-beige set, mean (0.35, 0.29, 0.12).
+    _row("Beton_Geel", (0.6146, 0.4983, 0.1433), 0.5, "concrete_pavement", 1.8,
+         tint=(1.6, 1.6, 0.85)),
+    # Light grey kerb concrete from a warm grey set, mean 0.25. 2500 mm
+    # square, from api.polyhaven.com/info/brushed_concrete.
+    _row("Beton", (0.8, 0.8, 0.8), 0.5, "brushed_concrete", 2.5, tint=(1.7, 2.0, 2.5)),
+    # A green lawn from straw-coloured grass with leaves, mean (0.08, 0.13, 0.03).
+    _row("Gras", (0.0697, 0.1031, 0.0007), 1.0, "leafy_grass", 2.0,
+         tint=(0.24, 0.55, 0.24)),
+    # Grey concrete pavers from a beige set, mean 0.22.
+    _row("Klinkers_Grijs", (0.22, 0.219, 0.211), 0.94, "herringbone_brick_02", 1.84,
+         tint=(0.95, 1.25, 1.9)),
+    _row("Grind", (0.314, 0.254, 0.164), 0.9, "floor_pebbles_01", 3.0),
     _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0),
-    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0),
-    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0),
+    # Darker than the set, a grassy floor: a forest's is shade and litter. Mean 0.1.
+    _row("Bosgrond", (0.131, 0.112, 0.054), 0.94, "forrest_ground_01", 2.0,
+         tint=(0.45, 0.45, 0.45)),
+    # Light dry sand, mean (0.32, 0.24, 0.14).
+    _row("Zand", (0.318, 0.243, 0.143), 0.96, "coast_sand_01", 15.0, tint=(1.4, 1.4, 1.3)),
     _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0),
     _row("Water", (0.018, 0.045, 0.05), 0.08, kind="water"),
     _row("Markering_Wit", (0.8, 0.8, 0.78), 0.6),
@@ -105,7 +117,7 @@ ROWS: tuple[Material, ...] = (
     _row("Dak_Pannen_Antraciet", (0.109, 0.106, 0.097), 0.86, "grey_roof_01", 8.0),
     _row("Dak_Leien", (0.17, 0.163, 0.144), 0.5, "roof_slates_03", 3.0),
     _row("Dak_Bitumen", (0.043, 0.038, 0.035), 0.94, "bitumen", 20.0),
-    _row("Dak_Grind", (0.387, 0.307, 0.196), 0.87, "gravel_ground_01", 3.0, tint=_LIGHTER),
+    _row("Dak_Grind", (0.408, 0.33, 0.213), 0.9, "floor_pebbles_01", 3.0, tint=_LIGHTER),
     _row("Dak_Sedum", (0.099, 0.097, 0.014), 0.94, "concrete_moss", 3.0),
     _row("Dak_Staal", (0.1, 0.098, 0.083), 0.52, "corrugated_iron_02", 2.7),
     _row("Dak_Riet", (0.132, 0.118, 0.101), 0.85, "riet_01", 2.5),

@@ -6,18 +6,31 @@ pipeline (a person, or an agent on a machine without Unity) can see the result
 at eye level before the model goes to Unity.
 
     .venv/bin/python tools/review_render.py \\
-        --blend output/<area>/model.blend --out work/_review/<label>/<area>
+        --blend output/<area>/model.blend --out work/_review/<label>/<area> \\
+        --library library --board
 
 Cycles on the CPU under a physical sky: it needs no display and no GPU, which
-the Workbench preview does. Views:
+the Workbench preview does.
 
-  street_N    1.7 m above a road, looking down the longest free direction
+With --library, every material named in the library's materials.json is
+rebuilt, in memory only, as Unity will build it: albedo times tint, normal
+map, metallic and roughness from the mask, on the first UV map times
+1 / size_m (contract 4.1 to 4.3). The photo and the atlases keep their look.
+The .blend is never saved.
+
+Views:
+
+  spot_N      the review spots of metadata.json beside the .blend (contract 4.6)
+  street_N    without spots: 1.7 m above a road, looking down the longest
+              free direction (--at="x,y;x,y" stands at given points instead,
+              and wins over the spots)
   facade_N    the same spot, turned to the nearest wall
   drone       45 m up, looking 25 degrees down at the middle
   overview    from a corner, high
 
 views.json beside the pictures records where each camera stood, so a second
-run with --at stands in the same places.
+run with --at stands in the same places. --board tiles the views into
+<out>_board.jpg beside the output folder.
 """
 
 from __future__ import annotations
@@ -30,6 +43,7 @@ from pathlib import Path
 
 import bpy
 from mathutils import Vector
+from PIL import Image, ImageDraw, ImageFont
 
 ROAD_WORDS = ("wegen", "snelweg", "road_", "junction_", "lanes_", "paving", "path_", "paths_")
 EYE_M = 1.7
@@ -47,6 +61,8 @@ def args_after_dashes():
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--only", default="")
     parser.add_argument("--at", default="", help="x,y;x,y local positions to stand at")
+    parser.add_argument("--library", default="", help="dress the model with this library first")
+    parser.add_argument("--board", action="store_true", help="tile the views into <out>_board.jpg")
     return parser.parse_args(argv)
 
 
@@ -123,6 +139,89 @@ def setup(samples, width, height):
             unhide(child)
 
     unhide(layer)
+
+
+def library_material(material, row: dict, library: Path) -> None:
+    """Rebuild `material`'s nodes from its row of materials.json, as Unity will.
+
+    A textured row: base colour is the albedo times the tint, metallic the
+    mask's red, roughness 1 minus the mask's alpha (the alpha is smoothness),
+    and the normal map is read as it is written, OpenGL, which is Blender's
+    convention too. All of it on the first UV map times 1 / size_m: Unity's
+    tiling (contract 4.3). Where a mesh has no UVs in metres yet, the picture
+    shows what Unity would show with those UVs. The mask's occlusion is left
+    out: Cycles traces its own.
+
+    A cutout clips on the albedo's alpha at 0.5, like Unity's alpha clipping.
+    Cycles has no blend mode: it reads the Alpha input as transparency, so
+    a 0 or 1 there is a clip. A plain row, glass and water among them, is its
+    rgb, roughness and metallic: Unity makes glass dark, smooth and opaque.
+    """
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    links.new(bsdf.outputs["BSDF"], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+    if not row["texture"]:
+        bsdf.inputs["Base Color"].default_value = (*row["rgb"], 1.0)
+        bsdf.inputs["Roughness"].default_value = row["roughness"]
+        bsdf.inputs["Metallic"].default_value = row["metallic"]
+        return
+    mapping = nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (1.0 / row["size_m"], 1.0 / row["size_m"], 1.0)
+    links.new(nodes.new("ShaderNodeTexCoord").outputs["UV"], mapping.inputs["Vector"])
+
+    def image(key):
+        node = nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.load(str(library / row[key]), check_existing=True)
+        if key != "albedo":
+            node.image.colorspace_settings.name = "Non-Color"
+        if key == "mask":  # smoothness in the alpha must not touch the colour
+            node.image.alpha_mode = "CHANNEL_PACKED"
+        links.new(mapping.outputs["Vector"], node.inputs["Vector"])
+        return node
+
+    albedo, mask, normal = image("albedo"), image("mask"), image("normal")
+    tint = nodes.new("ShaderNodeVectorMath")
+    tint.operation = "MULTIPLY"
+    tint.inputs[1].default_value = row["tint"]
+    links.new(albedo.outputs["Color"], tint.inputs[0])
+    links.new(tint.outputs["Vector"], bsdf.inputs["Base Color"])
+    channels = nodes.new("ShaderNodeSeparateColor")
+    links.new(mask.outputs["Color"], channels.inputs["Color"])
+    links.new(channels.outputs["Red"], bsdf.inputs["Metallic"])
+    roughness = nodes.new("ShaderNodeMath")
+    roughness.operation = "SUBTRACT"
+    roughness.inputs[0].default_value = 1.0
+    links.new(mask.outputs["Alpha"], roughness.inputs[1])
+    links.new(roughness.outputs["Value"], bsdf.inputs["Roughness"])
+    bump = nodes.new("ShaderNodeNormalMap")
+    links.new(normal.outputs["Color"], bump.inputs["Color"])
+    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    if row["kind"] == "cutout":
+        clip = nodes.new("ShaderNodeMath")
+        clip.operation = "GREATER_THAN"
+        clip.inputs[1].default_value = 0.5
+        links.new(albedo.outputs["Alpha"], clip.inputs[0])
+        links.new(clip.outputs["Value"], bsdf.inputs["Alpha"])
+
+
+def dress(library: Path) -> int:
+    """Give every material that is a row of the library's table its library look.
+
+    Reads `materials.json` from the library, not `src/materials.py`, so the
+    picture shows what Unity gets. `M_aerial` and the atlas materials are not
+    rows and keep their look. Returns how many materials were dressed.
+    """
+    rows = json.loads((library / "materials.json").read_text(encoding="utf-8"))["materials"]
+    by_name = {row["name"]: row for row in rows}
+    # Unity reads the first UV channel; Cycles reads the active render one.
+    for mesh in bpy.data.meshes:
+        if mesh.uv_layers:
+            mesh.uv_layers[0].active_render = True
+    dressed = [m for m in bpy.data.materials if m.name in by_name]
+    for material in dressed:
+        library_material(material, by_name[material.name], library)
+    return len(dressed)
 
 
 def collection_of(obj):
@@ -209,6 +308,20 @@ def spots_at(text, lo, hi):
     return spots
 
 
+def review_spots(metadata: Path) -> list[tuple[Vector, float]]:
+    """The eye points and headings of `review_spots` in metadata.json, or [].
+
+    A spot is `{x, y, z, yaw}` in Unity's frame (contract 4.6): x east, y up,
+    z north, metres from the model origin, the camera's own height in y, and
+    yaw in degrees clockwise from north. Blender's frame is x east, y north,
+    z up; a heading is radians anticlockwise from east, as in `look_around`.
+    """
+    if not metadata.is_file():
+        return []
+    spots = json.loads(metadata.read_text(encoding="utf-8")).get("review_spots") or []
+    return [(Vector((s["x"], s["z"], s["y"])), math.radians(90.0 - s["yaw"])) for s in spots]
+
+
 def find_street_spots(count, lo, hi):
     """Spots on a road with walls close on both sides and a long view ahead."""
     scene = bpy.context.scene
@@ -246,26 +359,74 @@ def find_street_spots(count, lo, hi):
     return chosen
 
 
+BOARD_WIDTH, BOARD_COLUMNS, BOARD_GAP, CAPTION_H, TITLE_H = 2400, 2, 8, 34, 48
+
+
+def font(size):
+    for path in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ):
+        if Path(path).is_file():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default(size)
+
+
+def board(pictures: list[Path], title: str, path: Path) -> tuple[int, int]:
+    """Tile `pictures` two across, each captioned with its name, under a title
+    line, into one JPEG of quality 85. Returns its size in pixels."""
+    tile_w = (BOARD_WIDTH - BOARD_GAP * (BOARD_COLUMNS + 1)) // BOARD_COLUMNS
+    with Image.open(pictures[0]) as first:
+        tile_h = round(tile_w * first.height / first.width)
+    rows = -(-len(pictures) // BOARD_COLUMNS)
+    sheet = Image.new("RGB", (BOARD_WIDTH, TITLE_H + rows * (tile_h + CAPTION_H + BOARD_GAP) + BOARD_GAP),
+                      (24, 24, 24))
+    draw = ImageDraw.Draw(sheet)
+    draw.text((BOARD_GAP + 4, 10), title, fill=(235, 235, 235), font=font(28))
+    small = font(22)
+    for i, picture in enumerate(pictures):
+        row, column = divmod(i, BOARD_COLUMNS)
+        x = BOARD_GAP + column * (tile_w + BOARD_GAP)
+        y = TITLE_H + row * (tile_h + CAPTION_H + BOARD_GAP)
+        with Image.open(picture) as image:
+            sheet.paste(image.convert("RGB").resize((tile_w, tile_h), Image.LANCZOS), (x, y + CAPTION_H))
+        draw.text((x + 4, y + 5), picture.stem, fill=(235, 235, 235), font=small)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(path, "JPEG", quality=85)
+    return sheet.size
+
+
 def main():
     args = args_after_dashes()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.open_mainfile(filepath=str(Path(args.blend).resolve()))
     setup(args.samples, args.width, args.height)
+    if args.library:
+        print(f"[views] dressed {dress(Path(args.library).resolve())} materials from {args.library}", flush=True)
     lo, hi = bounds()
     centre = (lo + hi) * 0.5
     span = max(hi.x - lo.x, hi.y - lo.y)
     print(f"[views] bounds {tuple(round(v, 1) for v in lo)} {tuple(round(v, 1) for v in hi)}", flush=True)
     only = set(filter(None, args.only.split(",")))
-    record = {}
+    record, rendered = {}, []
 
     def want(name):
         return not only or name in only or name.split("_")[0] in only
 
+    def shoot(name, eye, target, lens=24.0):
+        if want(name):
+            render(camera(name, eye, target, lens=lens), out / f"{name}.png")
+            rendered.append(out / f"{name}.png")
+
+    # --at first, then the area's review spots, then a search for street spots.
+    review = [] if args.at else review_spots(Path(args.blend).resolve().parent / "metadata.json")
     if args.at:
         spots = spots_at(args.at, lo, hi)
+    elif review or not args.street:
+        spots = []
     else:
-        spots = find_street_spots(args.street, lo, hi) if args.street else []
+        spots = find_street_spots(args.street, lo, hi)
     # Past the edge of the model: a plain ground to the horizon, so the picture
     # is judged on the model and not on the void round it.
     mesh = bpy.data.meshes.new("ReviewGround")
@@ -286,29 +447,30 @@ def main():
         bsdf.inputs["Roughness"].default_value = 1.0
     mesh.materials.append(material)
     bpy.context.scene.collection.objects.link(ground)
+    # Level, as the Unity camera at the same spot will be.
+    for n, (eye, heading) in enumerate(review, 1):
+        record[f"spot_{n}"] = {"eye": list(eye), "heading_deg": math.degrees(heading)}
+        shoot(f"spot_{n}", eye, eye + Vector((math.cos(heading), math.sin(heading), 0.0)) * 50.0)
     for n, (score, eye, best, nearest, near_m, walls) in enumerate(spots, 1):
         angle = 2 * math.pi * best / 24
-        ahead = eye + Vector((math.cos(angle), math.sin(angle), 0.03)) * 50.0
         record[f"street_{n}"] = {"eye": list(eye), "heading_deg": math.degrees(angle), "walls": walls}
-        if want(f"street_{n}"):
-            render(camera(f"street_{n}", eye, ahead, lens=24.0), out / f"street_{n}.png")
+        shoot(f"street_{n}", eye, eye + Vector((math.cos(angle), math.sin(angle), 0.03)) * 50.0)
         angle2 = 2 * math.pi * nearest / 24
-        wall = eye + Vector((math.cos(angle2), math.sin(angle2), 0.18)) * 20.0
         if near_m < 60.0:
             record[f"facade_{n}"] = {"eye": list(eye), "heading_deg": math.degrees(angle2), "distance_m": near_m}
-            if want(f"facade_{n}"):
-                render(camera(f"facade_{n}", eye, wall, lens=24.0), out / f"facade_{n}.png")
+            shoot(f"facade_{n}", eye, eye + Vector((math.cos(angle2), math.sin(angle2), 0.18)) * 20.0)
 
-    if want("drone"):
-        eye = Vector((centre.x - span * 0.16, centre.y - span * 0.20, lo.z + 45.0 + (centre.z - lo.z)))
-        target = Vector((centre.x, centre.y, lo.z + 8.0 + (centre.z - lo.z) * 0.5))
-        render(camera("drone", eye, target, lens=24.0), out / "drone.png")
-    if want("overview"):
-        eye = Vector((centre.x - span * 0.55, centre.y - span * 0.62, lo.z + span * 0.42))
-        target = Vector((centre.x, centre.y, lo.z + 10.0))
-        render(camera("overview", eye, target, lens=35.0), out / "overview.png")
+    eye = Vector((centre.x - span * 0.16, centre.y - span * 0.20, lo.z + 45.0 + (centre.z - lo.z)))
+    shoot("drone", eye, Vector((centre.x, centre.y, lo.z + 8.0 + (centre.z - lo.z) * 0.5)))
+    eye = Vector((centre.x - span * 0.55, centre.y - span * 0.62, lo.z + span * 0.42))
+    shoot("overview", eye, Vector((centre.x, centre.y, lo.z + 10.0)), lens=35.0)
 
     (out / "views.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    if args.board and rendered:
+        look = f"dressed from {args.library}" if args.library else "flat colours"
+        path = out.parent / f"{out.name}_board.jpg"
+        size = board(rendered, f"{out.name}  {out.parent.name}  {look}", path)
+        print(f"[views] board {path} {size[0]}x{size[1]}", flush=True)
     print("[views] done", flush=True)
 
 

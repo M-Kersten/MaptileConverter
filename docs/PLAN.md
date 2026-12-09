@@ -385,9 +385,14 @@ Two tracks. The first runs anywhere. The second needs Unity.
   mention it.
 
   ```
-  .venv/bin/python tools/review_render.py \
+  .venv/bin/python tools/review_render.py --library library --board \
       --blend output/<area>/model.blend --out work/_review/<label>/<area>
   ```
+
+  It stands at the `review_spots` of `metadata.json` when the area has
+  them. `--at="x,y;x,y"` (with `=`, since x can be negative) stands at the
+  spots of an earlier `views.json` instead, so pictures of a step lie beside
+  the baseline.
 
   Pictures go to `work/_review/`, which is not in git. The orchestrator sends
   the boards to the owner at each gate.
@@ -990,7 +995,7 @@ previews were looked at. The gaps were filled on 2026-12-09 with
 | `Beton` | kerbs, concrete parts | `brushed_concrete` | 2.5 |
 | `Gras` | grass | `leafy_grass` | 2.0 |
 | `Klinkers_Grijs` | concrete paving stones | `herringbone_brick_02` | 1.84 |
-| `Grind` | half paved, gravel | `gravel_ground_01` | 3.0 |
+| `Grind` | half paved, gravel | `floor_pebbles_01` | 3.0 |
 | `Aarde` | unpaved, fields | `farm_soil` | 2.0 |
 | `Bosgrond` | forest floor | `forrest_ground_01` | 2.0 |
 | `Zand` | sand | `coast_sand_01` | 15.0 |
@@ -1037,7 +1042,7 @@ previews were looked at. The gaps were filled on 2026-12-09 with
 | `Dak_Pannen_Antraciet` | dark tiles | `grey_roof_01` | 8.0 |
 | `Dak_Leien` | slates | `roof_slates_03` | 3.0 |
 | `Dak_Bitumen` | flat roofs | `bitumen` | 20.0 |
-| `Dak_Grind` | gravel on flat roofs | `gravel_ground_01`, lighter | 3.0 |
+| `Dak_Grind` | gravel on flat roofs | `floor_pebbles_01`, lighter | 3.0 |
 | `Dak_Sedum` | green roofs | `concrete_moss`, a moss carpet | 3.0 |
 | `Dak_Staal` | steel roofs | `corrugated_iron_02` | 2.7 |
 | `Dak_Riet` | thatch | `riet_01` | 2.5 |
