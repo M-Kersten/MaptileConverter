@@ -385,14 +385,12 @@ class TestTerrainGrid(unittest.TestCase):
             self.assertIn("0.50 m the terrain is built to", verdict.detail)
 
     def test_the_layered_ground_is_checked_as_blender_built_it(self):
-        from src.layered import GRASS, MOTORWAY, ROAD, WALKWAY
         from src.checks.layered import check_layered
         from src.checks.report import CheckReport
 
         # The layers are the ground: built 0 above it, a walkway up to its kerb.
         ground = types_namespace(
             object_names=["P_Snelweg", "P_Wegen", "P_Voetpaden", "P_Gras"],
-            lift={ROAD: 0.0, MOTORWAY: 0.0, WALKWAY: 0.0, GRASS: 0.0},
         )
         good = {
             "objects": list(ground.object_names), "kerbed_objects": 1,

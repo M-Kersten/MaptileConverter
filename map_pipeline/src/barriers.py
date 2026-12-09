@@ -648,22 +648,6 @@ def _up(points: np.ndarray, face: list[int]) -> list[int]:
     return face if _signed_area(points[face]) >= 0.0 else face[::-1]
 
 
-def _ring_steps(ring: np.ndarray, step_m: float) -> np.ndarray:
-    """Insert vertices along a closed ring so no edge is longer than `step_m`.
-
-    The survey's own vertices all survive: they are the shape of the wall,
-    where the inserted ones are only there to let the ground be followed.
-    """
-    closed = np.vstack([ring, ring[:1]])
-    out = [closed[:1]]
-    for start, end in zip(closed[:-1], closed[1:]):
-        span = float(np.hypot(*(end - start)))
-        cuts = max(1, int(np.ceil(span / step_m)))
-        t = np.arange(1, cuts + 1) / cuts
-        out.append(start + (end - start) * t[:, None])
-    return np.vstack(out)[:-1]
-
-
 def _prepare_rings(group, bbox: BBox) -> list[np.ndarray]:
     """One BGT polygon into rings the extruder can use, cut to the area.
 

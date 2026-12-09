@@ -502,7 +502,6 @@ def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     face_object = data["face_object"].astype(np.int64)
     names = [str(n) for n in data["object_names"]]
     layers = [int(v) for v in data["object_layer"]]
-    lifts = [float(v) for v in data["object_lift"]]
     material_names = [str(n) for n in data["material_names"]]
     bbox_local = scene["aerial"]["bbox_local"]
     prefix = str(cfg.get("prefix") or "Area")
@@ -543,13 +542,13 @@ def build_layered(scene: dict, work_dir: Path, out_dir: Path) -> dict:
         curb_group = load_curb_generator() if cfg.get("kerbs", True) else None
         made = _layer_objects(
             scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-            names, layers, lifts, material_names, curb_group,
+            names, layers, material_names, curb_group,
             only=lambda layer: layer != LAYER_GRASS,
         )
     with _Layer("Terrain Cutout", "Terrain_Cutout"):
         made += _layer_objects(
             scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-            names, layers, lifts, material_names, curb_group,
+            names, layers, material_names, curb_group,
             only=lambda layer: layer == LAYER_GRASS,
         )
     kerbed = sum(1 for _, layer, kerbs in made if kerbs)
@@ -641,7 +640,7 @@ def ground_uv(points, loops, sizes, face_material, bbox_local):
 
 def _layer_objects(
     scene, cfg, vertices, loops, starts, sizes, face_material, face_object,
-    names, layers, lifts, material_names, curb_group, only,
+    names, layers, material_names, curb_group, only,
 ) -> list:
     """One object per name: its faces of the ground, where they are."""
     made = []
@@ -662,7 +661,6 @@ def _layer_objects(
         used, local = np.unique(face_loops, return_inverse=True)
         local = local.ravel()
         points = vertices[used].copy()
-        points[:, 2] += lifts[index]
         local_starts = np.concatenate([[0], np.cumsum(face_sizes)[:-1]]).astype(np.int64)
         if layer == LAYER_WALKWAY and curb_group is not None:
             points, local = split_pinches(points, local, local_starts, face_sizes)
@@ -681,9 +679,7 @@ def _layer_objects(
         obj["maptile_role"] = LAYER_ROLES.get(layer, "ground")
         obj["maptile_ground"] = True
         measured = obj.data.attributes.new("measured_z", "FLOAT", "POINT")
-        measured.data.foreach_set(
-            "value", (points[:, 2] - lifts[index]).astype(np.float32)
-        )
+        measured.data.foreach_set("value", points[:, 2].astype(np.float32))
         kerbs = layer == LAYER_WALKWAY and curb_group is not None
         if kerbs:
             # Flat in, kerbs on, back onto the ground: see _kerb_group.

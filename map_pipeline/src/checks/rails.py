@@ -9,7 +9,7 @@ from .report import CheckReport
 
 def check_rails(report: CheckReport, rails, terrain) -> None:
     """Track is on the ground, the right gauge, and the right way up."""
-    from ..rails import KIND_NAMES, PROFILES
+    from ..rails import KIND_NAMES
 
     if rails is None or not len(rails):
         report.add("rails_present", True, "no railway here", severity="warning")

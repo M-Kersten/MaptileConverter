@@ -71,9 +71,8 @@ MATERIAL_NAMES = (
 SLOTS = 32
 
 # What the BGT's words for a surface are drawn in. The finest word decides:
-# plus_fysiek_voorkomen, then fysiek_voorkomen (a water part's type). The
-# two that say only how a surface is paved, not with what, are the use's
-# (`_PAVED`). Read off the four golden areas and the BGT's lists.
+# plus_fysiek_voorkomen, then fysiek_voorkomen (a water part's type). Read
+# off the four golden areas and the BGT's lists.
 WORD_MATERIALS = {
     "asfalt": "Asfalt", "cementbeton": "Beton", "kunststof": "Verharding",
     "gebakken klinkers": "Bakstenen", "sierbestrating": "Bakstenen",
@@ -93,37 +92,28 @@ WORD_MATERIALS = {
     "gemengd bos": "Bosgrond", "houtwal": "Bosgrond", "heide": "Bosgrond",
     "bouwland": "Aarde", "boomteelt": "Aarde", "slik": "Aarde", "duin": "Zand",
 }
-# Paving the BGT does not name, by what it is for: (closed, open). A street
-# is asphalt or concrete pavers, a footpath asphalt or tiles, a forecourt or
-# a hard verge the grey of other paving or pavers.
-_PAVED = {
-    "road": ("Asfalt", "Klinkers_Grijs"),
-    "walkway": ("Asfalt", "Beton_Geel"),
-    "other": ("Verharding", "Klinkers_Grijs"),
+# What each collection's paved polygons are drawn on, and the paving where
+# the BGT says only closed or open: a street asphalt or concrete pavers, a
+# forecourt or a hard verge other paving or pavers, a footpath or a traffic
+# island (`WALKWAY_WORDS`) asphalt or tiles.
+COLLECTIONS = {
+    "wegdeel": (ROAD, "Asfalt", "Klinkers_Grijs"),
+    "ondersteunendwegdeel": (ROAD, "Verharding", "Klinkers_Grijs"),
+    "onbegroeidterreindeel": (ROAD, "Verharding", "Klinkers_Grijs"),
+    "begroeidterreindeel": (GRASS, "Verharding", "Klinkers_Grijs"),
+    "ondersteunendwaterdeel": (GRASS, "Verharding", "Klinkers_Grijs"),
 }
+WALKWAY_WORDS = ("voetpad", "voetgangersgebied", "verkeerseiland")
 # The materials a road is laid out for: rungs straight across, kerb to kerb.
 ROADWAY = ("Asfalt", "Bakstenen", "Fietspad", "Klinkers_Grijs", "Beton")
 # What grows: drawn on the grass layer wherever the BGT puts it.
 GREEN = ("Gras", "Beplanting", "Bosgrond")
-FOOTPATH_WORDS = ("voetpad", "voetgangersgebied")
-
-# Which outline wins where two overlap, best first; within a layer, by
-# material. The BGT is a partition, so this only settles the slivers where
-# two surveys disagree.
-LAYER_PRIORITY = (MOTORWAY, ROAD, WALKWAY, GRASS, TERRAIN)
 
 # A green verge or island counts as an island -- raised, kerbed all round --
 # when paving surrounds at least this much of it and it is no bigger than
 # `ISLAND_MAX_M2`. A field between two roads is not an island.
 ISLAND_SHARE = 0.9
 ISLAND_MAX_M2 = 2500.0
-
-# How far each layer lies above the ground: not at all. The roads, walkways
-# and grass are the ground, each its own object, sharing the vertices along
-# every edge where two meet; nothing is lifted onto a terrain under it. Only
-# a walkway's top is higher, by what the curb generator raises it, and a lamp
-# post on a footpath stands on that.
-DEFAULT_OFFSETS = {ROAD: 0.0, MOTORWAY: 0.0, WALKWAY: 0.0, GRASS: 0.0}
 
 # Ground under water: terrain, carved down to a bed, with no layer on it. A
 # terrain code of its own only so the mesher can tell it apart; it comes out
@@ -147,15 +137,14 @@ def _split_code(code):
 
 
 def _priority(code: int) -> tuple:
+    """Which outline wins where two overlap, best first: a road's own paving,
+    a walkway, other paving, the water (so a road over a culvert stays a
+    road), the grass, the terrain. The BGT is a partition, so this only
+    settles the slivers where two surveys disagree."""
     layer, slot = divmod(code, SLOTS)
-    name = MATERIAL_NAMES[slot - 1] if 0 < slot <= len(MATERIAL_NAMES) else ""
-    # A road's own paving before a walkway; other paving after it.
-    rank = LAYER_PRIORITY.index(layer)
-    if layer == ROAD and name not in ROADWAY:
-        rank = LAYER_PRIORITY.index(WALKWAY) + 0.5
-    if code == WATER_CODE:  # after the paving, so a road over a culvert stays a road
-        rank = LAYER_PRIORITY.index(GRASS) - 0.5
-    return rank, slot
+    roadway = 0 < slot <= len(MATERIAL_NAMES) and MATERIAL_NAMES[slot - 1] in ROADWAY
+    rank = {MOTORWAY: 0, ROAD: 1 if roadway else 3, WALKWAY: 2, GRASS: 5, TERRAIN: 6}[layer]
+    return (4 if code == WATER_CODE else rank), slot
 
 
 # ---------------------------------------------------------------------------
@@ -189,22 +178,14 @@ def classify(collection: str, properties: dict, unknown=None) -> tuple[int, str]
     physical = str(properties.get("fysiek_voorkomen") or properties.get("type") or "")
     physical = physical.strip().lower()
     plus = str(properties.get("plus_fysiek_voorkomen") or "").strip().lower()
-
-    if collection == "wegdeel":
-        use = "walkway" if any(w in functie for w in FOOTPATH_WORDS) else "road"
-        layer = WALKWAY if use == "walkway" else ROAD
-        if "rijbaan" in functie and ("autosnelweg" in functie or "autoweg" in functie):
-            layer = MOTORWAY
-    elif collection == "ondersteunendwegdeel":
-        use, layer = ("walkway", WALKWAY) if "verkeerseiland" in functie else ("other", ROAD)
-    elif collection == "onbegroeidterreindeel":
-        use, layer = "other", ROAD
-    elif collection in ("begroeidterreindeel", "ondersteunendwaterdeel"):
-        use, layer = "other", GRASS
-    else:
+    if collection not in COLLECTIONS:
         return None
-    closed, open_ = _PAVED[use]
-    if physical == "gesloten verharding" or physical == "open verharding":
+    layer, closed, open_ = COLLECTIONS[collection]
+    if any(word in functie for word in WALKWAY_WORDS):
+        layer, closed, open_ = WALKWAY, "Asfalt", "Beton_Geel"
+    elif "autosnelweg" in functie or "autoweg" in functie:
+        layer = MOTORWAY
+    if physical in ("gesloten verharding", "open verharding"):
         default = closed if physical == "gesloten verharding" else open_
     elif physical in WORD_MATERIALS:
         default = WORD_MATERIALS[physical]
@@ -240,9 +221,10 @@ class LayeredGround:
     object_names: list[str]
     object_layer: list[int]
     terrain_name: str
-    # How far each layer's object sits above the terrain, and how far above
-    # the terrain its top is once Blender has run (a walkway is raised).
-    lift: dict[int, float]
+    # How far above the terrain each layer's top is once Blender has run.
+    # The layers are the ground, sharing every vertex where two meet; only a
+    # walkway is higher, by what the curb generator raises it, and a lamp post
+    # on a footpath stands on that.
     top: dict[int, float]
     origin: tuple[float, float] = (0.0, 0.0)  # local frame origin, RD
     stats: dict = field(default_factory=dict)
@@ -281,10 +263,6 @@ class LayeredGround:
             # Plain unicode arrays: Blender reads these without pickle.
             object_names=np.array(self.object_names or [""], dtype=str),
             object_layer=np.array(self.object_layer or [0], dtype=np.int8),
-            object_lift=np.array(
-                [self.lift.get(layer, 0.0) for layer in (self.object_layer or [0])],
-                dtype=np.float64,
-            ),
             material_names=np.array(MATERIAL_NAMES, dtype=str),
             terrain_name=np.array(self.terrain_name, dtype=str),
         )
@@ -308,7 +286,6 @@ def build_layered_ground(
     prefix: str,
     tolerance_m: float = 0.5,
     outline_m: float = 0.25,
-    lift: dict[int, float] | None = None,
     walkway_raise_m: float = 0.13,
     water=(),
     ditch_depth_m: float = DITCH_DEPTH_M,
@@ -331,7 +308,6 @@ def build_layered_ground(
     import shapely
 
     started = time.time()
-    lift = {**DEFAULT_OFFSETS, **(lift or {})}
     xs = np.asarray(terrain.xs, dtype=np.float64)
     ys = np.asarray(terrain.ys, dtype=np.float64)
     ox, oy = float(xs[0]), float(ys[0])
@@ -339,30 +315,20 @@ def build_layered_ground(
     frame = shapely.box(0.0, 0.0, width, height)
 
     # ---- regions: the BGT cut into one layer and material each -----------
+    def local(rings):
+        rings = [np.asarray(r, dtype=np.float64)[:, :2] - [ox, oy] for r in rings]
+        rings = [r for r in rings if len(r) >= 4]
+        return _polygonal(shapely.Polygon(rings[0], rings[1:])) if rings else shapely.Polygon()
+
+    on_level = [area for area in areas if area.level == 0]
+    found = [(_code(area.layer, area.material), local(area.rings)) for area in on_level]
+    wet = [(local(body.rings), float(body.level_nap)) for body in water or ()]
+    found += [(WATER_CODE, polygon) for polygon, _ in wet]
+    bodies = [(polygon.simplify(0.2), level) for polygon, level in wet if not polygon.is_empty]
     by_code: dict[int, list] = {}
-    skipped_levels = 0
-    for area in areas:
-        if area.level != 0:
-            skipped_levels += 1
-            continue
-        rings = [np.asarray(r, dtype=np.float64)[:, :2] - [ox, oy] for r in area.rings]
-        rings = [r for r in rings if len(r) >= 4]
-        if not rings:
-            continue
-        polygon = _polygonal(shapely.Polygon(rings[0], rings[1:]))
+    for code, polygon in found:
         if not polygon.is_empty:
-            by_code.setdefault(_code(area.layer, area.material), []).append(polygon)
-    bodies = []
-    for body in water or ():
-        rings = [np.asarray(r, dtype=np.float64)[:, :2] - [ox, oy] for r in body.rings]
-        rings = [r for r in rings if len(r) >= 4]
-        if not rings:
-            continue
-        polygon = _polygonal(shapely.Polygon(rings[0], rings[1:]))
-        if polygon.is_empty:
-            continue
-        by_code.setdefault(WATER_CODE, []).append(polygon)
-        bodies.append((polygon.simplify(0.2), float(body.level_nap)))
+            by_code.setdefault(code, []).append(polygon)
     layers = [
         (code, _polygonal(shapely.union_all(np.array(by_code[code], dtype=object))))
         for code in sorted(by_code, key=_priority)
@@ -414,8 +380,7 @@ def build_layered_ground(
 
     # ---- objects, named and grouped as the modellers do --------------------
     face_object, names, object_layer = _objects(face_layer, prefix=prefix)
-    top = dict(lift)
-    top[WALKWAY] = lift[WALKWAY] + float(walkway_raise_m)
+    top = {ROAD: 0.0, MOTORWAY: 0.0, WALKWAY: float(walkway_raise_m), GRASS: 0.0}
 
     # ---- how well it fits -------------------------------------------------
     locator = mesh.locator()
@@ -443,7 +408,7 @@ def build_layered_ground(
             LAYER_NAMES[k]: int((face_layer == k).sum()) for k in LAYER_NAMES
         },
         "objects": {name: int((face_object == i).sum()) for i, name in enumerate(names)},
-        "parts_on_bridges_or_tunnels": int(skipped_levels),
+        "parts_on_bridges_or_tunnels": len(areas) - len(on_level),
         **timings,
         "seconds": round(time.time() - started, 1),
     }
@@ -462,8 +427,7 @@ def build_layered_ground(
         object_names=names,
         object_layer=object_layer,
         terrain_name=f"{prefix}_Terrein",
-        lift={k: float(v) for k, v in lift.items()},
-        top={k: float(v) for k, v in top.items()},
+        top=top,
         origin=(ox, oy),
         stats=stats,
     )

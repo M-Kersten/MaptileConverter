@@ -59,10 +59,7 @@ def check_layered(
             f"{built.get('water_object') or 'no'} water object over the BGT water",
         )
 
-    from ..layered import GRASS, MOTORWAY, ROAD, WALKWAY
-
     kerbed = bool(kerbs and built.get("curb_generator"))
-    lift = ground.lift
 
     def exact(low, high=None):
         # Nothing wraps or drapes a layer onto anything any more: it is the
@@ -71,13 +68,11 @@ def check_layered(
         return low, high, low - 0.005, high + 0.005
 
     # What each role is built to stand above the ground under it, and the
-    # band it may measure in.
+    # band it may measure in: on it, a kerbed walkway from its foot to the
+    # top of the kerb.
     expect = {
-        "road": exact(min(lift[ROAD], lift[MOTORWAY]), max(lift[ROAD], lift[MOTORWAY])),
-        "grass": exact(lift[GRASS]),
-        # A kerbed walkway from its foot to the top of the kerb.
-        "walkway": exact(lift[WALKWAY], lift[WALKWAY] + kerb_top_m) if kerbed
-        else exact(lift[WALKWAY]),
+        "road": exact(0.0), "grass": exact(0.0),
+        "walkway": exact(0.0, kerb_top_m if kerbed else 0.0),
     }
     above = built.get("height_above_terrain") or {}
     lines, wrong = [], []

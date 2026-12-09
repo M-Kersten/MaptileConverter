@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .bgt import fetch_current, polygon_rings, rasterize_rings, ring_area
-from .geo import BBox, build_grid_coords
+from .geo import BBox
 
 LOG = logging.getLogger(__name__)
 
@@ -443,7 +443,6 @@ def build_surfaces(
 
     # ---- land cover ------------------------------------------------------
     if bool(surfaces_cfg["land_cover"]):
-        xs, ys = build_grid_coords(bbox, n)
         # Row 0 of the class grid is the southern edge, matching the terrain
         # grid, so it is built north-up and flipped at the end.
         class_grid = np.zeros((n, n), dtype=np.uint8)
@@ -540,9 +539,7 @@ def build_surfaces(
             bbox, fetch_kwargs, result.water
         )
 
-    # Outside the water block, and guarded: land cover and water are
-    # independently switchable, so this ran on a None grid whenever water was
-    # on and land cover was off.
+    # Guarded: land cover and water are independently switchable.
     if result.class_grid is not None:
         fractions = {
             CLASS_NAMES[code]: float((result.class_grid == code).mean())
@@ -738,8 +735,7 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
 
     from .layered import LAYER_NAMES, GroundArea, classify
 
-    areas = []
-    unknown: Counter = Counter()
+    areas, unknown = [], Counter()
     for collection in AREA_COLLECTIONS:
         features, stats = fetch_current(collection, bbox, **fetch_kwargs)
         result.stats_by_collection.setdefault(collection, stats.summary())
@@ -757,20 +753,13 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
                 clipped = [ring for ring in clipped if len(ring) >= 4]
                 if clipped:
                     areas.append(GroundArea(clipped, kind[0], kind[1], level))
-    counts: dict[str, int] = {}
-    for area in areas:
-        name = LAYER_NAMES[area.layer]
-        counts[name] = counts.get(name, 0) + 1
+    counts = Counter(LAYER_NAMES[area.layer] for area in areas)
     result.counts["ground_areas"] = len(areas)
     for (collection, word), count in sorted(unknown.items()):
-        LOG.warning(
-            "ground layers: %d %s with %r, a word the material table has not got: "
-            "drawn as other paving there", count, collection, word,
-        )
-    LOG.info(
-        "ground layers: %d areas (%s)",
-        len(areas), ", ".join(f"{v} {k}" for k, v in sorted(counts.items())),
-    )
+        LOG.warning("ground layers: %d %s with %r, a word the material table has not got: "
+                    "drawn in the paving its use defaults to", count, collection, word)
+    LOG.info("ground layers: %d areas (%s)",
+             len(areas), ", ".join(f"{v} {k}" for k, v in sorted(counts.items())))
     return areas
 
 
@@ -816,8 +805,6 @@ def triangulate_water(bodies: list[WaterBody]) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(triangles), np.concatenate(owner)
 
 
-# How far above the ground a bridge carriageway may plausibly be. Past this the
-# surface model is reporting a building or a crane, not a deck.
 def save_surfaces(surfaces: SurfaceSet, bbox: BBox, work_dir: Path) -> Path:
     """Write the water outlines and surfaces for the Blender stage."""
     work_dir.mkdir(parents=True, exist_ok=True)

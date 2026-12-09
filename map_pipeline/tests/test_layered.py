@@ -91,7 +91,7 @@ class TestLayeredGround(unittest.TestCase):
         """Nothing falls through to a default unsaid: the stage logs these."""
         from collections import Counter
 
-        from src.layered import MATERIAL_NAMES, ROAD, WORD_MATERIALS, _PAVED, classify
+        from src.layered import COLLECTIONS, MATERIAL_NAMES, ROAD, WORD_MATERIALS, classify
         from src.materials import material
 
         unknown = Counter()
@@ -101,7 +101,7 @@ class TestLayeredGround(unittest.TestCase):
         self.assertEqual(got, (ROAD, "Klinkers_Grijs"))
         self.assertEqual(unknown, Counter({("wegdeel", "glas"): 1}))
         # And whatever it can say is a ground material of the table.
-        named = set(WORD_MATERIALS.values()) | {m for pair in _PAVED.values() for m in pair}
+        named = set(WORD_MATERIALS.values()) | {m for row in COLLECTIONS.values() for m in row[1:]}
         self.assertLessEqual(named, set(MATERIAL_NAMES))
         for name in MATERIAL_NAMES:
             material(name)
