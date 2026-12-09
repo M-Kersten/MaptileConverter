@@ -509,13 +509,14 @@ def run_blender_stage(
     )
 
 
-def _collision_metadata(work_dir: Path) -> dict:
-    """The collision block for metadata.json, read back from Blender's summary.
+def _blender_metadata(work_dir: Path) -> dict:
+    """The blocks of metadata.json read back from Blender's summary: what to
+    collide with, and the review spots (contract 4.3).
 
     Read back rather than rebuilt from the config, so it reports what the FBX
     actually holds. A run with `--skip-blender`, or one where the proxies were
-    off, contributes nothing and the key stays out of the metadata entirely
-    rather than appearing empty.
+    off or no spot was found, contributes nothing and the key stays out of
+    the metadata entirely rather than appearing empty.
     """
     path = work_dir / "blender_summary.json"
     if not path.is_file():
@@ -525,7 +526,11 @@ def _collision_metadata(work_dir: Path) -> dict:
     except (OSError, ValueError):
         return {}
     collision = summary.get("collision") or {}
-    return {"collision": collision} if collision.get("objects") else {}
+    spots = summary.get("review_spots") or []
+    return {
+        **({"collision": collision} if collision.get("objects") else {}),
+        **({"review_spots": spots} if spots else {}),
+    }
 
 
 def _deck_paving(surfaces) -> str | None:
@@ -1831,11 +1836,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     if want_roofs and roof_atlas.to_dict()
                     else {}
                 ),
-                # What to collide with, which is a question about the FBX and
-                # so belongs next to it rather than in work/. Read back from
-                # the Blender stage's own summary: this says what was drawn,
-                # not what was asked for.
-                **_collision_metadata(work_dir),
+                # What to collide with and where to stand, which are
+                # questions about the FBX and so belong next to it rather
+                # than in work/. Read back from the Blender stage's own
+                # summary: this says what was drawn, not what was asked for.
+                **_blender_metadata(work_dir),
             },
         )
         write_metadata(metadata, out_dir, str(config.export["metadata_name"]))

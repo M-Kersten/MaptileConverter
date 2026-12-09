@@ -16,8 +16,8 @@ X = east, Y = up, Z = north.
 The builders are the modules beside this one: `materials`, `ground`,
 `buildings`, `structures` (harbour, guardrails, werven, walls and fences,
 platforms, rails, bridges and tunnels), `trees`, `furniture`, `placed`
-(signs, traffic, landmarks), `collision` and `export`, with what they share
-in `common`. They import each other as `scene.<module>`.
+(signs, traffic, landmarks), `collision`, `export` and `review_spots`,
+with what they share in `common`. They import each other as `scene.<module>`.
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ from scene.materials import (  # noqa: E402
     write_material_list,
 )
 from scene.placed import build_landmarks, build_signs, build_traffic  # noqa: E402
+from scene.review_spots import find as find_review_spots  # noqa: E402
 from scene.structures import (  # noqa: E402
     build_barriers,
     build_guardrails,
@@ -377,6 +378,7 @@ def main() -> int:
         # this script drew: a scene.json missing its mesh_file shipped the
         # plain grid for weeks with every terrain check passing.
         "terrain": {**_terrain_summary(ground_names), **written},
+        "review_spots": find_review_spots(),
     }
     summary["layered"] = {**layered, **_layered_summary(layered)}
     (work_dir / "blender_summary.json").write_text(
