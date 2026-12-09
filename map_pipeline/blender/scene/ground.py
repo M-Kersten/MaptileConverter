@@ -86,6 +86,8 @@ def load_curb_generator():
 
 
 KERB_GROUP = "TerreinLab_Kerbs"
+# The UV map `build_mesh_object` lays.
+UV_NAME = "UVMap"
 
 
 def _kerb_group(curb):
@@ -178,7 +180,34 @@ def _kerb_group(curb):
     move = nodes.new("GeometryNodeSetPosition")
     links.new(built, move.inputs["Geometry"])
     links.new(up.outputs[0], move.inputs["Offset"])
-    links.new(move.outputs[0], sink.inputs[0])
+
+    # The walkway's own UVs on every face of the result that looks up, read
+    # off the walkway as it came in: the generator lays UVs of its own, along
+    # its kerbs, and left the walkway's paving one texel stretched over the
+    # whole footpath. Metres over each paving's size, as on the ground beside.
+    own_uv = nodes.new("GeometryNodeInputNamedAttribute")
+    own_uv.data_type = "FLOAT_VECTOR"
+    own_uv.inputs["Name"].default_value = UV_NAME
+    keep = nodes.new("GeometryNodeSampleNearestSurface")
+    keep.data_type = "FLOAT_VECTOR"
+    links.new(lay.outputs[0], keep.inputs["Mesh"])
+    links.new(own_uv.outputs["Attribute"], keep.inputs["Value"])
+    corner, _ = level(nodes.new("GeometryNodeInputPosition").outputs[0])
+    links.new(corner, keep.inputs["Sample Position"])
+    _, facing = level(nodes.new("GeometryNodeInputNormal").outputs["Normal"])
+    looks_up = nodes.new("FunctionNodeCompare")
+    looks_up.data_type = "FLOAT"
+    looks_up.operation = "GREATER_THAN"
+    links.new(facing, looks_up.inputs[0])
+    looks_up.inputs[1].default_value = 0.5
+    store = nodes.new("GeometryNodeStoreNamedAttribute")
+    store.data_type = "FLOAT2"
+    store.domain = "CORNER"
+    store.inputs["Name"].default_value = UV_NAME
+    links.new(move.outputs[0], store.inputs["Geometry"])
+    links.new(looks_up.outputs[0], store.inputs["Selection"])
+    links.new(keep.outputs["Value"], store.inputs["Value"])
+    links.new(store.outputs[0], sink.inputs[0])
     return group
 
 

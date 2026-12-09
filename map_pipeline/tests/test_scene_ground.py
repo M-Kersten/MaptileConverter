@@ -399,6 +399,54 @@ open(out, "w").write(json.dumps(result))
 """
 
 
+# A walkway kerbed as blender/scene/ kerbs it, its UVs in metres over a
+# paving's size as the ground lays them: the UVs of the result's faces that
+# look up, against where each corner stands.
+_KERB_UV_RUN = r"""
+import json
+import sys
+
+import bpy
+import numpy as np
+
+blender, out = sys.argv[-2:]
+sys.path.insert(0, blender)
+from scene import ground
+
+curb = ground.load_curb_generator()
+if curb is None:
+    open(out, "w").write(json.dumps(None))
+    raise SystemExit(0)
+tile = 1.85
+points = [(0.0, 0.0, 1.0), (6.0, 0.0, 1.2), (6.0, 4.0, 1.3), (0.0, 4.0, 1.1)]
+mesh = bpy.data.meshes.new("walk")
+mesh.from_pydata(points, [], [(0, 1, 2, 3)])
+layer = mesh.uv_layers.new(name=ground.UV_NAME)
+for loop in mesh.loops:
+    x, y, _ = points[loop.vertex_index]
+    layer.data[loop.index].uv = (x / tile, y / tile)
+obj = bpy.data.objects.new("walk", mesh)
+bpy.context.scene.collection.objects.link(obj)
+modifier = obj.modifiers.new("CurbGenerator", "NODES")
+modifier.node_group = ground._kerb_group(curb)
+ground.set_modifier_input(modifier, "Width", 0.3)
+held = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+built = held.to_mesh()
+uv = built.uv_layers[ground.UV_NAME]
+error, tops = 0.0, 0
+for polygon in built.polygons:
+    if polygon.normal.z <= 0.9:
+        continue
+    tops += 1
+    for index in polygon.loop_indices:
+        co = built.vertices[built.loops[index].vertex_index].co
+        want = np.array([co.x, co.y]) / tile
+        error = max(error, float(np.abs(np.array(uv.data[index].uv) - want).max()))
+held.to_mesh_clear()
+open(out, "w").write(json.dumps({"tops": tops, "error": error}))
+"""
+
+
 @unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
 class TestKerbsInBlender(unittest.TestCase):
     """The curb generator on walkways the layered ground hands it."""
@@ -429,6 +477,27 @@ class TestKerbsInBlender(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr[-2000:])
             return json.loads((folder / "out.json").read_text(encoding="utf-8"))
+
+    def test_the_walkway_keeps_its_paving_at_its_size_through_the_generator(self):
+        """The curb generator lays UVs of its own, along its kerbs; the
+        walkway's paving was one texel stretched over every footpath. Every
+        face of the result that looks up carries the walkway's own UVs."""
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "run.py").write_text(_KERB_UV_RUN, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(folder / "run.py"), str(REPO_ROOT / "blender"),
+                 str(folder / "out.json")],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            found = json.loads((folder / "out.json").read_text(encoding="utf-8"))
+        if found is None:
+            self.skipTest("no curb generator asset")
+        self.assertGreater(found["tops"], 0)
+        self.assertLess(found["error"], 0.01)
 
     def test_a_thin_strip_of_bare_ground_does_not_become_a_kerbed_needle(self):
         """Over Delft a needle of bare ground 5 degrees across, thinner than a
