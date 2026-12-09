@@ -380,17 +380,21 @@ def review_spots(geo, terrain, roads, buildings) -> list[dict]:
 
     xs = bbox.xmin + (c0 + 0.5) * bbox.width / cols
     ys = bbox.ymax - (r0 + 0.5) * bbox.height / rows
-    spacing = 0.3 * min(bbox.width, bbox.height)
-    while True:
-        chosen: list[int] = []
-        for i in order:
-            if all(math.hypot(xs[i] - xs[j], ys[i] - ys[j]) >= spacing for j in chosen):
-                chosen.append(int(i))
-                if len(chosen) == SPOTS:
-                    break
-        if len(chosen) == SPOTS or spacing < 10.0:
-            break
-        spacing *= 0.8
+    # Streets with buildings on both sides first, down to spots 0.2 of the
+    # area apart; then any street, down to 10 m apart.
+    side = min(bbox.width, bbox.height)
+    chosen: list[int] = []
+    for pool, closest in ((order[walls[order] == 2], 0.2 * side), (order, 10.0)):
+        spacing = 0.3 * side
+        while len(chosen) < SPOTS and spacing >= closest:
+            for i in pool:
+                if len(chosen) < SPOTS and all(
+                    math.hypot(xs[i] - xs[j], ys[i] - ys[j]) >= spacing for j in chosen
+                ):
+                    chosen.append(int(i))
+            spacing *= 0.8
+    if not chosen:
+        return []
 
     ground = np.asarray(terrain.surface(xs[chosen], ys[chosen]), dtype=np.float64)
     spots = []
