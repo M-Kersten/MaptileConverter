@@ -132,13 +132,21 @@ def check_roof_atlas(
         built = None
     if built is None:
         return
+    # The pitched roofs wear tiles; the rest of what the atlas holds, its page.
+    tiled = 0
+    data_path = work_dir / "buildings.npz"
+    if data_path.is_file():
+        with np.load(data_path) as data:
+            if "roof_material" in data.files and len(data["roof_material"]) == len(atlas.roof_page):
+                tiled = int((np.asarray(data["roof_material"])[on] >= 0).sum())
     report.add(
         "roofs_use_the_atlas",
-        int(built.get("atlas_triangles", 0)) == len(on),
+        int(built.get("atlas_triangles", 0)) == len(on) - tiled,
         f"the model has {int(built.get('atlas_triangles', 0))} roof triangles on "
-        f"{', '.join(built.get('materials') or []) or 'no roof material'} and "
-        f"{int(built.get('aerial_triangles', 0))} on the aerial, against {len(on)} "
-        f"planned on the atlas",
+        f"{', '.join(built.get('materials') or []) or 'no roof material'}, "
+        f"{int(built.get('tile_triangles', 0))} on tiles and "
+        f"{int(built.get('aerial_triangles', 0))} on the aerial, against {len(on) - tiled} "
+        f"flat ones planned on the atlas",
     )
 
 

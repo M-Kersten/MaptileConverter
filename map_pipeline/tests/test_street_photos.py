@@ -1230,37 +1230,48 @@ class ObservedStyleTests(unittest.TestCase):
         self.assertEqual(style.wall_rgb, (150, 80, 60))
         self.assertEqual(style.family, "interbellum")
 
-    def test_buildings_file_carries_per_wall_styles(self) -> None:
-        from src.buildings import save_buildings
+    def test_a_measured_wall_wears_its_own_colour_and_openings(self) -> None:
+        from src.facade_layout import FacadeLayout, Opening
+        from src.facades.openings import layout_atlas
+        from src.facades.walls import cut_walls, plan_walls
+        from src.photo_coverage import _SegmentIndex, mark_exposed
 
         buildings = BuildingSet(buildings=[box_building("a", 0, 0, 10, 8)])
+        buildings.buildings[0].build_year = 1930
         faces = wall_faces(buildings)
-        front = next(f for f in faces if np.allclose(f.normal, [0, -1]))
-        with tempfile.TemporaryDirectory() as tmp:
-            path = save_buildings(
-                buildings, Path(tmp) / "b.npz", style_index=np.array([3]),
-                facade_cfg={"tile_width_m": 4.0},
-                face_style={front.key: 9}, face_tile_width={front.key: 2.5},
-            )
-            with np.load(path) as data:
-                wall_style = data["wall_style"]
-                normals = np.cross(data["wall_tris"][:, 1] - data["wall_tris"][:, 0],
-                                   data["wall_tris"][:, 2] - data["wall_tris"][:, 0])
-                facing_south = normals[:, 1] < 0
-                self.assertTrue(np.all(wall_style[facing_south] == 9))
-                self.assertTrue(np.all(wall_style[~facing_south] == 3))
-                # 10 m front at a measured 2.5 m bay: four bays across.
-                u = data["wall_u"].reshape(-1, 3)[facing_south]
-                self.assertAlmostEqual(float(u.max() - u.min()), 4.0, places=6)
+        mark_exposed(faces, _SegmentIndex(faces))
+        i = next(k for k, f in enumerate(faces) if np.allclose(f.normal, [0, -1]))
+        front = faces[i]
+        measured = FacadeLayout(face=i, width_m=front.width_m, z_min=front.z_min, z_max=front.z_max,
+                                ground_z=0.0, eave_z=8.0, wall_rgb=(210, 190, 150),
+                                material="plaster", source="photo", quality=0.9)
+        measured.openings = [Opening("window", 2.0, 3.2, 4.0, 5.6)]
+        plan = plan_walls(buildings, faces, layouts={i: measured})
+        own = plan.face_material[tuple(front.key)]
+        self.assertEqual(own.row, "Gevel_Stuc")
+        self.assertEqual(own.tint, (208, 192, 152))
+        # The walls the photos did not read take the colours of the one they did.
+        self.assertEqual(plan.building_material[0], own)
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        normal = np.cross(mesh.tris[:, 1] - mesh.tris[:, 0], mesh.tris[:, 2] - mesh.tris[:, 0])
+        on_front = (mesh.opening >= 0) & (normal[:, 1] < 0)
+        area = 0.5 * np.linalg.norm(normal, axis=1)
+        # The front has the one window the photos measured, and nothing else.
+        self.assertAlmostEqual(float(area[on_front].sum()), 1.2 * 1.6, places=6)
 
-    def test_facade_u_runs_left_to_right_from_outside(self) -> None:
-        from src.facade_uv import fit_wall_u
+    def test_wall_u_runs_left_to_right_from_outside(self) -> None:
+        from src.facades.openings import layout_atlas
+        from src.facades.walls import WallPlan, cut_walls
+        from src.facades.materials import WallMaterial
 
         # The south wall of a box, seen from the south: west is left.
         house = box_building("a", 0, 0, 10, 8)
-        south = house.wall_tris[:2]
-        u = fit_wall_u(south, np.zeros(2, dtype=np.int32), np.array([4.0])).reshape(-1)
-        x = south.reshape(-1, 3)[:, 0]
+        house.wall_tris = house.wall_tris[:2]
+        buildings = BuildingSet(buildings=[house])
+        plan = WallPlan(building_material=[WallMaterial("Gevel_Baksteen_Rood", None)])
+        mesh = cut_walls(buildings, plan, layout_atlas())
+        x = mesh.tris.reshape(-1, 3)[:, 0]
+        u = mesh.uv.reshape(-1, 2)[:, 0]
         self.assertGreater(np.corrcoef(x, u)[0, 1], 0.99)
 
 

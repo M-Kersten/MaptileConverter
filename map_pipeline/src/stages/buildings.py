@@ -2,15 +2,15 @@
 walls and roofs wear.
 
 The BAG's building function, the buildings from 3DBAG with their passages,
-landmarks, doors and solar panels, the roofs' own photo, the walls the street
-photos reached, the walls drawn for themselves, and the facade textures.
-`pipeline.py` calls each function as its stage comes up, with the run
-(`src/stages/__init__.py` says how they share it).
+landmarks, doors and solar panels, the roofs' own photo and its colours, the
+walls the street photos reached, and the walls and roofs on table materials
+(`src/facades/`). `pipeline.py` calls each function as its stage comes up,
+with the run (`src/stages/__init__.py` says how they share it).
 
 Set on the run here, for the stages after these and the checks: `usage`,
-`buildings`, `landmarks`, `roof_atlas`, `observed_plan` and `photo_textures`
-(the walls that wear a page of their own: photographed or drawn). The rest
-is what these stages hand each other.
+`buildings`, `landmarks`, `roof_atlas`, `observed_plan`, `photo_textures`
+(the walls that wear their photos) and `facades` (what the walls and roofs
+wear). The rest is what these stages hand each other.
 """
 
 from __future__ import annotations
@@ -18,11 +18,14 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import numpy as np
+
 from ..bgt import fetch_current as bgt_fetch
 from ..buildings import build_buildings
 from ..config import PipelineConfig
 from ..doors import door_meshes
-from ..facade import GROUND_STYLES, LookPlan, generate_facade_textures
+from ..facade import STYLES
+from ..facades.openings import CELLS
 from ..landmarks import fetch_landmarks, landmark_meshes, save_landmarks
 from ..passages import fetch_passage_areas
 from ..roofs import RoofAtlas, build_roof_atlas
@@ -31,6 +34,9 @@ from ..usage import UsageSet, fetch_usage
 from .structures import concrete_texture
 
 LOG = logging.getLogger(__name__)
+
+# The painted openings, until they are geometry (`facades.openings`).
+OPENINGS_MATERIAL = "M_facade_openings"
 
 
 def start(run) -> None:
@@ -43,8 +49,8 @@ def start(run) -> None:
     run.observed_plan = None
     run.photo_textures = None
     run.passage_texture = None
-    run.facade_paths = []
-    run.ground_variants = 0
+    run.roof_colours = []
+    run.facades = None
 
 
 # ---------------------------------------------------------------------------
@@ -89,14 +95,7 @@ def from_3dbag(run) -> None:
         work_dir,
         buildings_cfg=config.buildings,
         terrain_sampler=terrain.sample,
-        facade_variants=int(config.facade["variants"]),
-        ground_floor_height_m=(
-            float(config.facade["ground_floor_height_m"])
-            if config.facade["ground_floor"]
-            else None
-        ),
         usage=usage if len(usage) else None,
-        facade_cfg=config.facade,
         passage_areas=passage_areas,
         # Churches, towers and rijksmonumenten, from TOP10NL and the
         # monument register; a failure costs only the improvement.
@@ -118,37 +117,52 @@ def from_3dbag(run) -> None:
 
 
 def roof_textures(run) -> None:
-    """The roof textures stage: the roofs' own photo. Sets `roof_atlas`."""
+    """The roof textures stage: the roofs' own photo, and the colour of each
+    building's pitched roof in it. Sets `roof_atlas` and `roof_colours`."""
     config, work_dir, aerial, buildings = run.config, run.work_dir, run.aerial, run.buildings
+    roofs = [b.roof_tris for b in buildings.buildings]
     # Only where the roofs are, finer than the ground.
     run.roof_atlas = build_roof_atlas(
         config.bbox,
         work_dir,
-        roofs=[b.roof_tris for b in buildings.buildings],
+        roofs=roofs,
         buildings_cfg=config.buildings,
         aerial_cfg=config.aerial,
         ground_m_per_px=aerial.resolution_m,
         layer_name=aerial.layer_name,
     )
+    run.roof_colours = run.roof_atlas.colours or aerial_roof_colours(roofs, aerial.path)
+
+
+def aerial_roof_colours(roofs, path) -> list:
+    """The pitched roofs' colours from the aerial, for a run whose roofs have
+    no photo of their own; empty when it cannot be read."""
+    from PIL import Image
+
+    from ..facades.roofs import image_colours
+
+    try:
+        world = [float(v) for v in Path(path).with_suffix(".pgw").read_text().split()[:6]]
+        with Image.open(path) as image:
+            pixels = np.asarray(image.convert("RGB"))
+    except (OSError, ValueError, TypeError):
+        return []
+    return image_colours(roofs, pixels, world)
 
 
 def apply_street_photos(
     buildings, street_photos, config: PipelineConfig, work_dir: Path, out_dir: Path,
     *, terrain=None, trees=None, surfaces=None,
 ):
-    """Draw the buildings the photos reached from what the photos gave.
-
-    The buildings file was written before any photo was looked at, so it is
-    written again, once, with everything: the storeys the photos counted,
-    the bay widths they measured, each read wall pointed at its observed
-    style, and the walls that wear their photos pointed at the atlas.
+    """What the photos gave the buildings: the storeys they counted, and the
+    walls that wear their photos (`photos.textures`). The layouts and
+    colours they measured are read by the walls (`facade_textures`).
     Returns ``(observed plan or None, photo textures)``.
     """
-    from ..buildings import assign_facade_slots, save_buildings
     from ..facade_observed import apply_floors, plan_observed
     from ..street_photos import bake_photo_textures
 
-    variants = int(config.facade["variants"])
+    variants = len(STYLES)
     faces = street_photos.coverage.faces if street_photos.coverage else []
     observed = None
     changed = 0
@@ -161,59 +175,22 @@ def apply_street_photos(
             face_keys={i: face.key for i, face in enumerate(faces)},
         )
         changed = apply_floors(buildings, observed)
-
+        LOG.info(
+            "facades from photos: %d buildings measured, %d storey counts changed",
+            len(street_photos.facades), changed,
+        )
     textures = bake_photo_textures(
         street_photos, buildings, work_dir, out_dir,
         photos_cfg=config.photos, terrain=terrain, trees=trees, surfaces=surfaces,
         observed=observed, n_variants=variants,
     )
-    if config.facade.get("drawn_walls", True):
-        # Every exposed wall drawn for itself, as the photos measured it where
-        # they read it well; a photo texture, where asked for, keeps its wall.
-        from ..wall_atlas import combine, draw_walls
-
-        drawn = draw_walls(
-            buildings, faces, work_dir, out_dir, facade_cfg=config.facade,
-            layouts=street_photos.layouts, facades=street_photos.facades,
-            skip_keys=textures.placements.keys(),
-        )
-        textures = combine(textures, drawn)
-    if observed is None and not len(textures):
-        return None, textures
-
-    style_index, plan = assign_facade_slots(buildings, variants, config.facade)
-    # The era allocation must not move: the facade stage generates exactly
-    # the looks the buildings were first numbered against.
-    if buildings.facade_looks and tuple(plan.per_era) != tuple(buildings.facade_looks):
-        plan = LookPlan(buildings.facade_looks)
-    face_style = {}
-    if observed is not None:
-        for index, look in observed.look_of.items():
-            style_index[index] = plan.total_slots + look
-        face_style = {key: plan.total_slots + look for key, look in observed.face_look.items()}
-    save_buildings(
-        buildings,
-        work_dir / "buildings.npz",
-        style_index=style_index,
-        facade_cfg=config.facade,
-        face_style=face_style,
-        face_tile_width=observed.face_tile_m if observed is not None else None,
-        photo_textures=textures,
-    )
-    if observed is not None:
-        LOG.info(
-            "facades from photos: %d walls of %d buildings drawn from %d measured "
-            "styles, %d with measured bays, %d storey counts changed",
-            len(observed.face_look), len(observed.look_of), len(observed.styles),
-            len(observed.face_tile_m), changed,
-        )
     return observed, textures
 
 
 def photo_walls(run) -> None:
     """In the street photos stage, once the photos are read: the buildings
-    they reached, drawn from what they gave (`apply_street_photos`). Sets
-    `observed_plan` and `photo_textures`."""
+    they reached (`apply_street_photos`). Sets `observed_plan` and
+    `photo_textures`."""
     trees = run.trees
     run.observed_plan, run.photo_textures = apply_street_photos(
         run.buildings, run.street_photos, run.config, run.work_dir, run.out_dir,
@@ -221,68 +198,82 @@ def photo_walls(run) -> None:
     )
 
 
-def draw_walls_without_photos(buildings, config: PipelineConfig, work_dir: Path, out_dir: Path):
-    """The drawn walls for a run without street photos: every exposed wall
-    laid out from the registers. Rewrites the buildings file to wear them.
-    Returns the texture set, empty when there is nothing to draw."""
-    from ..buildings import assign_facade_slots, save_buildings
-    from ..photo_coverage import _SegmentIndex, mark_exposed, wall_faces
-    from ..photo_textures import PhotoTextureSet
-    from ..wall_atlas import draw_walls
-
-    if not config.facade.get("drawn_walls", True):
-        return PhotoTextureSet()
-    faces = wall_faces(buildings)
-    mark_exposed(faces, _SegmentIndex(faces))
-    textures = draw_walls(buildings, faces, work_dir, out_dir, facade_cfg=config.facade)
-    if not len(textures):
-        return textures
-    variants = int(config.facade["variants"])
-    style_index, plan = assign_facade_slots(buildings, variants, config.facade)
-    if buildings.facade_looks and tuple(plan.per_era) != tuple(buildings.facade_looks):
-        plan = LookPlan(buildings.facade_looks)
-    save_buildings(
-        buildings, work_dir / "buildings.npz", style_index=style_index,
-        facade_cfg=config.facade, photo_textures=textures,
-    )
-    return textures
-
-
 def drawn_walls(run) -> None:
     """Between the stages that read the area and the facade textures: the
-    walls drawn from the registers where no street photo came (sets
-    `photo_textures`), and the concrete the passages are lined in."""
-    if run.photo_textures is None:
-        # No street photos: the walls are still drawn, from the registers.
-        run.photo_textures = draw_walls_without_photos(
-            run.buildings, run.config, run.work_dir, run.out_dir
-        )
-
+    concrete the passages under buildings are lined in."""
     # The passages cut under buildings are lined in the bridges' and the
     # tunnels' concrete, which a run without any has not made yet.
     if any(len(b.passage_tris) for b in run.buildings.buildings):
         run.passage_texture = concrete_texture(run)
 
 
+def wall_faces_of(run):
+    """The wall faces, exposure marked: the street photos' when they ran,
+    else made here; and the layouts and readings the photos measured."""
+    from ..photo_coverage import _SegmentIndex, mark_exposed, wall_faces
+
+    photos = getattr(run, "street_photos", None)
+    if photos is not None and photos.coverage is not None:
+        return photos.coverage.faces, dict(photos.layouts or {}), dict(photos.facades or {})
+    faces = wall_faces(run.buildings)
+    mark_exposed(faces, _SegmentIndex(faces))
+    return faces, {}, {}
+
+
 def facade_textures(run) -> None:
-    """The facade textures stage, its part for the walls: one texture per
-    era and look, and the ground storeys'."""
-    config, work_dir, usage, buildings = run.config, run.work_dir, run.usage, run.buildings
-    observed_plan = run.observed_plan
-    facade_cfg = dict(config.facade)
-    facade_cfg["ground_by_function"] = bool(len(usage))
-    # The look allocation the buildings were numbered against. Generating
-    # a different set here would put the wrong wall on every building
-    # after the first era whose count changed.
-    plan = (
-        LookPlan(buildings.facade_looks) if buildings.facade_looks else None
+    """The facade textures stage: every wall cut along its openings on its
+    table material, every pitched roof on its tiles, their texture sets and
+    the painted openings, and the buildings file Blender reads. Sets
+    `facades`."""
+    from ..buildings import save_buildings
+    from ..facades.openings import layout_atlas, write_atlas
+    from ..facades.roofs import plan_roofs
+    from ..facades.sets import write_sets
+    from ..facades.walls import cut_walls, plan_walls
+
+    config, work_dir, buildings = run.config, run.work_dir, run.buildings
+    origin = (float(config.geo.origin_x), float(config.geo.origin_y))
+    faces, layouts, readings = wall_faces_of(run)
+    textures = run.photo_textures
+    plan = plan_walls(
+        buildings, faces, layouts=layouts, facades=readings,
+        min_quality=float(config.facade.get("drawn_min_quality", 0.5)),
+        skip_keys=textures.placements.keys() if textures is not None else (),
     )
-    run.facade_paths = generate_facade_textures(
-        work_dir, facade_cfg=facade_cfg, plan=plan,
-        observed=observed_plan.styles if observed_plan else None,
+    atlas = layout_atlas()
+    walls = cut_walls(buildings, plan, atlas, origin=origin)
+    roof_rows, roof_material, roof_uv, roof_stats = plan_roofs(
+        buildings, run.roof_colours, origin=origin)
+    entries = write_sets(
+        work_dir, walls.materials, roof_rows,
+        size_px=int(config.facade.get("texture_px", 512)),
+        photo=bool(config.facade.get("photo_textures", True)),
     )
-    run.ground_variants = (
-        (len(GROUND_STYLES) if len(usage) else 1) if config.facade["ground_floor"] else 0
+    openings = write_atlas(atlas, work_dir)
+    save_buildings(
+        buildings, work_dir / "buildings.npz", walls=walls,
+        roofs=(roof_material, roof_uv), photo_textures=textures,
+    )
+    n_walls = len(walls.materials)
+    run.facades = {
+        "walls": entries[:n_walls],
+        "roofs": entries[n_walls:],
+        "openings": {"name": OPENINGS_MATERIAL, **openings},
+        "stats": {
+            "walls": dict(plan.counts),
+            "wall_m2": {k: round(v, 1) for k, v in sorted(walls.area_m2.items())},
+            "wall_triangles": int(len(walls.tris)),
+            "openings_painted": {
+                "_".join(map(str, (CELLS[i][0], *CELLS[i][1]))): n
+                for i, n in sorted(atlas.used.items())
+            },
+            "roofs": roof_stats,
+        },
+    }
+    LOG.info(
+        "walls on %d materials, %d triangles (%d opening cells); pitched roofs on %s",
+        n_walls, len(walls.tris), int((walls.opening >= 0).sum()),
+        ", ".join(f"{k} {v['roofs']}" for k, v in roof_stats.items() if k != "photo") or "none",
     )
 
 
@@ -300,13 +291,12 @@ def scene(run) -> dict:
     """The buildings' blocks of scene.json. The pipeline puts `buildings`,
     `roofs` and `facade` where Blender has always found them, and the rest
     (the landmarks) after the street detail."""
-    facade_cfg = run.config.facade
-    facade_paths, ground_variants = run.facade_paths, run.ground_variants
     passage_texture, landmark_file = run.passage_texture, run.landmark_file
     roof_atlas = run.roof_atlas if run.roof_atlas.ok else None
     textures = run.photo_textures
     photo_textures = textures.pages if textures is not None else None
     photo_normals = textures.normal_pages if textures is not None else None
+    facades = run.facades or {}
     return {
         "buildings": {
             "file": "buildings.npz",
@@ -328,15 +318,11 @@ def scene(run) -> dict:
             else {}
         ),
         "facade": {
-            "files": [colour.name for colour, _ in facade_paths],
-            "normal_files": [
-                normal.name if normal else None for _, normal in facade_paths
-            ],
-            "tile_width_m": float(facade_cfg["tile_width_m"]),
-            "floor_height_m": float(facade_cfg["floor_height_m"]),
-            "variants": len(facade_paths),
-            "ground_floor": bool(facade_cfg.get("ground_floor", False)),
-            "ground_variants": int(ground_variants),
+            # The walls' and the pitched roofs' table materials, in the order
+            # buildings.npz numbers them, and the painted openings.
+            "walls": list(facades.get("walls") or []),
+            "roof_tiles": list(facades.get("roofs") or []),
+            "openings": dict(facades.get("openings") or {}),
             # Atlas pages of walls that wear their own street photos, read by
             # the buildings' per-triangle photo page and UVs.
             "photo_files": [path.name for path in (photo_textures or [])],
@@ -344,13 +330,6 @@ def scene(run) -> dict:
             "photo_normal_files": [
                 path.name if path else "" for path in (photo_normals or [None] * len(photo_textures or []))
             ],
-            "ground_floor_height_m": float(
-                facade_cfg.get("ground_floor_height_m", 3.6)
-            ),
-            "monumental_tile_m": float(facade_cfg.get("monumental_tile_m", 7.0)),
-            "monumental_bay_m": float(facade_cfg.get("monumental_bay_m", 9.0)),
-            "industrial_tile_m": float(facade_cfg.get("industrial_tile_m", 9.0)),
-            "industrial_bay_m": float(facade_cfg.get("industrial_bay_m", 6.0)),
         },
         # Windmill sails, wind turbines, doors and solar panels, as triangles.
         "landmarks": {"file": landmark_file.name} if landmark_file is not None else {},
@@ -367,10 +346,10 @@ def metadata(run) -> dict:
     the materials are for.
     """
     config, buildings, usage = run.config, run.buildings, run.usage
-    roof_atlas, photo_textures = run.roof_atlas, run.photo_textures
-    facade_cfg = config.facade
+    roof_atlas = run.roof_atlas
     lod = str(config.buildings["lod"])
     roof_files = roof_atlas.files if roof_atlas.ok else None
+    facades = run.facades or {}
     return {
         "buildings": {
             **buildings.stats(),
@@ -381,43 +360,38 @@ def metadata(run) -> dict:
             "M_aerial": (
                 "aerial ortho, top-down planar UV; used on the terrain"
                 if roof_files
-                else "aerial ortho, top-down planar UV; used on terrain and roofs"
+                else "aerial ortho, top-down planar UV; used on the terrain and flat roofs"
             ),
             **(
                 {
                     roof_material_name(i, len(roof_files)): (
                         f"roof atlas {name}: the ortho over each roof at a finer "
                         "resolution than the ground, one rectangle per building "
-                        "or terrace, top-down UV into it"
+                        "or terrace, top-down UV into it; worn by the flat roofs"
                     )
                     for i, name in enumerate(roof_files)
                 }
                 if roof_files
                 else {}
             ),
-            "M_facade": (
-                "generated facade, UV in metres: "
-                f"{facade_cfg['tile_width_m']} m per tile across, "
-                f"one storey up (nominal {facade_cfg['floor_height_m']} m)"
+            "walls": (
+                "Gevel_* rows of the material table, tinted to the wall's colour "
+                "(<row>_<rrggbb>), UV in metres along the wall and up over the "
+                "photograph's size"
             ),
-            **(
-                {
-                    "M_facade_ground": (
-                        "ground storey, one tile over "
-                        f"{facade_cfg['ground_floor_height_m']} m"
-                    )
-                }
-                if facade_cfg.get("ground_floor")
-                else {}
+            "pitched roofs": (
+                "Dak_* rows, chosen by the colour of the roof photo, UV in metres "
+                "along the eaves and up the slope over the photograph's size"
+            ),
+            OPENINGS_MATERIAL: (
+                "painted windows, doors and shop fronts, one atlas cell stretched "
+                "over each opening cut out of the wall"
             ),
         },
         "landmarks": dict(getattr(buildings, "landmark_stats", {}) or {}),
         "building_function": usage.stats(),
-        # Every wall drawn for itself, and from what.
-        **(
-            {"drawn_walls": dict(photo_textures.drawn)}
-            if photo_textures is not None and getattr(photo_textures, "drawn", None) else {}
-        ),
+        # What the walls and the roofs wear, and how much of each.
+        **({"facades": dict(facades["stats"])} if facades.get("stats") else {}),
         # The roofs' own photo: what was asked, what the budget
         # allowed, and what fetching it cost. Absent when off.
         **(
@@ -447,10 +421,10 @@ def credits(run) -> set[str]:
 
 
 __all__ = [
+    "aerial_roof_colours",
     "apply_street_photos",
     "building_function",
     "credits",
-    "draw_walls_without_photos",
     "drawn_walls",
     "facade_textures",
     "from_3dbag",
@@ -460,4 +434,5 @@ __all__ = [
     "roof_textures",
     "scene",
     "start",
+    "wall_faces_of",
 ]

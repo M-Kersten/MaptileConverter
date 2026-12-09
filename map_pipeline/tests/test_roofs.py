@@ -335,11 +335,11 @@ class TestRoofAtlas(unittest.TestCase):
                 "origin_rd": [1100.0, 2100.0],
                 "ground_z_offset_nap": 0.0,
                 "aerial": {"bbox_local": [-100.0, -100.0, 100.0, 100.0]},
-                "facade": {"floor_height_m": 3.0, "ground_floor_height_m": 3.6},
+                "facade": {},
             }
             report = {}
             namespace["build_buildings"](
-                scene, folder, ["F"], "A", None, roof_materials=["R"], report=report
+                scene, folder, ["F"], "A", roof_materials=["R"], report=report
             )
             on_roof = []
             for call in calls:
@@ -359,7 +359,7 @@ class TestRoofAtlas(unittest.TestCase):
             calls.clear()
             report = {}
             namespace["build_buildings"](
-                scene, folder, ["F"], "A", None, roof_materials=["R"], report=report
+                scene, folder, ["F"], "A", roof_materials=["R"], report=report
             )
             self.assertEqual(report["atlas_triangles"], 0)
             self.assertFalse(any("R" in call["materials"] for call in calls))

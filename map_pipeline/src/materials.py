@@ -170,20 +170,22 @@ ROWS: tuple[Material, ...] = (
     _paint("M_kit_grey", srgb(120, 124, 126)),
     _paint("M_kit_orange", srgb(238, 112, 22)),
 
-    # ---- Walls (package B). The photographs the painted era tiles are drawn
-    # from (`src/textures.py`, `src/facade_layout.py`), and the six bricks,
-    # render, panels, cladding and stone the walls will wear. Flat colours
-    # and roughness are the photographs' means; a neutral row's colour is a
+    # ---- Walls (package B, `src/facades/materials.py`): the bricks of each
+    # era, render, panels, cladding, stone and boarding. Flat colours and
+    # roughness are the photographs' means; a neutral row's colour is a
     # typical one for the material.
     _row("Gevel_Baksteen_Historisch", (0.228, 0.133, 0.088), 0.94, "medieval_red_brick", 2.0),
     _row("Gevel_Baksteen_Groot", (0.409, 0.194, 0.105), 0.98, "large_red_bricks", 2.0),
     _row("Gevel_Baksteen_Modern", (0.434, 0.193, 0.101), 0.79, "brick_wall_006", 3.0),
     _row("Gevel_Baksteen_Rood", (0.358, 0.235, 0.167), 0.93, "brick_wall_09", 2.01),
-    _row("Gevel_Baksteen_Roodbruin", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 3.0),
+    # Measured from the photograph: 13.5 courses, 7.4 cm each. The catalogue
+    # gives 3 m, which would lay a course 22 cm high.
+    _row("Gevel_Baksteen_Roodbruin", (0.14, 0.077, 0.051), 0.91, "brick_wall_001", 1.0),
     _row("Gevel_Baksteen_Paars", (0.068, 0.041, 0.031), 0.79, "brick_wall_10", 1.9),
     _row("Gevel_Baksteen_Geel", (0.283, 0.143, 0.053), 0.94, "brick_wall_12", 1.9),
     # Pale grey-beige: the modern brick of the 1990s and after.
-    _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 4.0),
+    # Measured: 16 courses of 6.6 cm; the catalogue's 4 m would make them 25 cm.
+    _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 1.05),
     _row("Gevel_Baksteen_Oranje", (0.337, 0.183, 0.087), 0.69, "brick_wall_07", 1.7),
     _row("Gevel_Stuc", srgb(228, 224, 214), 0.91, "white_plaster_02", 1.0, neutral=True),
     _row("Gevel_Stuc_Geverfd", (0.407, 0.366, 0.351), 0.92, "painted_plaster_wall", 2.0),
@@ -196,6 +198,9 @@ ROWS: tuple[Material, ...] = (
     _row("Gevel_Staalplaat", srgb(150, 156, 158), 0.45, "box_profile_metal_sheet", 2.0,
          neutral=True),
     _row("Gevel_Natuursteen", (0.563, 0.378, 0.217), 0.88, "sandstone_blocks_04", 3.0),
+    # Weatherboarding: the garden shed, the stable. The kit's wood photograph,
+    # its boards level along the wall.
+    _row("Gevel_Hout", srgb(124, 92, 58), 0.8, "weathered_brown_planks", 1.8, smoothness=0.2),
 
     # ---- Pitched roofs (package B).
     _row("Dak_Pannen_Rood", (0.311, 0.086, 0.027), 0.92, "clay_roof_tiles_02", 2.5),
@@ -286,9 +291,7 @@ ATLASES: dict[str, str] = {
     "M_traffic_symbols": "road symbols are artwork, cut out",
     "M_rail": "ballast with the sleepers drawn in, and rail steel: 63,000 sleepers cost nothing",
     "M_tree": "stand-in crowns and trunks: Unity places the owner's trees",
-    "M_facade": "the painted era tile: package B builds walls from rows and removes it",
-    "M_facade_*": "the painted era tiles: package B builds walls from rows and removes them",
-    "M_drawn_wall_*": "walls drawn for themselves: package B removes them with the era tiles",
+    "M_facade_openings": "painted windows, doors and shop fronts: package B makes them geometry",
 }
 
 

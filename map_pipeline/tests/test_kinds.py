@@ -261,61 +261,8 @@ class TestBuildingKinds(unittest.TestCase):
         school.kind = "school"
         self.assertEqual(classify_archetype(school), ARCH_SCHOOL)
 
-    def test_the_ground_floor_follows_what_is_inside(self):
-        from src.buildings import ground_style_for
-        from src.facade import (
-            GROUND_DOORS, GROUND_HOME, GROUND_HORECA, GROUND_LOBBY, GROUND_RETAIL, GROUND_STYLES,
-        )
-
-        building = self._building("b", 0, 0, 10, 10)
-        building.function = 1
-        self.assertEqual(ground_style_for(building), GROUND_RETAIL)
-        building.ground_kind = "horeca"
-        self.assertEqual(ground_style_for(building), GROUND_HORECA)
-        building.ground_kind = "hotel"
-        self.assertEqual(ground_style_for(building), GROUND_LOBBY)
-        building.ground_kind, building.kind = "", "fire_station"
-        self.assertEqual(ground_style_for(building), GROUND_DOORS)
-        building.kind, building.function = "", 0
-        self.assertEqual(ground_style_for(building), GROUND_HOME)
-        self.assertEqual(GROUND_STYLES[GROUND_DOORS].door, "roller")
-
-    def test_a_church_wall_is_laid_out_in_bays_and_a_school_in_storeys(self):
-        from src.buildings import ARCH_CHURCH, ARCH_HOUSE, ARCH_SCHOOL, bay_height_for
-        from src.facade import EXTRA_STYLES
-
-        building = self._building("b", 0, 0, 10, 10)
-        building.archetype = ARCH_CHURCH
-        self.assertEqual(bay_height_for(building, {}), EXTRA_STYLES["church"].tile_height_m)
-        building.archetype = ARCH_SCHOOL
-        self.assertEqual(bay_height_for(building, {}), 0.0)
-        building.archetype = ARCH_HOUSE
-        self.assertEqual(bay_height_for(building, {}), 0.0)
-
-    def test_the_new_walls_are_drawn(self):
-        """Read off the relief, where glass is set back from the wall. Row 0
-        of a tile is the foot of the wall, as for every style."""
-        from src.facade import EXTRA_STYLES, RELIEF_WALL, render_facade_layers
-
-        def openings(name):
-            relief = render_facade_layers(EXTRA_STYLES[name], 128, seed=3)[1]
-            return relief < RELIEF_WALL - 0.05, relief > RELIEF_WALL + 0.05
-
-        glass, raised = openings("closed")
-        self.assertLess(float(glass.mean()) + float(raised.mean()), 0.01, "a closed wall has nothing in it")
-        glass, _ = openings("glasshouse")
-        self.assertGreater(float(glass.mean()), 0.6, "a greenhouse is mostly glass")
-        glass, raised = openings("church")
-        self.assertGreater(float(raised.mean()), 0.05, "no buttresses")
-        rows = np.where(glass.any(axis=1))[0]
-        sill, head = int(rows.min()), int(rows.max())
-        self.assertGreater(head - sill, 64, "a lancet is tall")
-        # Pointed: narrower near its head than half way up.
-        self.assertLess(int(glass[head - 2].sum()), int(glass[(sill + head) // 2].sum()) // 2)
-
     def test_a_canopy_is_a_roof_on_posts(self):
         from src.buildings import CANOPY_FASCIA_M, open_canopy
-        from src.facade_uv import fit_wall_u
 
         canopy = self._box_building("canopy", 0, 0, 20, 12, 5.0)
         canopy.kind = "fuel_canopy"
@@ -331,8 +278,6 @@ class TestBuildingKinds(unittest.TestCase):
         flat = walls[(np.abs(walls[:, :, 2] - cut) < 1e-6).all(axis=1)]
         normals = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
         self.assertTrue(len(flat) and (normals[:, 2] < 0).all())
-        u = fit_wall_u(walls, np.zeros(len(walls), dtype=int), np.array([4.0]))
-        self.assertTrue(np.isfinite(u).all())
 
     def test_a_shed_gets_one_door_facing_the_road(self):
         from src.buildings import ARCH_OUTBUILDING, BuildingSet

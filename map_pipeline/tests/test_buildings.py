@@ -230,55 +230,29 @@ class TestArchetypes(unittest.TestCase):
         )
         self.assertEqual(classify_archetype(block), ARCH_APARTMENT)
 
-    def test_the_special_archetypes_get_their_own_style_slots(self):
-        from src.facade import ARCHETYPE_STYLE, SPECIAL_ORDER, style_for_archetype, wall_styles
-
-        self.assertIsNone(style_for_archetype(0, 5))  # house: era decides
-        self.assertEqual(style_for_archetype(5, 5), 5)  # monumental
-        self.assertEqual(style_for_archetype(4, 5), 6)  # industrial
-
-        styles = wall_styles(5)
-        self.assertEqual(len(styles), 5 + len(SPECIAL_ORDER))
-        self.assertEqual(styles[5].name, "monumental")
-        self.assertEqual(styles[6].name, "industrial")
-        # Every archetype with a wall of its own finds that wall.
-        for archetype, name in ARCHETYPE_STYLE.items():
-            self.assertEqual(styles[style_for_archetype(archetype, 5)].name, name)
-
-    def test_slots_stay_put_when_the_era_count_changes(self):
-        """Blender addresses these by index, so they cannot shift about."""
-        from src.facade import style_for_archetype, wall_styles
-
-        for variants in (1, 3, 5):
-            styles = wall_styles(variants)
-            self.assertEqual(
-                styles[style_for_archetype(5, variants)].name, "monumental"
-            )
-            self.assertEqual(
-                styles[style_for_archetype(4, variants)].name, "industrial"
-            )
-
-    def test_a_church_keeps_its_wall_whole(self):
-        """A cathedral has no shopfront to split off."""
+    def test_a_wind_turbine_is_not_a_block_of_flats(self):
+        """Hazeldonk's turbine (pand 0879100000024198): 15.7 m2 of footprint,
+        136 m tall, no storey count, no units. With no storeys and that height
+        it was a 45-storey apartment block; a mast, a chimney or a turbine is
+        closed, so its walls get no windows."""
         from src.buildings import (
-            ARCH_HOUSE,
-            ARCH_MONUMENTAL,
-            BuildingSet,
-            apply_ground_floor_split,
+            ARCH_APARTMENT, ARCH_CLOSED, ARCH_MONUMENTAL, classify_archetype, is_slender,
         )
 
-        wall = np.array([[[0, 0, 0], [6, 0, 0], [0, 0, 20]]], dtype=float)
-        church = self._building(
-            wall_tris=wall.copy(), roof_max_nap=20.0, wall_top_nap=20.0
+        turbine = self._building(
+            identifier="NL.IMBAG.Pand.0879100000024198", ground_z_nap=8.56,
+            roof_max_nap=144.48, wall_top_nap=144.0, build_year=2023,
+            storeys_known=False, footprint_m2=15.68, floors=1,
         )
-        church.archetype = ARCH_MONUMENTAL
-        house = self._building(
-            wall_tris=wall.copy(), roof_max_nap=20.0, wall_top_nap=20.0
-        )
-        house.archetype = ARCH_HOUSE
-
-        apply_ground_floor_split(BuildingSet([church, house], lod="2.2"), 3.6)
-
-        self.assertEqual(len(church.ground_wall_tris), 0)
-        self.assertEqual(len(church.wall_tris), 1)
-        self.assertGreater(len(house.ground_wall_tris), 0)
+        self.assertTrue(is_slender(turbine))
+        self.assertEqual(classify_archetype(turbine), ARCH_CLOSED)
+        # A slim tower of flats is not one: 15 by 15 metres, 60 high.
+        tower = self._building(roof_max_nap=60.0, wall_top_nap=60.0, build_year=2005,
+                               footprint_m2=225.0, floors=20, function=0)
+        self.assertFalse(is_slender(tower))
+        self.assertEqual(classify_archetype(tower), ARCH_APARTMENT)
+        # A slender tower from 1450 is a church's, with its windows.
+        bell = self._building(roof_max_nap=78.0, wall_top_nap=70.0, build_year=1450,
+                              storeys_known=False, footprint_m2=80.0)
+        self.assertTrue(is_slender(bell))
+        self.assertEqual(classify_archetype(bell), ARCH_MONUMENTAL)

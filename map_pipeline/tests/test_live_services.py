@@ -12,6 +12,10 @@ import numpy as np
 from src.geo import BBox
 from tests.helpers import RUN_NETWORK
 
+# Photographs whose catalogue size is not what they show, and the size their
+# courses measure (src/materials.py says how).
+MEASURED_SIZE_M = {"brick_wall_001": 1.0, "brick_wall_003": 1.05}
+
 
 @unittest.skipUnless(RUN_NETWORK, "network tests disabled with TERREINLAB_OFFLINE")
 class TestLiveServices(unittest.TestCase):
@@ -97,5 +101,9 @@ class TestLiveServices(unittest.TestCase):
                 continue
             with self.subTest(material=row.name, texture=row.texture):
                 self.assertIn(row.texture, catalogue)
+                if row.texture in MEASURED_SIZE_M:
+                    # The catalogue's size is not the photograph's: measured.
+                    self.assertEqual(row.size_m, MEASURED_SIZE_M[row.texture])
+                    continue
                 width_mm = float(catalogue[row.texture]["dimensions"][0])
                 self.assertAlmostEqual(row.size_m, width_mm / 1000.0, delta=0.01 * row.size_m)

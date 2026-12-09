@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .facade import MAX_LOOKS_PER_ERA
 from .geo import BBox, GeoContext, parse_bbox, validate_bbox
 
 LOG = logging.getLogger(__name__)
@@ -209,63 +208,15 @@ DEFAULTS: dict[str, Any] = {
         # Churches, towers and rijksmonumenten from TOP10NL and the monument
         # register, so a church gets a church's wall whatever its storeys.
         "landmarks": True,
-        # One storey per texture tile vertically, so windows line up per floor
-        # whatever the building height.
-        "floor_height_m": 3.0,
-        "tile_width_m": 4.0,
+        # Pixels a side of the walls' and the pitched roofs' texture sets
+        # (src/facades/sets.py), one per row of the material table they wear.
         "texture_px": 512,
-        # One style per era. 3DBAG supplies a construction year on effectively
-        # every building, and era predicts a facade far better than height.
-        # Set to 1 for a single wall material.
-        "variants": 5,
-        # The most looks any one era may get. Looks are handed out per era in
-        # proportion to how many buildings that era actually holds, so this is
-        # a ceiling rather than a count: an area with sixteen pre-1920 houses
-        # spends one texture on them however high this goes. Measured over
-        # Bronbeek -- 1322 buildings, 73% of them interbellum -- a flat 12
-        # would cost 62 wall textures where the allocation costs 20.
-        # 1 switches the whole thing off and gives one wall per era.
-        "looks_per_era": 12,
-        # How many buildings of one era should share a texture. The lever that
-        # actually decides how repetitive a street looks; lower buys variety
-        # with textures. At Bronbeek 80 puts 81 houses on the busiest wall,
-        # against 967 before any of this.
-        "buildings_per_look": 80,
-        "seed": 20240501,
-        # A normal map gives the windows and storey bands real relief under a
-        # moving light. It costs one extra texture and exports through FBX.
-        "normal_map": True,
-        "relief_depth": 0.035,
-        # A distinct ground storey is what stops a facade reading as a
-        # repeating grid. Walls are cut at this height to carry it.
-        "ground_floor": True,
-        "ground_floor_height_m": 3.6,
-        # Buildings without ordinary storeys get their own spacing. A church
-        # bay and a warehouse bay are both much larger than a domestic one.
-        "monumental_tile_m": 7.0,
-        "monumental_bay_m": 9.0,
-        "industrial_tile_m": 9.0,
-        "industrial_bay_m": 6.0,
-        # Photographed masonry under the generated windows, from Poly Haven
-        # (CC0). Downloaded once and cached under work/_textures, so only the
-        # first run needs the network; set false to stay fully procedural.
+        # Photographed walls and roof tiles from Poly Haven (CC0). Downloaded
+        # once and cached under work/_textures, so only the first run needs
+        # the network; set false to draw them from the table's flat colours.
         "photo_textures": True,
-        # How far the photograph is pulled towards the era's colour. 0 keeps
-        # the photograph as shot, 1 lands it exactly on the palette.
-        "photo_tint": 0.6,
-        # Draw every exposed wall for itself (src/wall_atlas.py): storeys
-        # fitted to its height, windows centred in its bays, a door, a shop
-        # front where the BAG says shop; and where the street photos read a
-        # wall well enough, its measured layout and colours. False keeps the
-        # era tiles on every wall.
-        "drawn_walls": True,
-        # The most walls drawn, measured walls first, then the largest; the
-        # rest keep their era tile. 25 px/m draws a 6 cm window frame.
-        "drawn_walls_max": 1500,
-        "drawn_px_per_m": 25.0,
-        "drawn_page_px": 4096,
-        # How well a wall has to be read before its own layout is drawn
-        # rather than the registers' in the colours it was seen in.
+        # How well a wall has to be read before its own layout is used rather
+        # than the registers' in the colours it was seen in.
         "drawn_min_quality": 0.5,
     },
     "trees": {
@@ -640,7 +591,7 @@ DEFAULTS: dict[str, Any] = {
         # rather than from their era's average.
         "read_facades": True,
         # Read each read wall's layout too -- its window rows and columns,
-        # storeys, door and shop front -- for the drawn walls.
+        # storeys, door and shop front -- for the openings of its wall.
         "read_layouts": True,
         "read_max_walls": 400,
         "read_m_per_px": 0.05,
@@ -656,7 +607,7 @@ DEFAULTS: dict[str, Any] = {
         "observed_styles_max": 24,
         # Whose photos may be pasted on walls as they are: "own" only yours,
         # "all" Mapillary's too, "off" none. Off by default: the walls are
-        # drawn from what the photos measured (facade.drawn_walls), and a
+        # built from what the photos measured (src/facades/), and a
         # photograph's detail next to the model's own reads as uncanny. A
         # texture made from a Mapillary photo is also CC BY-SA 4.0.
         "textures": "off",
@@ -713,13 +664,10 @@ DEFAULTS: dict[str, Any] = {
 # the roofs on the aerial, because Draft is about waiting less.
 DETAIL_PRESETS: dict[str, dict] = {
     "draft": {"aerial_cm": 50, "grid_m": 4.0, "facade_px": 256,
-              "buildings_per_look": 160, "normal_map": False,
               "roof_cm": 0, "roof_mpx": 16},
     "standard": {"aerial_cm": 25, "grid_m": 2.0, "facade_px": 512,
-                 "buildings_per_look": 80, "normal_map": True,
                  "roof_cm": 10, "roof_mpx": 48},
     "high": {"aerial_cm": 12, "grid_m": 1.0, "facade_px": 1024,
-             "buildings_per_look": 40, "normal_map": True,
              "roof_cm": 8, "roof_mpx": 128},
 }
 
@@ -773,6 +721,25 @@ RETIRED: dict[str, str] = {
     "surfaces.kerb_m": "kerbs come from the curb generator; set layered.curb.height_m",
     "surfaces.road_water_clearance_m": "roads are a layer of the ground, not draped over it",
     "surfaces.water_depth_m": "ditches and canals are cut layered.ditch_depth_m below the water",
+    "facade.floor_height_m": "walls are cut along their openings; storeys come from facade_layout",
+    "facade.tile_width_m": "walls wear table materials at their true size",
+    "facade.variants": "walls wear table materials by era and kind (src/facades/materials.py)",
+    "facade.looks_per_era": "walls wear table materials tinted to their colour",
+    "facade.buildings_per_look": "walls wear table materials tinted to their colour",
+    "facade.seed": "walls wear table materials tinted to their colour",
+    "facade.normal_map": "every wall and roof material has its texture set's normal map",
+    "facade.relief_depth": "every wall and roof material has its texture set's normal map",
+    "facade.ground_floor": "every exposed wall has its ground storey's openings from its layout",
+    "facade.ground_floor_height_m": "every exposed wall has its ground storey's openings from its layout",
+    "facade.monumental_tile_m": "a church's or a monument's openings come from its kind",
+    "facade.monumental_bay_m": "a church's or a monument's openings come from its kind",
+    "facade.industrial_tile_m": "a shed's openings come from its kind",
+    "facade.industrial_bay_m": "a shed's openings come from its kind",
+    "facade.photo_tint": "walls are tinted to their layout's colour (src/facades/materials.py)",
+    "facade.drawn_walls": "every exposed wall is cut along its openings on a table material",
+    "facade.drawn_walls_max": "every exposed wall is cut along its openings on a table material",
+    "facade.drawn_px_per_m": "the openings are painted on one small atlas (src/facades/openings.py)",
+    "facade.drawn_page_px": "the openings are painted on one small atlas (src/facades/openings.py)",
 }
 
 
@@ -803,14 +770,7 @@ def detail_settings(detail: str, side_m: float) -> dict:
     return {
         "aerial": {"size_px": size_px},
         "terrain": {"grid_m": float(preset["grid_m"])},
-        "facade": {
-            "texture_px": int(preset["facade_px"]),
-            "buildings_per_look": int(preset["buildings_per_look"]),
-            "normal_map": bool(preset["normal_map"]),
-            # Drawn walls as sharp as the era tiles: 12 px/m for a draft,
-            # 25 standard, 40 high (more fills pages faster than it shows).
-            "drawn_px_per_m": min(40.0, 25.0 * int(preset["facade_px"]) / 512.0),
-        },
+        "facade": {"texture_px": int(preset["facade_px"])},
         "buildings": {
             "roof_cm": float(preset["roof_cm"]),
             "roof_max_mpx": float(preset["roof_mpx"]),
@@ -1050,29 +1010,6 @@ def load_config(path: str | Path) -> PipelineConfig:
             AERIAL_SOURCE_M_PER_PX * 100,
             native_aerial,
         )
-
-    variants = int(merged["facade"]["variants"])
-    if variants < 1:
-        raise ValueError(f"facade.variants must be at least 1, got {variants}")
-    merged["facade"]["variants"] = variants
-
-    looks = int(merged["facade"]["looks_per_era"])
-    if looks < 1:
-        raise ValueError(
-            f"facade.looks_per_era must be at least 1, got {looks}"
-        )
-    if looks > MAX_LOOKS_PER_ERA:
-        # Clamped rather than refused: the extra textures would be duplicates
-        # of earlier ones, so the only cost of asking for them is memory.
-        LOG.warning(
-            "facade.looks_per_era %d is above the %d the palettes can fill; "
-            "using %d",
-            looks,
-            MAX_LOOKS_PER_ERA,
-            MAX_LOOKS_PER_ERA,
-        )
-        looks = MAX_LOOKS_PER_ERA
-    merged["facade"]["looks_per_era"] = looks
 
     clip_mode = str(merged["buildings"]["clip_mode"]).strip().lower()
     if clip_mode not in ("centroid", "intersect"):

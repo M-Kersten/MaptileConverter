@@ -1,28 +1,17 @@
-"""Fitting facade textures to the walls they land on.
+"""Which wall triangles are one face of a wall.
 
-The texture is a tile; the wall is whatever width the building happens to be.
-Something has to reconcile them, and doing it badly is what makes a generated
-facade look generated: tiling at a fixed width in metres leaves the wall ending
-wherever it ends, so a 5.4 m Dutch house front on a 4 m tile shows one window
-and a second sliced in half by the party wall.
-
-Measuring each wall face and rounding its bay count to a whole number fixes
-that. It lives here rather than in the Blender stage for the same reason the
-triangulation does: it is plain numpy, the Blender stage may only import what
-Blender bundles, and maths nobody can test without a copy of Blender is maths
-nobody tests. The result is independent of where the origin sits, because every
-face is measured against its own left-hand edge, so computing it in RD gives
-exactly what computing it in local metres would.
+A wall arrives from 3DBAG as a triangle soup, and its openings, its photo and
+its texture coordinates are properties of the whole face: the triangles of
+one building that point the same way and lie on the same line through the
+plan. The key that names a face here names it in the buildings file too, so
+the photo stage, working from the buildings in memory, and the walls, written
+in another order, agree on which face is which. Plain numpy: the Blender stage
+never needs it.
 """
 
 from __future__ import annotations
 
 import numpy as np
-
-# Below this fraction of a tile a face is a sliver — the return of a bay
-# window, a chamfered corner — and stretching a whole bay over it would squash
-# a window rather than fit one.
-MIN_BAY_FRACTION = 0.55
 
 # How finely a wall's direction and position are binned when deciding which
 # triangles belong to the same face. Loose enough to hold one wall together
@@ -95,97 +84,7 @@ def wall_face_keys(
     return face, unique
 
 
-def fit_wall_u(
-    triangles: np.ndarray,
-    building_index: np.ndarray,
-    tile_width: np.ndarray,
-    *,
-    triangle_tile_width: np.ndarray | None = None,
-) -> np.ndarray:
-    """U per triangle corner, a whole number of bays across every wall face.
-
-    Each face is measured, its bay count rounded, and the tile stretched
-    slightly to fit: a 5.4 m house front gets one bay of 5.4 m or two of 2.7 m,
-    and both its corners land on a tile edge instead of through a window.
-
-    Faces too narrow for even one bay are centred on the tile seam, which is
-    the blank pier between windows, so a half-metre sliver shows brick.
-
-    U runs left to right for someone standing outside looking at the wall,
-    so a texture is never seen mirrored. `triangle_tile_width`, where given
-    and finite, sets a face's tile width from its own triangles instead of
-    its building's: a wall the street photos measured has its own bay.
-    """
-    if len(triangles) == 0:
-        return np.zeros(0)
-
-    # wall_tangents runs right to left seen from outside; turned round, the
-    # texture reads the right way. Before this every facade was mirrored,
-    # which only a shopfront's door or a lettered sign gives away.
-    tangent = -wall_tangents(triangles)
-    corners = triangles.reshape(-1, 3)
-    metres = (corners[:, :2] * np.repeat(tangent, 3, axis=0)).sum(axis=1)
-
-    face, n_faces = wall_face_ids(triangles, building_index)
-    face_per_corner = np.repeat(face, 3)
-
-    low = np.full(n_faces, np.inf)
-    high = np.full(n_faces, -np.inf)
-    np.minimum.at(low, face_per_corner, metres)
-    np.maximum.at(high, face_per_corner, metres)
-
-    # Every triangle on a face belongs to one building, so any of them can
-    # speak for the face's tile width.
-    face_tile = np.zeros(n_faces)
-    face_tile[face] = tile_width[building_index]
-    if triangle_tile_width is not None:
-        own = np.asarray(triangle_tile_width, dtype=np.float64)
-        measured = np.isfinite(own) & (own > 0.5)
-        face_tile[face[measured]] = own[measured]
-
-    span = np.maximum(high - low, 1e-6)
-    bays = np.maximum(1.0, np.round(span / face_tile))
-    fitted = span / bays
-
-    narrow = fitted < MIN_BAY_FRACTION * face_tile
-    scale = np.where(narrow, face_tile, fitted)
-    origin = np.where(narrow, 0.5 * (low + high), low)
-
-    return (metres - origin[face_per_corner]) / scale[face_per_corner]
-
-
-def tile_widths(archetype: np.ndarray, facade_cfg: dict) -> np.ndarray:
-    """Metres of wall one tile covers, per building.
-
-    A church bay, a warehouse bay and a house front are all different widths,
-    and giving them one spacing is most of why the first two looked wrong.
-    """
-    from .facade import ARCHETYPE_STYLE, EXTRA_STYLES
-
-    # Matches src/buildings.py.
-    ARCH_INDUSTRIAL, ARCH_MONUMENTAL = 4, 5
-
-    archetype = np.asarray(archetype)
-    width = np.full(len(archetype), float(facade_cfg["tile_width_m"]))
-    # Every special style knows how wide one of its bays is.
-    for code, name in ARCHETYPE_STYLE.items():
-        width = np.where(archetype == code, float(EXTRA_STYLES[name].tile_width_m), width)
-    width = np.where(
-        archetype == ARCH_MONUMENTAL,
-        float(facade_cfg.get("monumental_tile_m", 7.0)),
-        width,
-    )
-    return np.where(
-        archetype == ARCH_INDUSTRIAL,
-        float(facade_cfg.get("industrial_tile_m", 9.0)),
-        width,
-    )
-
-
 __all__ = [
-    "MIN_BAY_FRACTION",
-    "fit_wall_u",
-    "tile_widths",
     "wall_face_ids",
     "wall_face_keys",
     "wall_tangents",
