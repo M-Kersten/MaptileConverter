@@ -234,6 +234,14 @@ Rules:
 - A `cutout` material (mesh fence, railing) shows in Blender as its flat
   colour at half opacity. The pattern exists only in the library.
 
+Until the Phase 2 packages are merged, faces still carry the textured
+materials of before: `M_facade_*` (package B), `M_tree` (C), `M_furniture`
+(C for the furniture, A for the walls and hedges that share it), `M_fence`,
+`M_structure` and `M_rail` (A), and the survey style's `M_water`, `M_road_*`
+and `M_vehicle` (P0.4). `tests/test_materials.py` lists them with the package
+that removes each, and the check `materials_in_table` names them in every
+build. A package takes its names off the list when it removes them.
+
 ### 4.2 The library
 
 `map_pipeline/tools/build_library.py` writes `map_pipeline/library/`
@@ -324,7 +332,9 @@ Flat fields only, so Unity's `JsonUtility` reads it without a library.
 - `review_spots`: six eye-level camera spots on roads, `{x, y, z, yaw}` in
   Unity coordinates. The same spots serve the Unity screenshots and the
   development render, so pictures can be laid side by side.
-- `materials_used`: the material names in this model.
+- `materials_used`: the material names in this model, read from the
+  evaluated meshes (so the kerbs' `Beton`, which the curb generator assigns,
+  is in it).
 
 ### 4.7 Unity
 
@@ -965,12 +975,17 @@ Report at each gate with numbers and pictures. Keep going between gates.
 | 2026-12-09 | P0.5 scene split | 67ad203 | `blender/process.py` (3,468 lines) is `blender/scene/`, eleven modules: `main.py` (357, the entry and the order of the build), `common.py` (150, what every builder uses), `materials.py` (126), `ground.py` (689), `buildings.py` (252), `placed.py` (574, trees and furniture), `structures.py` (377, harbour, rails, bridges and the walls, fences and hedges, which package A owns), `collision.py` (233), `export.py` (234), and for P0.4 to delete whole `survey.py` (405) and `vehicles.py` (177). Tests: 544, OK, 4 skipped, 6.6 s. Offline golden builds under `unshare -n`: centrum 22.4 s, woonwijk 19.7 s, bedrijven 8.4 s, nieuwbouw 16.9 s; `blender_summary.json` (all but the export time) and `validation.json` the same as before, models the same. The worker also ran each area through a `--blender` executable and `blender` on PATH (a stand-in over the pip module), and cars, boats and collision on two areas: the same. The survey style cannot be built offline from the golden caches (no NWB road file), so `survey.py` is checked by the tests only |
 | 2026-12-09 | P0.5 tests split | c9f131f | `tests/test_pipeline.py` (11,097 lines) is 40 test files and `tests/helpers.py`, one file per module (`test_<module>.py`, `test_checks_<module>.py`, `test_scene_<module>.py`, `test_live_services.py`); `src/barriers.py` has three because its tests pass 800 lines, and `test_barriers_collision.py` (833) is one class of 820 lines. `tests/test_pipeline.py` now holds only the tests of `pipeline.py`. `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .`: 544, OK, 4 skipped, 8.1 s; the sorted test ids are the same 544 as before; every file passes on its own; without the variable the 4 live tests run and pass here. Python 3.12 with NumPy 1.26.4: 544, OK, 5 skipped (no bpy). Lines after Phase 0 without P0.4: Python outside tests 30,343 (30,983 at P0.1), tests 11,476 (12,247), README 2,161 (2,272). Under `unshare -n` the loopback is down, so the one UI test that talks to 127.0.0.1 fails there; the builds do not need it |
 | 2026-12-09 | P0.6 CI | 3781d30 | `.github/workflows/tests.yml`, on every push and pull request: `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .` from `map_pipeline/` in two jobs. Python 3.13 with NumPy 2 (installs bpy 5.2.5 and the X and GL libraries it links to): 544, OK, 4 skipped, 69 s for the job. NumPy 1 has no wheels for Python 3.13, so its job runs Python 3.12 with NumPy 1.26.4, where bpy does not exist and the Blender tests skip themselves: 544, OK, 5 skipped, 35 s. First run green (run 48201301333). The push of the workflow file was accepted. Actions pinned to `actions/checkout@v7` and `actions/setup-python@v7` (Node 24) |
+| 2026-12-09 | P1.1 material table | 615211d | `src/materials.py`: 58 rows, Appendix A plus `Ponton`; 32 rows have a set. The new rows take flat colour and roughness from the means of their set's 1k albedo and `arm`; the modellers' seven keep theirs. The Blender stage makes every flat material through one function, `flat_material(name)`, and stops on a name outside the table; `make_plain_material`, the colours in `src/layered.py`, `HARBOUR_OBJECTS` and `RAILING_MATERIAL` are gone, and the survey kerb's own grey is `Beton`. Material names in the config are checked against the table. `metadata.json` has `contract: 1` and `materials_used` (centrum 30, woonwijk 25, bedrijven 16, nieuwbouw 24); the new check `materials_in_table` warns about the legacy names (18, 16, 7, 14). Tests: 562, OK, 4 skipped, 9.6 s. Offline golden builds under `unshare -n`: same objects, triangles and buildings, and every material's colour, roughness, metallic and alpha the same as before, dumped from both `.blend` files. Python outside tests +268 −79; `src/config.py` and `pipeline.py` grew by 5 and 1 lines. Found: some sets average far from their names (`leafy_grass` brown, `herringbone_brick_02` beige for a grey paver, `box_profile_metal_sheet` red); P1.2 looks at each |
 
 ---
 
 ## Appendix A. Material table v1
 
-Flat colours of the first seven rows are the ones in `src/layered.py` today.
+Flat colours of the first seven rows are the modellers' (in `src/layered.py`
+until P1.1). The other rows with a set take the mean of its 1k albedo and of
+its `arm` roughness; `src/materials.py` holds the numbers. A tint may exceed
+1: `Fietspad` multiplies grey asphalt by (3.36, 0.73, 0.56) to give the
+modellers' red, and the importer sets such a colour by script, unclamped.
 Poly Haven ids and sizes were read from the catalogue on 2026-12-08 and the
 previews were looked at. "pick" means: choose with `build_library.py --list`.
 "plain" means no texture: colour, metallic and smoothness only.
@@ -984,7 +999,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Fietspad` | cycle paths | `clean_asphalt`, tinted red | 2.1 |
 | `Verharding` | other closed paving | `asphalt_04` | 4.04 |
 | `Beton_Geel` | walkways, 30 cm tiles | `concrete_pavement` | 1.8 |
-| `Beton` | kerbs, concrete parts | `brushed_concrete` | read from catalogue |
+| `Beton` | kerbs, concrete parts | `brushed_concrete` | 2.5 |
 | `Gras` | grass | `leafy_grass` | 2.0 |
 | `Klinkers_Grijs` | concrete paving stones | `herringbone_brick_02` | 1.84 |
 | `Grind` | half paved, gravel | `gravel_ground_01` | 3.0 |
@@ -1021,7 +1036,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Kozijn_Hout` | dark stained wood frames | plain |
 | `Glas` | glass | plain, kind `glass` |
 | `Deur_Groen`, `Deur_Zwart`, `Deur_Hout` | door leaves | plain |
-| `Roldeur` | roller doors | `box_profile_metal_sheet` |
+| `Roldeur` | roller doors | `box_profile_metal_sheet`, 2.0 m |
 | `Hardsteen` | sills, steps, old plinths | plain |
 | `Lijst_Wit` | cornices, fascias | plain |
 | `Zink` | gutters, roof trim | plain |
@@ -1043,13 +1058,13 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 
 | Name | Used for | Library set |
 |---|---|---|
-| `Tuinmuur` | garden walls | `brick_wall_001` |
+| `Tuinmuur` | garden walls | `brick_wall_001`, 3.0 m |
 | `Schutting` | wooden fences | pick |
 | `Haag` | hedges | pick |
 | `Hek_Gaas` | mesh fences | drawn by the tool, kind `cutout` |
 | `Hek_Spijlen` | railings | drawn by the tool, kind `cutout` |
 | `Geluidsscherm` | noise barriers | pick |
-| `Hout`, `Staal`, `Meerpaal` | as today | plain or pick |
+| `Hout`, `Staal`, `Meerpaal`, `Ponton` | as today; `Ponton` (pontoons) was added in P1.1 | plain or pick |
 | `Boomstam`, `Blad` | tree stand-ins | plain |
 
 ## Appendix B. Facade style table
