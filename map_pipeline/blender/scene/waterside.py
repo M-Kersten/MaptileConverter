@@ -7,15 +7,13 @@ and makes its own materials.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
-import bpy
 import numpy as np
 
 from scene.common import _Layer, build_mesh_object, log
-from scene.materials import make_textured_material, table_material
-from scene.structures import _face_uv
+from scene.materials import table_material
+from scene.structures import _face_uv, set_tile, textured_row
 
 
 # The harbour's objects, by kind as harbour.npz numbers them: Dutch names as
@@ -36,31 +34,13 @@ HARBOUR_MATERIALS = {
 }
 
 
-def _werf_brick(scene: dict, work_dir: Path):
-    """The old brick of the cellar walls, as a material, or None without any."""
-    entry = (scene.get("layered") or {}).get("werf") or {}
-    name = entry.get("brick")
-    if not name or not (work_dir / name).is_file():
-        return None
-    existing = bpy.data.materials.get("M_werf_brick")
-    if existing is not None:
-        return existing
-    folder = Path(scene.get("_out_dir") or work_dir)
-    for file in (name, entry.get("brick_normal")):
-        if file and (work_dir / file).is_file() and (work_dir / file).resolve() != (folder / file).resolve():
-            shutil.copyfile(work_dir / file, folder / file)
-    normal = entry.get("brick_normal")
-    return make_textured_material(
-        "M_werf_brick", folder / name, 0.85,
-        folder / normal if normal and (folder / normal).is_file() else None,
-    )
-
-
-def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
+def build_harbour(scene: dict, work_dir: Path, prefix: str, quay_brick=None) -> list:
     """Quay faces, jetties, cranes, containers and the rest: one object per kind.
 
     A kind is one material, except where its triangles carry a paint of
     their own (a crane's colour, a container's): those get a slot each.
+    Where the streets have cellar walls the quays are their old brick,
+    `quay_brick` (`M_werf_brick`), when given.
     """
     import bmesh
 
@@ -96,10 +76,9 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
         corners = sel.reshape(-1, 3)
         n = len(sel)
         uvs = np.column_stack([corners[:, 0] / 2.0, corners[:, 1] / 2.0])
-        brick = _werf_brick(scene, work_dir) if kind == "quay" else None
-        if brick is not None:
+        if kind == "quay" and quay_brick is not None:
             # Where the streets have cellar walls the quays are their brick.
-            materials[0], uvs = brick, _face_uv(sel, 4.0)
+            materials[0], uvs = quay_brick, _face_uv(sel, set_tile(scene, "M_werf_brick"))
         obj = build_mesh_object(
             f"{prefix}_{word}",
             corners,
@@ -127,30 +106,29 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
 def build_werf(scene: dict, work_dir: Path, out_dir: Path, entry: dict, *, name: str):
     """The walls between the canal streets and their wharves (`src/werf.py`).
 
-    Brick, a cellar door and a window to every six metres, from just under the
-    wharf to the street's edge. One object, one material: the texture tiles
-    along every wall, its UVs written by the pipeline in tiles.
+    Old brick, `M_werfmuur`, from just under the wharf to the street's edge,
+    and a cellar door and a window to every six metres of the side the wharf
+    sees, in the materials werf.npz names. One object; the brick's UVs, in
+    metres from the pipeline, over the size of its photographed set.
     """
     data = np.load(work_dir / entry["file"])
     tris = np.asarray(data["tris"], dtype=np.float64)
     if not len(tris):
         return None
-    uvs = np.asarray(data["uvs"], dtype=np.float64).reshape(-1, 2)
+    kinds = np.asarray(data["kinds"], dtype=np.int64)
+    names = [str(n) for n in data["material_names"]]
+    uvs = np.asarray(data["uvs"], dtype=np.float64)
+    # Kind 0 is the brick, at the size of its photograph; the doors and
+    # windows are plain.
+    uvs[kinds == 0] /= set_tile(scene, names[0])
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
     points = tris.reshape(-1, 3) - [origin_x, origin_y, z_offset]
-    texture, normal = entry.get("texture"), entry.get("normal")
-    material = None
-    if texture and (work_dir / texture).is_file():
-        for file in (texture, normal):
-            if file and (work_dir / file).is_file() and (work_dir / file).resolve() != (out_dir / file).resolve():
-                shutil.copyfile(work_dir / file, out_dir / file)
-        material = make_textured_material(
-            "M_werfmuur", out_dir / texture, 0.85,
-            out_dir / normal if normal and (out_dir / normal).is_file() else None,
-        )
-    else:
-        material = table_material("M_werfmuur")
+    used = sorted(set(kinds.tolist()))
+    materials = [
+        textured_row(scene, names[k], work_dir, out_dir) if k == 0 else table_material(names[k])
+        for k in used
+    ]
     n = len(tris)
     obj = build_mesh_object(
         name,
@@ -158,9 +136,9 @@ def build_werf(scene: dict, work_dir: Path, out_dir: Path, entry: dict, *, name:
         np.arange(n * 3),
         np.arange(0, n * 3, 3),
         np.full(n, 3),
-        uvs,
-        np.zeros(n),
-        [material],
+        uvs.reshape(-1, 2),
+        np.searchsorted(used, kinds),
+        materials,
         shade_smooth=False,
     )
     obj["maptile_role"] = "werf_wall"
@@ -245,6 +223,10 @@ def add_waterside(scene: dict, work_dir: Path, out_dir: Path) -> dict:
                 layered["water_object"] = water.name
     if scene["layered"].get("harbour"):
         prefix = str(scene["layered"].get("prefix") or "Area")
+        brick = (
+            textured_row(scene, "M_werf_brick", work_dir, out_dir)
+            if "M_werf_brick" in (scene.get("table_sets") or {}) else None
+        )
         with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
-            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
+            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix, quay_brick=brick)
     return layered

@@ -217,11 +217,11 @@ ROWS: tuple[Material, ...] = (
     # Galvanised: its metal map is read.
     _row("Dak_Golfplaat", (0.1, 0.098, 0.083), 0.52, "corrugated_iron_02", 2.7, metallic=1.0),
 
-    # ---- Drawn on atlases of their own until package A draws them from these
-    # rows: the cast concrete of bridges, tunnels and passages, and the old
-    # brick of bridges, quays and the cellar walls of the werven (the cellar
-    # doors and windows become geometry). The flat look is what Blender shows
-    # where the atlas is missing; `hue` is the colour the brick is to be given.
+    # ---- The structures: the cast concrete of bridges, tunnels and passages,
+    # and the old brick of bridges, quays and the cellar walls of the werven
+    # (their doors and windows are geometry, `src/werf.py`). Photographed sets
+    # (`stages.structures.table_set`), the brick scaled to `hue`; rows sharing
+    # a photograph share its files, so they agree on `hue`.
     _row("M_structure", (0.3, 0.3, 0.29), 0.8, "concrete_wall_007", 2.16),
     _row("M_bridge_brick", (0.2, 0.09, 0.06), 0.85, "medieval_red_brick", 2.0,
          hue=srgb(122, 70, 54)),
@@ -234,6 +234,8 @@ ROWS: tuple[Material, ...] = (
     _row("Deur", (0.16, 0.13, 0.1), 0.7),
     _row("Staaldeur", (0.3, 0.32, 0.31), 0.45),
     _row("Kozijn", (0.82, 0.81, 0.77), 0.55),
+    # The cellar windows of the werven (`src/werf.py`): old dark glass.
+    _row("Kelderraam", (0.02, 0.025, 0.03), 0.12, kind="glass"),
 
     # ---- Landmarks: windmill sails, wind turbines, solar panels.
     _row("Wieken", (0.12, 0.09, 0.07), 0.8),

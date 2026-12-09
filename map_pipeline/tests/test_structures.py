@@ -474,3 +474,68 @@ class TestDeckSlab(unittest.TestCase):
         self.assertTrue(verdict(3.4028235e38), "no return under the deck: the canal bed counts")
         self.assertFalse(verdict(5.0), "the survey saw ground over the deck: buried")
 
+
+class TestTableSets(unittest.TestCase):
+    """The structures wear rows of the material table, photographed."""
+
+    def test_rows_sharing_a_photograph_share_its_files_scaled_to_their_hue(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from PIL import Image
+
+        import src.polyhaven as polyhaven
+        from src.materials import material, srgb8
+        from src.stages.structures import table_set
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            rng = np.random.default_rng(1)
+            maps = {}
+            for kind, base in (("diffuse", (150, 130, 120)), ("normal", (128, 128, 255)), ("arm", (255, 200, 0))):
+                pixels = np.clip(np.array(base) + rng.normal(0, 20, (64, 64, 3)), 0, 255)
+                maps[kind] = folder / f"photo_{kind}.png"
+                Image.fromarray(pixels.astype(np.uint8)).save(maps[kind])
+            fetched = []
+
+            def fetch_map(slug, work_dir, *, kind="diffuse", timeout_s=60.0):
+                fetched.append((slug, kind))
+                return maps[kind]
+
+            run = SimpleNamespace(config=SimpleNamespace(export={"pbr_texture_px": 32}),
+                                  work_dir=folder, table_sets={})
+            with mock.patch.object(polyhaven, "fetch_map", fetch_map):
+                bridge = table_set(run, "M_bridge_brick")
+                quay = table_set(run, "M_werf_brick")
+            self.assertEqual(bridge, quay)
+            self.assertEqual(len(fetched), 3, "one download of each map for both rows")
+            entry = run.table_sets["M_werf_brick"]
+            self.assertEqual(entry["slug"], "medieval_red_brick")
+            self.assertEqual(entry["tile_m"], material("M_werf_brick").size_m)
+            for key in ("colour", "normal", "mask"):
+                self.assertTrue((folder / entry[key]).is_file())
+            with Image.open(bridge) as image:
+                mean = np.asarray(image.convert("RGB"), dtype=np.float64).reshape(-1, 3).mean(axis=0)
+            np.testing.assert_allclose(mean, srgb8(material("M_bridge_brick").hue), atol=3.0)
+
+    def test_the_concrete_the_passages_are_lined_in_is_made_once(self):
+        """`concrete_texture` serves the passages under buildings, with or
+        without bridges: the M_structure set, made the first time."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import src.polyhaven as polyhaven
+        from src.stages.structures import concrete_texture
+
+        def unreachable(*args, **kwargs):
+            raise polyhaven.TextureUnavailable("no network")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run = SimpleNamespace(config=SimpleNamespace(export={"pbr_texture_px": 16}),
+                                  work_dir=Path(tmp), table_sets={})
+            with mock.patch.object(polyhaven, "fetch_map", unreachable):
+                first = concrete_texture(run)
+                again = concrete_texture(run)
+            self.assertEqual(first, again)
+            self.assertTrue(first.is_file())
+            self.assertEqual(list(run.table_sets), ["M_structure"])
