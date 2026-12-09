@@ -1387,11 +1387,8 @@ def _good_quad(quad: np.ndarray) -> bool:
 
 def _ccw_many(triangles: np.ndarray) -> np.ndarray:
     """Triangles ``(k, 3, 2)`` turned counter-clockwise where they are not."""
-    t = triangles
-    area = (t[:, 1, 0] - t[:, 0, 0]) * (t[:, 2, 1] - t[:, 0, 1]) - (
-        t[:, 2, 0] - t[:, 0, 0]) * (t[:, 1, 1] - t[:, 0, 1])
-    out = t.copy()
-    flip = area < 0
+    out = triangles.copy()
+    flip = _signed_areas(triangles) < 0
     out[flip] = out[flip][:, ::-1]
     return out
 

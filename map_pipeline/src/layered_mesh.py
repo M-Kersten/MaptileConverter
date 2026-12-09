@@ -764,7 +764,7 @@ def _patch_holes(xy, sizes, loops, face_kind, face_part, face_code, size):
             pieces = [[lookup.get(tuple(c), ring[0]) for c in np.asarray(q).tolist()]
                       for q in _fill(polygon)]
         for piece in pieces:
-            if _area(xy[piece]) <= 0:
+            if abs(_signed_area(xy[piece])) <= 0:
                 continue
             if (xy[piece][1, 0] - xy[piece][0, 0]) * (xy[piece][2, 1] - xy[piece][0, 1]) - (
                     xy[piece][2, 0] - xy[piece][0, 0]) * (xy[piece][1, 1] - xy[piece][0, 1]) < 0:
@@ -888,11 +888,6 @@ def _polygonal_only(geometry):
     if not parts:
         return shapely.Polygon()
     return shapely.MultiPolygon(parts) if len(parts) > 1 else parts[0]
-
-
-def _area(coords) -> float:
-    c = np.asarray(coords, dtype=np.float64)
-    return 0.5 * abs(float(np.sum(c[:, 0] * np.roll(c[:, 1], -1) - np.roll(c[:, 0], -1) * c[:, 1])))
 
 
 def quad_terrain(terrain, pieces, bodies, *, codes_wet, depth_m,
@@ -1035,7 +1030,7 @@ def quad_terrain(terrain, pieces, bodies, *, codes_wet, depth_m,
         # whose faces came out too thin to keep -- would be a hole. Filled
         # whole from its outline instead, it shares every vertex with its
         # neighbours all the same.
-        covered = sum(_area(c) for c, _ in out) + len(cells) * near_m * near_m
+        covered = sum(abs(_signed_area(c)) for c, _ in out) + len(cells) * near_m * near_m
         if abs(covered - region.area) > max(1e-3 * region.area, 0.01):
             taken[:] = before
             cells = np.zeros((0, 2), dtype=np.int64)
