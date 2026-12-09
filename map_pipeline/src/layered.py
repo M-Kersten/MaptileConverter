@@ -616,6 +616,18 @@ def build_layered_ground(
         for code in order
         if code in by_code
     ]
+    # The strips under the werf walls and the holes win outright, and no other
+    # outline crosses them. The BGT's yards and paths meet a wall's strip at
+    # its edges, inside its padding, and cut it lengthwise into strips too
+    # thin to keep (`_regions`): where yards met it on both sides, the drop
+    # went with them, and the wharf rose to the street up a slope.
+    whole = [g for code, g in layers if code in (WALL_CODE, HOLE_CODE)]
+    if whole:
+        whole = shapely.union_all(np.array(whole, dtype=object))
+        layers = [
+            (code, g if code in (WALL_CODE, HOLE_CODE) else _polygonal(g.difference(whole)))
+            for code, g in layers
+        ]
     pieces = _regions(frame, layers, station_m=1e9) if layers else [(frame, 0)]
     pieces = _simplify(pieces, outline_m, frame)
     pieces = _islands(pieces)
