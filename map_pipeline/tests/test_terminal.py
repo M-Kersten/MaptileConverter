@@ -237,7 +237,7 @@ class TestTerminal(unittest.TestCase):
         start = source.index("trees = build_trees(")
         call = source[start:start + 1400]
         self.assertIn("keep_off=[", call)
-        self.assertIn("*harbour.no_trees", call)
+        self.assertIn("*run.harbour.no_trees", call)
 
     def test_crane_rails_lie_in_the_paving_and_train_rails_are_left_alone(self):
         from src.harbour import CRANE_RAIL

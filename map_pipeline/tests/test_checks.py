@@ -120,3 +120,23 @@ class TestBarrierHeightCheck(unittest.TestCase):
         self.assertTrue(verdicts["barriers_sit_on_the_ground"].passed,
                         verdicts["barriers_sit_on_the_ground"].detail)
         self.assertTrue(verdicts["barriers_are_a_believable_height"].passed)
+
+
+class TestCheckOrder(unittest.TestCase):
+    """`run_checks` runs every module's checks in order of rank, which is
+    their order in validation.json."""
+
+    def test_every_check_has_a_rank_of_its_own(self):
+        """Two checks at one rank would run in the order of their modules'
+        names, and a renamed module would reorder the report."""
+        import importlib
+        import pkgutil
+
+        import src.checks
+
+        ranks = []
+        for info in pkgutil.iter_modules(src.checks.__path__):
+            module = importlib.import_module(f"src.checks.{info.name}")
+            ranks += [rank for rank, _ in getattr(module, "CHECKS", ())]
+        self.assertGreater(len(ranks), 20)
+        self.assertEqual(len(ranks), len(set(ranks)), sorted(ranks))

@@ -595,9 +595,9 @@ class TestFacadeLooks(unittest.TestCase):
         recomputing from config and hoping they agree."""
         import inspect
 
-        import pipeline
+        from src.stages import buildings
 
-        source = inspect.getsource(pipeline.run)
+        source = inspect.getsource(buildings.facade_textures)
         self.assertIn("LookPlan(buildings.facade_looks)", source)
         self.assertIn("plan=plan", source)
 

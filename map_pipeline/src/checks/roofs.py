@@ -140,3 +140,18 @@ def check_roof_atlas(
         f"{int(built.get('aerial_triangles', 0))} on the aerial, against {len(on)} "
         f"planned on the atlas",
     )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+def _roof_atlas(report: CheckReport, run) -> None:
+    if run.want.roofs:
+        check_roof_atlas(
+            report,
+            run.roof_atlas,
+            out_dir=None if run.args.skip_blender else run.out_dir,
+            work_dir=run.work_dir,
+            page_cap=int(run.config.buildings["roof_atlas_px"]),
+        )
+
+
+CHECKS = ((230, _roof_atlas),)

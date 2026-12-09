@@ -6,7 +6,7 @@ Runs two ways, and figures out which on its own:
     python  blender/scene/main.py --work W --out O     # with the pip `bpy`
 
 All the CityJSON and raster work already happened upstream. This script only
-reads ``scene.json``, two npz files and the textures, so it stays thin and needs
+reads ``scene.json``, the npz files and the textures, so it stays thin and needs
 no GUI add-on.
 
 Axes: Blender is built here as X = RD easting, Y = RD northing, Z = NAP height.
@@ -18,6 +18,12 @@ The builders are the modules beside this one: `materials`, `ground`,
 platforms, rails, bridges and tunnels), `trees`, `furniture`, `placed`
 (signs, traffic, landmarks), `collision`, `export` and `review_spots`,
 with what they share in `common`. They import each other as `scene.<module>`.
+
+The ground, the buildings and the structures are each reached by a call with
+(scene, work_dir, out_dir), `add_ground` and the rest: each places its own
+textures beside the FBX, makes its own materials from the material table and
+returns what it reports for the summary, so what changes in one of them
+needs no change here.
 """
 
 from __future__ import annotations
@@ -35,7 +41,7 @@ if BLENDER_DIR not in sys.path:
 
 import bpy  # noqa: E402
 
-from scene.buildings import DOOR_MATERIALS, DOOR_OBJECTS, build_buildings  # noqa: E402
+from scene.buildings import add_buildings  # noqa: E402
 from scene.collision import build_collision, reused_colliders  # noqa: E402
 from scene.common import _Layer, log  # noqa: E402
 from scene.export import copy_textures, export_fbx, save_blend, write_web_view  # noqa: E402
@@ -43,26 +49,21 @@ from scene.furniture import build_furniture  # noqa: E402
 from scene.ground import (  # noqa: E402
     _layered_summary,
     _terrain_summary,
-    build_layered,
-    build_water,
+    add_ground,
+    add_waterside,
 )
 from scene.materials import (  # noqa: E402
     apply_kit_materials,
     make_cutout_material,
     make_textured_material,
-    table_material,
     write_material_list,
 )
 from scene.placed import build_landmarks, build_signs, build_traffic  # noqa: E402
 from scene.review_spots import find as find_review_spots  # noqa: E402
 from scene.structures import (  # noqa: E402
-    build_barriers,
-    build_guardrails,
-    build_harbour,
-    build_platforms,
-    build_rails,
-    build_structures,
-    build_werf,
+    add_barriers,
+    add_guardrails,
+    add_railways_and_bridges,
 )
 from scene.trees import build_trees  # noqa: E402
 
@@ -117,117 +118,17 @@ def main() -> int:
     log(f"building scene {scene['name']!r}")
     reset_scene()
 
-    aerial_texture, facade_textures, extra_textures = copy_textures(
-        scene, work_dir, out_dir
-    )
+    _aerial, extra_textures = copy_textures(scene, work_dir, out_dir)
     scene["_out_dir"] = str(out_dir)
-
-    # Ground-storey textures are written last, so they are the trailing entries.
-    n_ground = int(scene["facade"].get("ground_variants", 0))
-    wall_textures = facade_textures[: len(facade_textures) - n_ground] if n_ground else facade_textures
-    ground_textures = facade_textures[len(facade_textures) - n_ground :] if n_ground else []
-
-    aerial_material = make_textured_material("M_aerial", aerial_texture, roughness=0.9)
-    # The roofs' own photo, one material per atlas page, named as
-    # src/export.py names them in the metadata.
-    roof_pages = sorted(k for k in extra_textures if k.startswith("roof_"))
-    roof_names = (scene.get("roofs") or {}).get("materials") or []
-    roof_materials = [
-        make_textured_material(
-            roof_names[i] if i < len(roof_names) else f"M_roof_{i:02d}",
-            extra_textures[key],
-            roughness=0.9,
-        )
-        for i, key in enumerate(roof_pages)
-    ]
-    facade_materials = [
-        make_textured_material(
-            # Named after the texture, so the slot says which era and which
-            # look it is -- "M_facade_04_historic_1" rather than
-            # "M_facade_04". With three looks an area carries seventeen wall
-            # materials, and a designer reassigning one has to be able to tell
-            # them apart in a list.
-            "M_facade"
-            if len(wall_textures) == 1
-            else f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.75,
-            normal_path=normal,
-        )
-        for colour, normal in wall_textures
-    ]
-    ground_materials = [
-        make_textured_material(
-            f"M_facade_{colour.stem.replace('facade_', '')}",
-            colour,
-            roughness=0.6,
-            normal_path=normal,
-        )
-        for colour, normal in ground_textures
-    ]
-    # One material per atlas page, not per building: a few draw calls for
-    # every photographed wall in the area.
-    photo_materials = [
-        make_textured_material(f"M_{page.stem}", page, roughness=0.85, normal_path=normal)
-        for page, normal in zip(
-            scene.get("_photo_pages", []),
-            scene.get("_photo_normals") or [None] * len(scene.get("_photo_pages", [])),
-        )
-    ]
 
     # Each layer its own collection in the .blend and its own parent in the
     # FBX, so Unity's hierarchy reads Buildings > Pand_<id> rather than a
     # flat list of two thousand names. The modellers' ground first: the
     # coarse terrain, and the roads, walkways and grass as objects of their
-    # own in it.
-    layered = build_layered(scene, work_dir, aerial_material)
-    # Cast concrete: the bridges and tunnels, and the lining of the passages
-    # cut under buildings. One texture, so one material.
-    concrete = extra_textures.get("structure") or extra_textures.get("passage")
-    structure_material = (
-        make_textured_material("M_structure", concrete, roughness=0.8)
-        if concrete is not None
-        else None
-    )
-
-    roof_report: dict = {}
-    with _Layer("Buildings", "Buildings"):
-        build_buildings(
-            scene, work_dir, facade_materials, aerial_material, ground_materials,
-            photo_materials=photo_materials,
-            passage_material=structure_material,
-            roof_materials=roof_materials, report=roof_report,
-        )
-        build_landmarks(scene, work_dir, DOOR_OBJECTS, DOOR_MATERIALS)
-
-    werf_entry = scene["layered"].get("werf") or {}
-    if werf_entry.get("file") and (work_dir / werf_entry["file"]).is_file():
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer(f"{prefix}_Werven"):
-            build_werf(scene, work_dir, out_dir, werf_entry, name=f"{prefix}_Werfmuren")
-
-    if scene["layered"].get("water_surface", True):
-        # The modellers' ground in flat colours, its water too: one object,
-        # at the levels read from the survey plus any tide set in the config.
-        # Move it up or down in Blender for another tide.
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        # One object, so no empty to group it under (it would share its name).
-        with _Layer(f"{prefix}_Water"):
-            water = build_water(
-                scene,
-                work_dir,
-                table_material("Water"),
-                name=f"{prefix}_Water",
-                file=str(scene["layered"].get("water_file") or "surfaces.npz"),
-                offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
-            )
-            if water is not None:
-                water["maptile_role"] = "water"
-                layered["water_object"] = water.name
-    if scene["layered"].get("harbour"):
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer(f"{prefix}_Haven", f"{prefix}_Haven"):
-            layered["harbour_objects"] = build_harbour(scene, work_dir, prefix)
+    # own in it. What the ground's calls report goes into `layered`.
+    layered = add_ground(scene, work_dir, out_dir)
+    built = add_buildings(scene, work_dir, out_dir)
+    layered.update(add_waterside(scene, work_dir, out_dir))
     if "tree" in extra_textures:
         with _Layer("Trees", "Trees"):
             build_trees(
@@ -237,22 +138,15 @@ def main() -> int:
             )
 
     if "furniture" in extra_textures:
-        # One material for both: the atlas covers a brick wall and a wooden
-        # bench alike, and sharing it keeps the whole streetscape to one draw.
+        # One material for the furniture and the walls and fences: the atlas
+        # covers a brick wall and a wooden bench alike, and sharing it keeps
+        # the whole streetscape to one draw.
         furniture_material = make_textured_material(
             "M_furniture", extra_textures["furniture"], roughness=0.55
         )
         with _Layer("Street furniture"):
             build_furniture(scene, work_dir, furniture_material)
-        with _Layer("Barriers", "Barriers"):
-            build_barriers(
-                scene,
-                work_dir,
-                furniture_material,
-                make_cutout_material("M_fence", extra_textures["fence"], roughness=0.6)
-                if "fence" in extra_textures
-                else None,
-            )
+    layered.update(add_barriers(scene, work_dir, out_dir))
 
     if "sign" in extra_textures:
         # Sign faces are retroreflective sheeting: smoother than the street
@@ -264,14 +158,7 @@ def main() -> int:
                 make_cutout_material("M_signs", extra_textures["sign"], roughness=0.4),
             )
 
-    if scene["layered"].get("guardrails"):
-        # The motorway's guardrails: a barrier like the walls and fences, so
-        # in their collection and under their parent.
-        prefix = str(scene["layered"].get("prefix") or "Area")
-        with _Layer("Barriers", "Barriers"):
-            rail = build_guardrails(scene, work_dir, prefix)
-            if rail is not None:
-                layered["guardrail_object"] = rail.name
+    layered.update(add_guardrails(scene, work_dir, out_dir))
     if "traffic" in extra_textures:
         with _Layer("Traffic", "Traffic"):
             build_traffic(
@@ -288,22 +175,7 @@ def main() -> int:
     with _Layer("Landmarks", "Landmarks"):
         build_landmarks(scene, work_dir)
 
-
-    if "rail" in extra_textures:
-        with _Layer("Rail", "Rails"):
-            build_rails(
-                scene,
-                work_dir,
-                make_textured_material("M_rail", extra_textures["rail"], roughness=0.7),
-            )
-
-    if (scene.get("platforms") or {}).get("file"):
-        with _Layer("Perrons", "Perrons"):
-            build_platforms(scene, work_dir)
-
-    if "structure" in extra_textures:
-        with _Layer("Structures", "Structures"):
-            build_structures(scene, work_dir, structure_material)
+    layered.update(add_railways_and_bridges(scene, work_dir, out_dir))
 
     # The furniture atlas as steel, paint, wood and glass, once everything
     # that draws with it is built.
@@ -355,9 +227,10 @@ def main() -> int:
         },
         "objects": [obj.name for obj in bpy.context.scene.objects],
         "materials": [m.name for m in bpy.data.materials],
-        # Where the roofs ended up: on the atlas or on the aerial. Read back
-        # by the checks, which otherwise only know what was planned.
-        "roofs": roof_report,
+        # What the buildings report: where the roofs ended up, on the atlas
+        # or on the aerial. Read back by the checks, which otherwise only
+        # know what was planned.
+        **built,
         "collision": {
             "objects": collision,
             # The layers with no proxy, and which object to collide with

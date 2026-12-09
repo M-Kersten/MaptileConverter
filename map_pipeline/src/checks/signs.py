@@ -65,3 +65,11 @@ def check_signs(report: CheckReport, signs, bbox: BBox) -> None:
             bool((tops > 1.5).all() and (tops < 8.0).all()),
             f"pole tops {tops.min():.1f} to {tops.max():.1f} m above the ground",
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (140, lambda report, run: check_signs(
+        report, run.signs if run.want.signs else None, run.config.bbox
+    )),
+)

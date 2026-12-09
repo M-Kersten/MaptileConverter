@@ -168,71 +168,37 @@ def write_web_view(work_dir: Path, out_dir: Path, blend: Path) -> dict:
         return {}
 
 
-def copy_textures(
-    scene: dict, work_dir: Path, out_dir: Path
-) -> tuple[Path, list[tuple[Path, Path | None]], dict[str, Path]]:
-    """Place the textures beside the FBX before the materials reference them."""
+def place_texture(work_dir: Path, out_dir: Path, name: str | None) -> Path | None:
+    """A texture from the work dir copied beside the FBX, where the materials
+    reference it, or None when the work dir has none by that name."""
+    if not name or not (work_dir / name).is_file():
+        return None
     out_dir.mkdir(parents=True, exist_ok=True)
+    source, copy = work_dir / name, out_dir / name
+    if source.resolve() != copy.resolve():
+        shutil.copyfile(source, copy)
+    return copy
 
-    def copy(name: str) -> Path:
-        src = work_dir / name
-        dst = out_dir / name
-        if src.resolve() != dst.resolve():
-            shutil.copyfile(src, dst)
-        return dst
+
+def copy_textures(scene: dict, work_dir: Path, out_dir: Path) -> tuple[Path, dict[str, Path]]:
+    """Place the photo and the atlases main.py draws with beside the FBX,
+    before the materials reference them. The ground's, the buildings' and the
+    structures' builders place their own (`place_texture`)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     aerial_src = work_dir / scene["aerial"]["file"]
     aerial_dst = out_dir / scene["export"]["aerial_name"]
     if aerial_src.resolve() != aerial_dst.resolve():
         shutil.copyfile(aerial_src, aerial_dst)
 
-    normals = scene["facade"].get("normal_files") or [None] * len(
-        scene["facade"]["files"]
-    )
-    facades = [
-        (copy(name), copy(normal) if normal else None)
-        for name, normal in zip(scene["facade"]["files"], normals)
-    ]
-    # Atlas pages of walls drawn for themselves (or wearing their photos),
-    # each with its normal map where it has one.
-    photo_files = scene["facade"].get("photo_files", [])
-    photo_normals = scene["facade"].get("photo_normal_files") or [""] * len(photo_files)
-    scene["_photo_pages"] = [copy(name) for name in photo_files]
-    scene["_photo_normals"] = [copy(name) if name else None for name in photo_normals]
-
     extras: dict[str, Path] = {}
     for key, section in (
         ("tree", "trees"),
         ("furniture", "furniture"),
         ("sign", "signs"),
-        ("fence", "barriers"),
         ("traffic", "traffic"),
-        ("rail", "rails"),
-        ("structure", "structures"),
     ):
-        name = scene.get(section, {}).get("texture")
-        if name and (work_dir / name).is_file():
-            extras[key] = copy(name)
-    # Photographed paving for the layered ground's materials.
-    paving = {}
-    for material, entry in ((scene.get("layered") or {}).get("paving") or {}).items():
-        colour = entry.get("colour")
-        if not colour or not (work_dir / colour).is_file():
-            continue
-        normal = entry.get("normal")
-        paving[material] = {
-            **entry,
-            "colour_path": copy(colour),
-            "normal_path": copy(normal) if normal and (work_dir / normal).is_file() else None,
-        }
-    scene["_paving"] = paving
-    # The lining of the passages under buildings is the tunnels' concrete.
-    passage = scene.get("buildings", {}).get("passage_texture")
-    if passage and (work_dir / passage).is_file():
-        extras["passage"] = copy(passage)
-    # The roof atlas pages, kept in order: a page's number is its material's.
-    roof_names = (scene.get("roofs") or {}).get("textures") or []
-    if roof_names and all((work_dir / name).is_file() for name in roof_names):
-        for index, name in enumerate(roof_names):
-            extras[f"roof_{index:02d}"] = copy(name)
-    return aerial_dst, facades, extras
+        copy = place_texture(work_dir, out_dir, scene.get(section, {}).get("texture"))
+        if copy is not None:
+            extras[key] = copy
+    return aerial_dst, extras

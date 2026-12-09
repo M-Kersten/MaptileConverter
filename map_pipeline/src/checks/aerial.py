@@ -49,3 +49,7 @@ def check_aerial(report: CheckReport, aerial, bbox: BBox) -> None:
             f"world file resolution {values[0]:.6f} x {-values[3]:.6f} m/px "
             f"(expected {expected_x:.6f} x {expected_y:.6f})",
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = ((200, lambda report, run: check_aerial(report, run.aerial, run.config.bbox)),)

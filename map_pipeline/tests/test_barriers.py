@@ -685,7 +685,7 @@ class TestStreetDetail(unittest.TestCase):
         self.assertIsNone(_footprint_lookup(None))
 
     def test_the_pipeline_hands_the_barriers_the_surface_model(self):
-        source = (Path(__file__).resolve().parents[1] / "pipeline.py").read_text()
+        source = (Path(__file__).resolve().parents[1] / "src" / "stages" / "structures.py").read_text()
         start = source.index("barriers = build_barriers(")
         self.assertIn("surface_at=", source[start:start + 1400])
         self.assertIn("buildings=buildings", source[start:start + 1400])

@@ -5,10 +5,18 @@ scale mistake, and those always show up in the numbers. These checks run without
 anyone looking at the model, so a bad run reports itself.
 
 Each module holds the checks on one subject, and `report` the report they all
-write into. `pipeline.py` runs them in turn.
+write into. Each lists in `CHECKS` how the pipeline runs its checks: pairs
+of a rank and a call that gets the report and the run (`src.stages.Run`) and
+reads off the run what it checks and whether it applies. `run_checks` finds
+them all and runs them in order of rank, which is their order in
+validation.json; a check added to a module's list, or a new module here,
+runs without an edit anywhere else.
 """
 
 from __future__ import annotations
+
+import importlib
+import pkgutil
 
 from .aerial import check_aerial
 from .barriers import check_barriers
@@ -30,8 +38,20 @@ from .terrain import check_bbox, check_built_terrain, check_terrain, check_terra
 from .traffic import check_traffic
 from .trees import check_trees
 
+
+def run_checks(report: CheckReport, run) -> CheckReport:
+    """Every check the modules here list, in order of rank."""
+    found = []
+    for info in pkgutil.iter_modules(__path__):
+        module = importlib.import_module(f"{__name__}.{info.name}")
+        found.extend(getattr(module, "CHECKS", ()))
+    for _, check in sorted(found, key=lambda pair: pair[0]):
+        check(report, run)
+    return report
+
+
 __all__ = [
-    "Check", "CheckReport", "write_report", "check_aerial", "check_barriers",
+    "Check", "CheckReport", "run_checks", "write_report", "check_aerial", "check_barriers",
     "check_bbox", "check_buildings", "check_buildings_on_terrain",
     "check_built_terrain", "check_export", "check_fbx_reimport", "check_furniture",
     "check_guardrails", "check_harbour", "check_layered", "check_passages",

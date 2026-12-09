@@ -112,3 +112,19 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
                f"{where_deep[2]:.2f} m NAP" if deepest > 0.30 else "")
             + (f" ({unread} points over a tunnel mouth not measured)" if unread else ""),
         )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+def _barriers(report: CheckReport, run) -> None:
+    # Against what they were placed on: the model's own surface, which
+    # is the road where there is one and the terrain as drawn elsewhere.
+    check_barriers(
+        report, run.barriers if run.want.barriers else None, run.terrain.surface,
+        deck_at=run.deck_at,
+        # The ground at a tunnel mouth was reshaped after the barriers
+        # were stood on it; what stands there says nothing about them.
+        mouths=getattr(getattr(run.terrain, "mesh", None), "mouths", None),
+    )
+
+
+CHECKS = ((160, _barriers),)

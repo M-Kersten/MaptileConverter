@@ -149,3 +149,28 @@ def check_layered(
                 f"{int(built.get('kerbed_objects', 0))} walkway objects with the curb "
                 f"generator: {raw} faces become {evaluated} with their kerbs",
             )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+def _layered(report: CheckReport, run) -> None:
+    """Read back from what Blender built, so not on a run without it."""
+    if run.args.skip_blender:
+        return
+    curb = run.config.layered["curb"]
+    check_layered(
+        report, run.work_dir, run.ground_layers,
+        kerbs=bool(run.config.layered.get("kerbs", True)),
+        # The kerb's top, or the walkway's where the generator lifts
+        # it by its own offset at a tight corner, whichever is higher.
+        kerb_top_m=max(
+            float(curb["height_m"]),
+            float(curb["height_m"]) - float(curb["height_offset_curb_m"])
+            + float(curb["walkway_height_offset_m"]),
+        ),
+        kerb_width_m=float(curb["width_m"]),
+        water_expected=bool(run.surfaces.water)
+        and bool(run.config.layered.get("water_surface", True)),
+    )
+
+
+CHECKS = ((80, _layered),)

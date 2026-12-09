@@ -120,3 +120,12 @@ def check_platforms(report: CheckReport, platforms, terrain, *, furniture=None) 
                 bool((off <= 0.01).all()),
                 f"{int(on.sum())} objects on the platforms, within {off.max():.2f} m of the top",
             )
+
+
+# How the pipeline runs these: (rank in validation.json, call with the run).
+CHECKS = (
+    (180, lambda report, run: check_platforms(
+        report, run.platforms if run.want.platforms else None, run.terrain,
+        furniture=run.furniture if run.want.furniture else None,
+    )),
+)

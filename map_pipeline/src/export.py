@@ -93,29 +93,24 @@ ATTRIBUTION = {
 }
 
 
-def roof_material_name(page: int, pages: int) -> str:
-    """`M_roof` for one page, `M_roof_00` and up for several, as the facades."""
-    return "M_roof" if pages == 1 else f"M_roof_{page:02d}"
-
-
 def build_metadata(
     *,
     name: str,
     geo: GeoContext,
     terrain,
     aerial,
-    buildings,
-    facade_cfg: dict,
+    buildings: dict,
+    materials: dict,
     lod: str,
     ahn_model: str,
     trees=None,
     extra: dict[str, Any] | None = None,
-    roof_files: list[str] | None = None,
 ) -> dict:
     """Assemble the metadata document.
 
-    `roof_files` names the roof atlas pages when the roofs have their own
-    photo, which changes what the materials are for.
+    `buildings` and `materials` are the buildings' blocks
+    (`src.stages.buildings.metadata`): their numbers, and what the photo, the
+    roof pages and the facades are for.
     """
     bbox = geo.bbox
     wgs = rd_bbox_to_wgs84(bbox)
@@ -144,11 +139,7 @@ def build_metadata(
             **terrain.stats(),
         },
         "aerial": aerial.to_dict(),
-        "buildings": {
-            **buildings.stats(),
-            "lod": lod,
-            "ground_surfaces": "dropped (hidden under the terrain)",
-        },
+        "buildings": dict(buildings),
         "trees": (
             {
                 **trees.stats(),
@@ -160,38 +151,7 @@ def build_metadata(
             else {"count": 0}
         ),
         "materials": {
-            "M_aerial": (
-                "aerial ortho, top-down planar UV; used on the terrain"
-                if roof_files
-                else "aerial ortho, top-down planar UV; used on terrain and roofs"
-            ),
-            **(
-                {
-                    roof_material_name(i, len(roof_files)): (
-                        f"roof atlas {name}: the ortho over each roof at a finer "
-                        "resolution than the ground, one rectangle per building "
-                        "or terrace, top-down UV into it"
-                    )
-                    for i, name in enumerate(roof_files)
-                }
-                if roof_files
-                else {}
-            ),
-            "M_facade": (
-                "generated facade, UV in metres: "
-                f"{facade_cfg['tile_width_m']} m per tile across, "
-                f"one storey up (nominal {facade_cfg['floor_height_m']} m)"
-            ),
-            **(
-                {
-                    "M_facade_ground": (
-                        "ground storey, one tile over "
-                        f"{facade_cfg['ground_floor_height_m']} m"
-                    )
-                }
-                if facade_cfg.get("ground_floor")
-                else {}
-            ),
+            **materials,
             **({"M_tree": "bark and foliage atlas"} if trees and len(trees) else {}),
         },
         "unity_import": {
@@ -231,66 +191,40 @@ def write_scene_description(
     geo: GeoContext,
     terrain,
     aerial,
-    facade_paths: list[tuple[Path, Path | None]],
-    facade_cfg: dict,
-    buildings_cfg: dict,
     export_cfg: dict,
     work_dir: Path,
     tree_texture: Path | None = None,
     furniture_texture: Path | None = None,
     sign_texture: Path | None = None,
     traffic_texture: Path | None = None,
-    landmark_file: Path | None = None,
     furniture_cfg: dict | None = None,
-    fence_texture: Path | None = None,
-    barriers_cfg: dict | None = None,
-    rail_texture: Path | None = None,
-    rail_kind_names: dict | None = None,
-    platform_file: str | None = None,
-    structure_texture: Path | None = None,
-    structure_brick: tuple[Path, Path] | None = None,
-    deck_paving: str | None = None,
-    structure_kind_names: dict | None = None,
-    passage_texture: Path | None = None,
-    ground_variants: int = 0,
-    photo_textures: list[Path] | None = None,
-    photo_normals: list | None = None,
-    layered: dict | None = None,
-    roof_atlas=None,
     kit: dict | None = None,
+    buildings: dict | None = None,
+    ground: dict | None = None,
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
     Keeping the heavy parsing on this side is what lets ``blender/scene/`` stay a
     thin reader instead of depending on a CityJSON add-on inside Blender.
+
+    `buildings` and `ground` are the blocks of the buildings' stages and of
+    the ground's (`scene` in `src/stages/`). The buildings' `buildings`,
+    `roofs` and `facade` go where Blender has always found them, the rest of
+    theirs and the ground's after the street detail, and the ground itself
+    (`layered`) last.
     """
     local = geo.local_bbox()
     furniture_cfg = furniture_cfg or {}
+    buildings, ground = dict(buildings or {}), dict(ground or {})
+    layered = ground.pop("layered", None)
     scene = {
         "name": name,
         "origin_rd": [geo.origin_x, geo.origin_y],
         "ground_z_offset_nap": float(terrain.center_z_nap),
         "bbox_rd": geo.bbox.as_list(),
         "bbox_local": local.as_list(),
-        "buildings": {
-            "file": "buildings.npz",
-            # Concrete for the lining of the passages cut under buildings.
-            **({"passage_texture": passage_texture.name} if passage_texture is not None else {}),
-        },
-        # The roofs' own photo: the pages, and the UVs per roof triangle in
-        # buildings.npz order. Empty when the roofs are on the aerial.
-        "roofs": (
-            {
-                "file": "roofs.npz",
-                "textures": list(roof_atlas.files),
-                "materials": [
-                    roof_material_name(i, len(roof_atlas.files))
-                    for i in range(len(roof_atlas.files))
-                ],
-            }
-            if roof_atlas is not None and roof_atlas.ok
-            else {}
-        ),
+        "buildings": buildings.pop("buildings", {}),
+        "roofs": buildings.pop("roofs", {}),
         "aerial": {
             "file": aerial.path.name,
             "bbox_rd": aerial.bbox.as_list(),
@@ -299,31 +233,7 @@ def write_scene_description(
             "bbox_local": local.as_list(),
             "size_px": aerial.size_px,
         },
-        "facade": {
-            "files": [colour.name for colour, _ in facade_paths],
-            "normal_files": [
-                normal.name if normal else None for _, normal in facade_paths
-            ],
-            "tile_width_m": float(facade_cfg["tile_width_m"]),
-            "floor_height_m": float(facade_cfg["floor_height_m"]),
-            "variants": len(facade_paths),
-            "ground_floor": bool(facade_cfg.get("ground_floor", False)),
-            "ground_variants": int(ground_variants),
-            # Atlas pages of walls that wear their own street photos, read by
-            # the buildings' per-triangle photo page and UVs.
-            "photo_files": [path.name for path in (photo_textures or [])],
-            # A normal map per page, or "" for a page of photographs.
-            "photo_normal_files": [
-                path.name if path else "" for path in (photo_normals or [None] * len(photo_textures or []))
-            ],
-            "ground_floor_height_m": float(
-                facade_cfg.get("ground_floor_height_m", 3.6)
-            ),
-            "monumental_tile_m": float(facade_cfg.get("monumental_tile_m", 7.0)),
-            "monumental_bay_m": float(facade_cfg.get("monumental_bay_m", 9.0)),
-            "industrial_tile_m": float(facade_cfg.get("industrial_tile_m", 9.0)),
-            "industrial_bay_m": float(facade_cfg.get("industrial_bay_m", 6.0)),
-        },
+        "facade": buildings.pop("facade", {}),
         "trees": (
             {"file": "trees.npz", "texture": tree_texture.name}
             if tree_texture is not None
@@ -360,54 +270,10 @@ def write_scene_description(
             if traffic_texture is not None
             else {}
         ),
-        # Windmill sails, wind turbines, doors and solar panels, as triangles.
-        "landmarks": {"file": landmark_file.name} if landmark_file is not None else {},
-        # Barriers share the furniture atlas, so they are gated on the same
-        # texture existing rather than on one of their own.
-        "barriers": (
-            {
-                "file": "barriers.npz",
-                # The alpha-clipped fence texture, not the furniture atlas:
-                # a fence is mostly holes and the atlas has none.
-                "texture": fence_texture.name,
-                "fence_tile_m": float(
-                    (barriers_cfg or {}).get("fence_tile_m", 2.5)
-                ),
-            }
-            if fence_texture is not None
-            else {}
-        ),
-        "rails": (
-            {
-                "file": "rails.npz",
-                "texture": rail_texture.name,
-                "kind_names": rail_kind_names or {},
-                # Metres of track one tile of the atlas covers, which is what
-                # puts the sleepers at roughly their real spacing.
-                "tile_length_m": 2.0,
-            }
-            if rail_texture is not None
-            else {}
-        ),
-        # Station platforms (`src/platforms.py`): one object each, in plain
-        # materials by name, so a photographed paving of the same name wins.
-        "platforms": {"file": platform_file} if platform_file else {},
-        "structures": (
-            {
-                "file": "structures.npz",
-                "texture": structure_texture.name,
-                "kind_names": structure_kind_names or {},
-                # Brick for the sides and arches of bridge bodies, and the
-                # ground's own paving for the top of their decks.
-                **(
-                    {"brick_texture": structure_brick[0].name, "brick_normal": structure_brick[1].name}
-                    if structure_brick else {}
-                ),
-                **({"deck_paving": deck_paving} if deck_paving else {}),
-            }
-            if structure_texture is not None
-            else {}
-        ),
+        # The rest of the buildings' blocks (the landmarks), and the ground's
+        # but the ground itself: the barriers, rails, platforms and structures.
+        **buildings,
+        **ground,
         "export": {
             "fbx_name": export_cfg["fbx_name"],
             "aerial_name": export_cfg["aerial_name"],
@@ -426,9 +292,6 @@ def write_scene_description(
         # Empty keeps the flat atlases.
         "kit": dict(kit or {}),
     }
-    # The modellers' ground: the coarse terrain with roads, walkways and
-    # grass as their own objects in it, and the walkways carry the curb
-    # generator.
     if layered:
         scene["layered"] = dict(layered)
 
@@ -502,7 +365,6 @@ def write_attribution(
 __all__ = [
     "ATTRIBUTION",
     "build_metadata",
-    "roof_material_name",
     "write_attribution",
     "write_metadata",
     "write_scene_description",
