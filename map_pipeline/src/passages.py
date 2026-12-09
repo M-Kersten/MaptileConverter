@@ -219,9 +219,9 @@ def opening(geometry, radius: float):
     try:
         return widened.intersection(geometry)
     except shapely.errors.GEOSException:
-        # A mitred corner can come back a hair off the edge it was cut from
-        # (golden/nieuwbouw has one); on a millimetre grid the two meet.
-        return shapely.intersection(widened, geometry, grid_size=1e-3)
+        # A mitred buffer can cross itself (golden/nieuwbouw has one), and
+        # GEOS refuses to overlay it; buffer(0) undoes the crossing.
+        return widened.buffer(0).intersection(geometry)
 
 
 class SurfaceHeights:
