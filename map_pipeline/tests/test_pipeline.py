@@ -2034,7 +2034,7 @@ class TestRoofAtlas(unittest.TestCase):
         self.assertFalse(atlas.ok)
 
     def test_blender_puts_the_roofs_on_their_pages(self):
-        """process.py, exec'd against stubs: every roof triangle that has a
+        """blender/scene/, exec'd against stubs: every roof triangle that has a
         rectangle gets its page's material and the UVs from roofs.npz, and a
         mismatched file puts them all back on the aerial."""
         from src.buildings import Building, BuildingSet, save_buildings
@@ -5514,6 +5514,22 @@ class TestConfig(unittest.TestCase):
                 load_config(path)
 
 
+# The Blender stage: a package of modules, run through its main.py.
+SCENE = REPO_ROOT / "blender" / "scene"
+
+
+def _scene_source() -> str:
+    """Every module of the Blender stage, one after the other.
+
+    Each starts on a `# ---` line, so a definition read out of it by pattern
+    ends where its module does.
+    """
+    return "".join(
+        f"\n# --- {path.name}\n" + path.read_text(encoding="utf-8")
+        for path in sorted(SCENE.glob("*.py"))
+    )
+
+
 class TestBlenderStageIsolation(unittest.TestCase):
     """The Blender scripts may only use what Blender itself bundles.
 
@@ -5549,12 +5565,16 @@ class TestBlenderStageIsolation(unittest.TestCase):
         return modules
 
     def test_blender_scripts_import_nothing_extra(self):
-        scripts = sorted((REPO_ROOT / "blender").glob("*.py"))
+        scripts = sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py"))
         self.assertTrue(scripts, "no Blender scripts found")
-        # A script may import another one beside it -- process.py writes the
-        # 3D view with web_export.py -- because that one is held to this
-        # same rule here.
-        allowed = self.BUNDLED | set(sys.stdlib_module_names) | {s.stem for s in scripts}
+        # A script may import another one beside it -- the scene package
+        # writes the 3D view with web_export.py, and its modules import each
+        # other as `scene.<module>` -- because those are held to this same
+        # rule here.
+        allowed = (
+            self.BUNDLED | set(sys.stdlib_module_names) | {"scene"}
+            | {s.stem for s in scripts if s.parent.name == "blender"}
+        )
 
         for script in scripts:
             extra = self._imported_modules(script) - allowed
@@ -5568,13 +5588,51 @@ class TestBlenderStageIsolation(unittest.TestCase):
 
     def test_blender_scripts_do_not_import_the_pipeline(self):
         """They read intermediate files, so they never need src/."""
-        for script in sorted((REPO_ROOT / "blender").glob("*.py")):
+        for script in sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py")):
             modules = self._imported_modules(script)
             self.assertNotIn("src", modules, f"{script.name} imports src")
             self.assertFalse(
                 any(m.startswith("<relative:") for m in modules),
                 f"{script.name} uses a relative import",
             )
+
+
+@unittest.skipUnless(os.name == "posix", "the stand-in Blender is a script with a #! line")
+class TestBlenderStageThroughAnExecutable(unittest.TestCase):
+    """`--blender <exe>` runs the stage as Blender runs a script: with
+    Blender's own bpy, nothing of the script's folder on the path, and its
+    arguments after `--`. The pip module, the default here, runs it as a
+    plain script, so the golden builds never take this way."""
+
+    def test_the_script_finds_its_package_and_its_arguments(self):
+        import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "bundled").mkdir()
+            (folder / "bundled" / "bpy.py").write_text(
+                "class app:\n    version = (5, 2, 0)\n    version_string = 'stand-in'\n",
+                encoding="utf-8",
+            )
+            blender = folder / "blender"
+            blender.write_text(
+                f"#!{sys.executable} -P\n"
+                "import runpy, sys\n"
+                f"sys.path.insert(0, {str(folder / 'bundled')!r})\n"
+                "runpy.run_path(sys.argv[sys.argv.index('--python') + 1], run_name='__main__')\n",
+                encoding="utf-8",
+            )
+            blender.chmod(0o755)
+            work = (folder / "work").resolve()
+            work.mkdir()
+            with self.assertLogs("pipeline", level="INFO") as logs, self.assertRaises(SystemExit):
+                pipeline.run_blender_stage(work, folder / "out", str(blender), "model.fbx")
+
+        said = "\n".join(logs.output)
+        # Imported, started, and stopped where a stage given an empty work
+        # folder stops.
+        self.assertIn("Blender stand-in on", said)
+        self.assertIn(f"missing {work / 'scene.json'}; run the Python stages first", said)
 
 
 def _blender_mesh_calls():
@@ -5617,14 +5675,12 @@ def _blender_mesh_calls():
 
 
 def _stubbed_process(record):
-    """blender/process.py's functions, exec'd against stubs instead of bpy.
+    """blender/scene/'s functions, exec'd against stubs instead of bpy.
 
     `record(name, vertices, loops, starts, totals, uvs, mats, materials, **kw)`
     stands in for `build_mesh_object` and sees what each builder hands it.
     """
-    import re
-
-    source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+    import ast
 
     class FakeAttributes:
         """Mesh attributes: created and filled, never read back here."""
@@ -5694,13 +5750,15 @@ def _stubbed_process(record):
         "make_textured_material": lambda *a, **k: "M",
         "make_plain_material": lambda *a, **k: "M",
     }
-    # Pull in every helper the builders lean on, in file order.
-    for match in re.finditer(r"\ndef (\w+)\(.*?\n(?=\ndef |\n# ---|\Z)", source, re.S):
+    # Pull in every helper and table the builders lean on, module by module.
+    for node in ast.parse(_scene_source()).body:
+        if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)):
+            continue
         # Stubbed above, and the real ones need bpy.
-        if match.group(1) in ("build_mesh_object", "make_plain_material"):
+        if getattr(node, "name", None) in ("build_mesh_object", "make_plain_material"):
             continue
         try:
-            exec(match.group(0), namespace)  # noqa: S102 - our own source
+            exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102 - our own source
         except Exception:  # noqa: BLE001 - helpers needing bpy are not our target
             pass
     return namespace
@@ -5794,7 +5852,7 @@ def _run_blender_builders(namespace, calls, rng, folder):
     ):
         function = namespace.get(name)
         if function is None:
-            yield name, [], "not found in process.py"
+            yield name, [], "not found in blender/scene"
             continue
         calls.clear()
         try:
@@ -5822,7 +5880,7 @@ class TestTreeShape(unittest.TestCase):
     def _shapes():
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {"np": np}
         for constant in ("TREE_TRUNK_FRACTIONS", "TREE_SHAPES_PER_KIND"):
             line = re.search(rf"\n{constant} = .*\n", source)
@@ -6318,11 +6376,11 @@ def _module_assignment(path: Path, name: str):
 class TestUnityExport(unittest.TestCase):
     """What the FBX promises Unity, pinned where it can be read."""
 
-    PROCESS = REPO_ROOT / "blender" / "process.py"
+    EXPORT = SCENE / "export.py"
     TOOLS = REPO_ROOT / "blender" / "maptile_tools.py"
 
     def test_the_settings_are_the_ones_measured_to_work(self):
-        settings = _module_assignment(self.PROCESS, "FBX_SETTINGS")
+        settings = _module_assignment(self.EXPORT, "FBX_SETTINGS")
         self.assertEqual(settings["axis_forward"], "-Z")
         self.assertEqual(settings["axis_up"], "Y")
         self.assertEqual(settings["apply_scale_options"], "FBX_SCALE_ALL")
@@ -6336,7 +6394,7 @@ class TestUnityExport(unittest.TestCase):
         self.assertTrue(settings["use_custom_props"])
 
     def test_a_re_export_from_the_tools_matches_the_pipeline(self):
-        settings = _module_assignment(self.PROCESS, "FBX_SETTINGS")
+        settings = _module_assignment(self.EXPORT, "FBX_SETTINGS")
         tools = _call_keywords(self.TOOLS, "export_unity_fbx", "export_scene.fbx")
         self.assertEqual(tools, settings)
 
@@ -6346,7 +6404,7 @@ class TestUnityExport(unittest.TestCase):
         Blender's FIXED method splits the same way."""
         import ast
 
-        source = self.PROCESS.read_text(encoding="utf-8")
+        source = _scene_source()
         self.assertIn('modifier.quad_method = quads', source)
         tree = ast.parse(source)
         for name in ("build_layered", "_layer_objects"):
@@ -6361,7 +6419,7 @@ class TestUnityExport(unittest.TestCase):
                 self.assertEqual(quads, "FIXED", name)
 
     def test_every_layer_is_gathered_under_a_parent(self):
-        source = self.PROCESS.read_text(encoding="utf-8")
+        source = _scene_source()
         for layer in ('_Layer(f"{prefix}_Terrain", f"{prefix}_Terrain")', '_Layer("Buildings", "Buildings")',
                       '_Layer("Trees", "Trees")', '_Layer("Collision", "Collision")'):
             self.assertIn(layer, source)
@@ -7590,7 +7648,7 @@ class TestLayeredGround(unittest.TestCase):
 
 
 def _process_namespace(names, extra=None):
-    """Functions and constants from blender/process.py, without Blender.
+    """Functions and constants from blender/scene/, without Blender.
 
     Each is exec'd on its own into one namespace, with whatever stand-ins for
     bpy the caller passes in `extra`.
@@ -7598,7 +7656,7 @@ def _process_namespace(names, extra=None):
     import ast
     import contextlib
 
-    source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+    source = _scene_source()
     namespace = {"np": np, "Path": Path, "log": lambda *a: None, "contextlib": contextlib}
     namespace.update(extra or {})
     for node in ast.parse(source).body:
@@ -7612,7 +7670,7 @@ def _process_namespace(names, extra=None):
             )
         )
         if wanted:
-            exec(compile(ast.Module([node], []), "process.py", "exec"), namespace)  # noqa: S102
+            exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102
     return namespace
 
 
@@ -7695,7 +7753,7 @@ class _FakeMeshObject(dict):
 class TestLayeredInBlender(unittest.TestCase):
     """The Blender stage's half of the layered style, without Blender.
 
-    The functions are exec'd from blender/process.py against stand-ins that
+    The functions are exec'd from blender/scene/ against stand-ins that
     record what Blender would be asked to make: which objects, their
     vertices, and the modifiers stacked on each.
     """
@@ -7910,7 +7968,7 @@ class TestLayeredInBlender(unittest.TestCase):
         """Blender's FBX exporter applies the modifiers the viewport shows,
         whatever its render option says: measured on 4.2 and 5.2, a
         render-only triangulation never reached the file."""
-        for path in (REPO_ROOT / "blender" / "process.py",
+        for path in (SCENE / "export.py",
                      REPO_ROOT / "blender" / "maptile_tools.py"):
             with self.subTest(file=path.name):
                 import ast
@@ -8017,7 +8075,7 @@ class TestIntermediatesNeedNoPickle(unittest.TestCase):
     def test_blender_never_unpickles(self):
         self.assertNotIn(
             "allow_pickle=True",
-            (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8"),
+            _scene_source(),
         )
 
 
@@ -9598,7 +9656,7 @@ class TestCollisionLayer(unittest.TestCase):
     def _tree_ns():
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {"np": np}
         for constant in ("TREE_TRUNK_FRACTIONS", "TREE_SHAPES_PER_KIND"):
             line = re.search(rf"\n{constant} = .*\n", source)
@@ -10389,7 +10447,7 @@ class TestCollisionLayer(unittest.TestCase):
         """`build_collision` and its helpers, with Blender stubbed out."""
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {
             "np": np, "Path": Path, "log": lambda *a: None,
             "build_mesh_object": on_build or (lambda name, *a, **k: name),
@@ -10659,7 +10717,7 @@ class TestCollisionLayer(unittest.TestCase):
         the other 23 are for."""
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         body = re.search(r"\ndef reused_colliders\(.*?\n(?=\ndef )", source, re.S)
         self.assertIsNotNone(body, "reused_colliders moved")
         namespace: dict = {}
@@ -10952,7 +11010,7 @@ class TestStreetDetail(unittest.TestCase):
         from src.facade import FURNITURE_PATCHES
         from src.furniture import MOUNTED_KINDS
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         namespace = {"np": np}
         for name in ("_box", "_bar", "_along", "_bicycle", "_figure", "_ring_solid",
                      "_furniture_pieces"):
@@ -10991,7 +11049,7 @@ class TestStreetDetail(unittest.TestCase):
 
         from src.facade import FURNITURE_PATCHES
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         namespace = {"np": np}
         for name in ("_box", "_bar", "_along", "_bicycle", "_figure", "_ring_solid",
                      "_furniture_pieces"):
@@ -11040,10 +11098,10 @@ class TestStreetDetail(unittest.TestCase):
             )
 
     def test_blenders_fallback_atlas_table_matches(self):
-        """process.py keeps its own copy of the table for an older scene file."""
+        """The Blender stage keeps its own copy of the table for an older scene file."""
         from src.facade import FURNITURE_PATCHES, furniture_uv
 
-        source = (Path(__file__).resolve().parents[1] / "blender" / "process.py").read_text()
+        source = _scene_source()
         for name, *_rest in FURNITURE_PATCHES:
             u, v = furniture_uv(name)
             self.assertIn(f'("{name}", ({u:g}, {v:g}))', source, name)
@@ -12396,8 +12454,8 @@ class TestUIPage(unittest.TestCase):
 
     def test_every_layer_the_blender_stage_makes_has_a_name_on_the_page(self):
         """The layers list says "Bomen", not "Trees". A collection added in
-        process.py without a name here would show up in English."""
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        blender/scene/ without a name here would show up in English."""
+        source = _scene_source()
         made = set(re.findall(r'_Layer\("([^"]+)"', source))
         prefixed = set(re.findall(r'_Layer\(f"\{prefix\}(_\w+)"', source))
         self.assertTrue(made and prefixed, "found no collections; the pattern moved")
@@ -12414,7 +12472,7 @@ class TestUIPage(unittest.TestCase):
         """What a click shows of a building or a tree. maptile_* are the
         pipeline's own bookkeeping and stay out of it; a property the page
         names as null it leaves out on purpose."""
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         carried = {
             key for key in re.findall(r'\b(?:obj|tree|terrain|water)\["(\w+)"\]\s*=', source)
             if not key.startswith("maptile_")
@@ -12991,7 +13049,7 @@ for i in range(10):
     trees.objects.link(tree)
 
 layer("Collision").objects.link(bpy.data.objects.new("Collision_box", box.copy()))
-# Hidden in the viewport, as process.py leaves it.
+# Hidden in the viewport, as the Blender stage leaves it.
 bpy.context.view_layer.layer_collection.children["Collision"].hide_viewport = True
 bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
 """
@@ -13064,10 +13122,9 @@ class TestWebViewInBlender(unittest.TestCase):
         np.testing.assert_allclose(translation[:, 2], -40.0, atol=1e-4)
 
 
-# Each walkway given (points, faces) kerbed as process.py kerbs it, and how
+# Each walkway given (points, faces) kerbed as blender/scene/ kerbs it, and how
 # far the furthest point of the result stands outside the walkway's outline.
 _KERB_RUN = r"""
-import importlib.util
 import json
 import math
 import sys
@@ -13076,11 +13133,11 @@ import bpy
 import numpy as np
 import shapely
 
-source, cases, out = sys.argv[-3:]
-spec = importlib.util.spec_from_file_location("process", source)
-process = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(process)
-curb = process.load_curb_generator()
+blender, cases, out = sys.argv[-3:]
+sys.path.insert(0, blender)
+from scene import ground
+
+curb = ground.load_curb_generator()
 settings = {
     "Width": 0.3, "Height": 0.15, "Height Offset Curb": 0.02, "Curb Slant": 0.6,
     "Bevel": 0.02, "Bevel Inner": 0.015, "Walkway Height Offset": 0.05,
@@ -13096,15 +13153,15 @@ for name, case in json.loads(open(cases).read()).items():
     faces = case["faces"]
     sizes = np.array([len(f) for f in faces])
     starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
-    points, loops = process.split_pinches(points, [i for f in faces for i in f], starts, sizes)
+    points, loops = ground.split_pinches(points, [i for f in faces for i in f], starts, sizes)
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points.tolist(), [], [loops[s:s + n].tolist() for s, n in zip(starts, sizes)])
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     modifier = obj.modifiers.new("CurbGenerator", "NODES")
-    modifier.node_group = process._kerb_group(curb)
+    modifier.node_group = ground._kerb_group(curb)
     for key, value in settings.items():
-        process.set_modifier_input(modifier, key, value)
+        ground.set_modifier_input(modifier, key, value)
     held = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     built = held.to_mesh()
     outline = shapely.union_all([shapely.Polygon(points[f, :2]) for f in faces])
@@ -13138,7 +13195,7 @@ class TestKerbsInBlender(unittest.TestCase):
             (folder / "run.py").write_text(_KERB_RUN, encoding="utf-8")
             (folder / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, str(folder / "run.py"), str(REPO_ROOT / "blender" / "process.py"),
+                [sys.executable, str(folder / "run.py"), str(REPO_ROOT / "blender"),
                  str(folder / "cases.json"), str(folder / "out.json")],
                 capture_output=True, text=True, timeout=600,
             )
@@ -13461,8 +13518,8 @@ class TestUnityPackage(unittest.TestCase):
         self.assertEqual(names["AerialFile"], export["aerial_name"])
         self.assertTrue(export["fbx_name"].endswith(names["ModelExtension"]))
         # The aerial lands beside the FBX under that export name.
-        process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
-        self.assertIn('aerial_dst = out_dir / scene["export"]["aerial_name"]', process)
+        source = _scene_source()
+        self.assertIn('aerial_dst = out_dir / scene["export"]["aerial_name"]', source)
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -13501,7 +13558,7 @@ class TestUnityPackage(unittest.TestCase):
         import ast
 
         names = self._constants("Editor/TerreinLabNames.cs")
-        tree = ast.parse((REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8"))
+        tree = ast.parse(_scene_source())
 
         def makes(node, material):
             return (
@@ -13574,10 +13631,10 @@ class TestUnityPackage(unittest.TestCase):
              "BuildYearKey", "HeightMKey", "KindKey", "DetectedKey",
              "MaptileRoleKey", "MaptileGroundKey"},
         )
-        process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         for key in keys.values():
             self.assertRegex(
-                process, rf'\w+\["{re.escape(key)}"\] = ', f"process.py no longer sets {key}"
+                source, rf'\w+\["{re.escape(key)}"\] = ', f"blender/scene/ no longer sets {key}"
             )
 
 class TestTraffic(unittest.TestCase):
@@ -14035,7 +14092,7 @@ class TestTraffic(unittest.TestCase):
     def test_blender_stage_knows_the_traffic_objects(self):
         from src.traffic import OBJECTS
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         for name in OBJECTS:
             self.assertIn(f'("{name}", ', source)
         self.assertIn('("traffic", "traffic")', source, "the atlas is copied beside the FBX")
@@ -14048,7 +14105,7 @@ class TestStreetFurniture(unittest.TestCase):
     def _blender(*names):
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         namespace = {"np": np}
         for name in ("_box", "_ring_solid", "_furniture_pieces", *names):
             body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
@@ -15856,10 +15913,10 @@ class TestUnityMaterialNames(unittest.TestCase):
         self.assertEqual(names["NormalMapSuffix"], KIT_NORMAL_SUFFIX)
         default = inspect.signature(write_tree_list).parameters["filename"].default
         self.assertEqual(names["TreesFile"], default)
-        process = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
-        self.assertIn(f'MATERIALS_FILE = "{names["MaterialsFile"]}"', process)
+        source = _scene_source()
+        self.assertIn(f'MATERIALS_FILE = "{names["MaterialsFile"]}"', source)
         for group in ("RegisteredTreesGroup", "DetectedTreesGroup"):
-            self.assertIn(f'("{names[group]}", ', process)
+            self.assertIn(f'("{names[group]}", ', source)
         # A mask map is linear data with its alpha kept, never a colour.
         settings = (TestUnityPackage.PACKAGE / "Editor" / "TerreinLabImportSettings.cs").read_text(
             encoding="utf-8"
@@ -15870,25 +15927,28 @@ class TestUnityMaterialNames(unittest.TestCase):
 
 
 _KIT_SCENE = r"""
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 
-source, work, out = sys.argv[-3:]
-spec = importlib.util.spec_from_file_location("process", source)
-process = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(process)
-sys.path.insert(0, str(Path(source).parent.parent))
+blender, work, out = sys.argv[-3:]
+sys.path.insert(0, blender)
+sys.path.insert(0, str(Path(blender).parent))
+from scene.common import build_mesh_object
+from scene.furniture import _box
+from scene.main import reset_scene
+from scene.materials import (
+    apply_kit_materials, make_cutout_material, make_textured_material, write_material_list,
+)
 from src.kit_materials import build_kit_materials
 
-process.reset_scene()
+reset_scene()
 work, out = Path(work), Path(out)
 kit = build_kit_materials(work, size_px=16, photo=False)
-atlas = process.make_textured_material("M_furniture", work / "kit_steel.png", 0.55)
-fence = process.make_cutout_material("M_fence", work / "kit_paint.png", 0.6)
+atlas = make_textured_material("M_furniture", work / "kit_steel.png", 0.55)
+fence = make_cutout_material("M_fence", work / "kit_paint.png", 0.6)
 uv = kit["atlases"]["M_furniture"]
 verts, faces, uvs, slots = [], [], [], []
 offset = 0
@@ -15897,7 +15957,7 @@ for box, name, slot in (
     ((1, 0, 0.45, 3.6, 0.45, 0.05), "wood", 0),
     ((3, 0, 1, 2, 0.05, 2), None, 1),
 ):
-    v, f = process._box(*box)
+    v, f = _box(*box)
     verts.append(v)
     faces.append(f + offset)
     offset += len(v)
@@ -15905,14 +15965,14 @@ for box, name, slot in (
     slots += [slot] * len(f)
 faces = np.vstack(faces)
 n = len(faces)
-obj = process.build_mesh_object(
+obj = build_mesh_object(
     "Furniture", np.vstack(verts), faces.reshape(-1), np.arange(0, n * 3, 3),
     np.full(n, 3), np.vstack(uvs), np.array(slots), [atlas, fence], False,
 )
-counted = process.apply_kit_materials({"kit": kit}, work, out)
+counted = apply_kit_materials({"kit": kit}, work, out)
 loops = np.zeros(len(obj.data.loops) * 2, dtype=np.float32)
 obj.data.uv_layers.active.data.foreach_get("uv", loops)
-process.write_material_list(out)
+write_material_list(out)
 json.dump({
     "counted": counted,
     "slots": [m.name for m in obj.data.materials],
@@ -15936,7 +15996,7 @@ class TestKitMaterialsInBlender(unittest.TestCase):
             (folder / "work" / "area").mkdir(parents=True)
             (folder / "out").mkdir()
             result = subprocess.run(
-                [sys.executable, str(script), str(REPO_ROOT / "blender" / "process.py"),
+                [sys.executable, str(script), str(REPO_ROOT / "blender"),
                  str(folder / "work" / "area"), str(folder / "out")],
                 capture_output=True, text=True, timeout=600,
             )

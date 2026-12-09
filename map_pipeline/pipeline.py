@@ -6,7 +6,7 @@
 The Python stages fetch and prepare everything into ``work/<area>/``, then the
 Blender stage builds the scene and exports:
 
-    blender --background --python blender/process.py -- --work work/<area> --out output/<area>
+    blender --background --python blender/scene/main.py -- --work work/<area> --out output/<area>
 
 Blender is found in this order: an explicit ``--blender`` path, then a
 ``blender`` executable on PATH, then the pip ``bpy`` module driven through this
@@ -480,7 +480,7 @@ def run_blender_stage(
             stale.unlink()
 
     result = run_blender_script(
-        "process.py",
+        "scene/main.py",
         ["--work", str(work_dir), "--out", str(out_dir)],
         blender,
     )

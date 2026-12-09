@@ -375,7 +375,7 @@ Under the hood the Python stages write intermediates to `work/<area>/`, then
 Blender builds the scene:
 
 ```bash
-blender --background --python blender/process.py -- --work work/<area> --out output/<area>
+blender --background --python blender/scene/main.py -- --work work/<area> --out output/<area>
 ```
 
 Blender is located in this order: an explicit `--blender`, then `blender` on
@@ -720,7 +720,8 @@ src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/addresses.py   BAG addresses per building, from the units in it
 src/export.py      metadata.json and the Blender scene description
 src/validate.py    the headless checks
-blender/process.py builds the scene, assigns materials, saves .blend, exports FBX
+blender/scene/     builds the scene, assigns materials, saves .blend, exports FBX;
+                   main.py runs it, with a module per layer beside it
 blender/maptile_tools.py  the Blender add-on shipped beside the model
 blender/photo_match.py  renders the model from where street photos were taken
 blender/web_export.py  the scene as one binary glTF, for the 3D view
@@ -732,7 +733,7 @@ unity/com.terreinlab.importer/  Unity package: imports every model with the
 ```
 
 The heavy CityJSON and raster work all happens on the Python side.
-`blender/process.py` only reads `scene.json`, the npz intermediates and the
+`blender/scene/` only reads `scene.json`, the npz intermediates and the
 textures, so nothing depends on a GUI add-on being present in headless mode.
 
 **The Blender scripts may only import what Blender itself bundles** — `bpy`,
@@ -3407,7 +3408,7 @@ So the patch a face points at now picks a **surface**, and the face gets that
 surface's material (`M_kit_metal`, `M_kit_wood`, `M_kit_red` ...) and UVs boxed out of its own position in metres, so a texture is sampled
 at its real size: a 3.6 m bench on a 1.8 m plank photo shows two lengths of
 plank. The builders do not know: anything drawn with the atlases is converted
-after it is built (`apply_kit_materials` in `blender/process.py`).
+after it is built (`apply_kit_materials` in `blender/scene/materials.py`).
 
 | Surface | Texture set | Poly Haven asset |
 | --- | --- | --- |
