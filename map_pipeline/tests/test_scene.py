@@ -30,18 +30,22 @@ class TestBlenderStageIsolation(unittest.TestCase):
         "gpu_extras",
     }
 
+    # The one module of the pipeline the Blender stage reads.
+    TABLE = "src.materials"
+
     @staticmethod
     def _imported_modules(path: Path) -> set[str]:
+        """Every module a file imports, by its full dotted name."""
         import ast
 
         tree = ast.parse(path.read_text(encoding="utf-8"))
         modules: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                modules |= {alias.name.split(".")[0] for alias in node.names}
+                modules |= {alias.name for alias in node.names}
             elif isinstance(node, ast.ImportFrom):
                 if node.level == 0 and node.module:
-                    modules.add(node.module.split(".")[0])
+                    modules.add(node.module)
                 elif node.level:
                     modules.add(f"<relative:{node.module}>")
         return modules
@@ -51,28 +55,33 @@ class TestBlenderStageIsolation(unittest.TestCase):
         self.assertTrue(scripts, "no Blender scripts found")
         # A script may import another one beside it -- the scene package
         # writes the 3D view with web_export.py, and its modules import each
-        # other as `scene.<module>` -- because those are held to this same
-        # rule here.
+        # other as `scene.<module>` -- and the material table, because those
+        # are held to this same rule here.
         allowed = (
             self.BUNDLED | set(sys.stdlib_module_names) | {"scene"}
             | {s.stem for s in scripts if s.parent.name == "blender"}
         )
+        scripts.append(REPO_ROOT / "src" / "materials.py")
 
         for script in scripts:
-            extra = self._imported_modules(script) - allowed
+            extra = {
+                m for m in self._imported_modules(script)
+                if m.split(".")[0] not in allowed and m != self.TABLE
+            }
             self.assertEqual(
                 extra,
                 set(),
-                f"{script.name} imports {sorted(extra)}, which Blender does not "
-                f"bundle. Move that work into src/ and pass the result through "
-                f"the intermediate files.",
+                f"{script.relative_to(REPO_ROOT)} imports {sorted(extra)}, which "
+                f"Blender does not bundle. Move that work into src/ and pass the "
+                f"result through the intermediate files.",
             )
 
-    def test_blender_scripts_do_not_import_the_pipeline(self):
-        """They read intermediate files, so they never need src/."""
+    def test_blender_scripts_import_only_the_material_table_of_the_pipeline(self):
+        """They read intermediate files, and from src/ the table alone."""
         for script in sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py")):
             modules = self._imported_modules(script)
-            self.assertNotIn("src", modules, f"{script.name} imports src")
+            pipeline = {m for m in modules if m.split(".")[0] == "src"}
+            self.assertLessEqual(pipeline, {self.TABLE}, f"{script.name} imports {pipeline}")
             self.assertFalse(
                 any(m.startswith("<relative:") for m in modules),
                 f"{script.name} uses a relative import",
@@ -175,14 +184,14 @@ def _blender_mesh_calls():
         "build_mesh_object": record,
         "make_material": lambda *a, **k: "M",
         "make_textured_material": lambda *a, **k: "M",
-        "make_plain_material": lambda *a, **k: "M",
+        "table_material": lambda *a, **k: "M",
     }
     # Pull in every helper and table the builders lean on, module by module.
     for node in ast.parse(_scene_source()).body:
         if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign)):
             continue
         # Stubbed above, and the real ones need bpy.
-        if getattr(node, "name", None) in ("build_mesh_object", "make_plain_material"):
+        if getattr(node, "name", None) in ("build_mesh_object", "table_material"):
             continue
         try:
             exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102 - our own source

@@ -56,20 +56,11 @@ LAYER_NAMES = {
 # The word each layer's objects are named with, as in the hand-made file.
 LAYER_WORDS = {ROAD: "Wegen", MOTORWAY: "Snelweg", WALKWAY: "Voetpaden", GRASS: "Gras"}
 
-# Flat colours, named and coloured as in the hand-made file where it has one:
-# linear RGB and roughness. Asfalt, Bakstenen, Beton, Beton_Geel and Gras are
-# theirs; Fietspad and Verharding are the two surfaces their square did not
-# need a colour for.
-MATERIALS: dict[str, tuple[tuple[float, float, float], float]] = {
-    "Asfalt": ((0.0496, 0.0496, 0.0496), 0.5),
-    "Bakstenen": ((0.1414, 0.0969, 0.0822), 0.5),
-    "Fietspad": ((0.2, 0.045, 0.035), 0.6),
-    "Verharding": ((0.25, 0.25, 0.24), 0.7),
-    "Beton_Geel": ((0.6146, 0.4983, 0.1433), 0.5),
-    "Beton": ((0.8, 0.8, 0.8), 0.5),
-    "Gras": ((0.0697, 0.1031, 0.0007), 1.0),
-}
-MATERIAL_NAMES = tuple(MATERIALS)
+# The ground's materials, rows of the material table (src/materials.py), in
+# the order of their slot in a face code. Beton is the kerbs'.
+MATERIAL_NAMES = (
+    "Asfalt", "Bakstenen", "Fietspad", "Verharding", "Beton_Geel", "Beton", "Gras",
+)
 
 # Which outline wins where two overlap, best first. The BGT is a partition,
 # so this only settles the slivers where two surveys disagree.
@@ -222,8 +213,6 @@ class LayeredGround:
 
     def to_npz_fields(self) -> dict:
         fields = self.mesh.to_npz_fields()
-        rgb = np.array([MATERIALS[name][0] for name in MATERIAL_NAMES], dtype=np.float64)
-        rough = np.array([MATERIALS[name][1] for name in MATERIAL_NAMES], dtype=np.float64)
         fields.update(
             face_layer=np.asarray(self.mesh.face_kind, dtype=np.int8),
             face_material=self.face_material.astype(np.int16),
@@ -236,8 +225,6 @@ class LayeredGround:
                 dtype=np.float64,
             ),
             material_names=np.array(MATERIAL_NAMES, dtype=str),
-            material_rgb=rgb,
-            material_roughness=rough,
             terrain_name=np.array(self.terrain_name, dtype=str),
         )
         return fields
@@ -669,7 +656,6 @@ __all__ = [
     "GroundArea",
     "LAYER_NAMES",
     "LayeredGround",
-    "MATERIALS",
     "MATERIAL_NAMES",
     "MOTORWAY",
     "ROAD",

@@ -455,6 +455,7 @@ Other knobs worth knowing:
 src/geo.py         bbox parsing, WGS84 to RD, origin offset
 src/elevation.py   AHN WCS -> GeoTIFF -> regular height grid
 src/layered.py     the ground: BGT polygons into layers, objects and materials
+src/materials.py   the material table: every material's name, flat colour and library set
 src/layered_mesh.py the ground laid out in quads
 src/terrain_mesh.py the ground mesh, and the rows, rungs and fills it is made of
 src/buildings.py   3DBAG API -> CityJSON -> semantic mesh data

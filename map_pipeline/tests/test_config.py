@@ -19,6 +19,20 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.warnings, [])
         self.assertEqual(config.terrain["grid_m"], 2.0)
 
+    def test_a_curb_material_outside_the_table_is_refused_before_the_build(self):
+        area = {
+            "name": "curb",
+            "bbox": {"crs": "EPSG:28992", "xmin": 136000, "ymin": 455000,
+                     "xmax": 137000, "ymax": 456000},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "curb.json"
+            path.write_text(json.dumps({**area, "layered": {"curb": {"curb_material": "Graniet"}}}))
+            with self.assertRaisesRegex(ValueError, "curb_material.*Graniet"):
+                load_config(path)
+            path.write_text(json.dumps({**area, "layered": {"curb": {"walkway_material": "Klinkers_Grijs"}}}))
+            self.assertEqual(load_config(path).layered["curb"]["walkway_material"], "Klinkers_Grijs")
+
     def test_an_old_config_still_loads_and_says_what_changed(self):
         """A config written for the adaptive terrain and the old road mesher
         loads, and every setting that now does nothing is named, with what

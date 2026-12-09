@@ -1,10 +1,14 @@
-"""The materials: textured, cut out and plain, all Principled BSDF."""
+"""The materials: the table's flat colours, and the atlases and the photo,
+all Principled BSDF.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import bpy
+
+from src.materials import material as table_row
 
 
 def new_node_material(name: str):
@@ -110,13 +114,31 @@ def make_cutout_material(name: str, image_path: Path, roughness: float):
     return material
 
 
-def make_plain_material(name: str, colour, roughness: float):
-    """An untextured Principled BSDF: a kerb is grey concrete, not photo."""
+def table_material(name: str):
+    """The material called `name` in the material table, as its flat colour.
+
+    Every material from the table is made here, once, and shared: the ground,
+    the harbour and the bridges all ask for Beton. A cutout (a mesh fence, a
+    railing) is its colour at half opacity; its pattern is only in the library.
+    """
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
+    row = table_row(name)
+    alpha = 0.5 if row.kind == "cutout" else 1.0
     material = new_node_material(name)
     bsdf = material.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
-        bsdf.inputs["Base Color"].default_value = (*colour, 1.0)
+        bsdf.inputs["Base Color"].default_value = (*row.rgb, 1.0)
         if "Roughness" in bsdf.inputs:
-            bsdf.inputs["Roughness"].default_value = roughness
-    material.diffuse_color = (*colour, 1.0)
+            bsdf.inputs["Roughness"].default_value = row.roughness
+        if alpha < 1.0 and "Alpha" in bsdf.inputs:
+            bsdf.inputs["Alpha"].default_value = alpha
+    if alpha < 1.0:
+        # Blender 4.2 renamed the switch for blending.
+        if hasattr(material, "surface_render_method"):
+            material.surface_render_method = "BLENDED"
+        else:
+            material.blend_method = "BLEND"
+    material.diffuse_color = (*row.rgb, alpha)
     return material

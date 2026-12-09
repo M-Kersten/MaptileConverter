@@ -1044,6 +1044,7 @@ previews were looked at. "pick" means: choose with `build_library.py --list`.
 | `Hek_Spijlen` | railings | drawn by the tool, kind `cutout` |
 | `Geluidsscherm` | noise barriers | pick |
 | `Hout`, `Staal`, `Meerpaal` | as today | plain or pick |
+| `Ponton` | pontoons in harbours | plain |
 | `Boomstam`, `Blad` | tree stand-ins | plain |
 
 ## Appendix B. Facade style table

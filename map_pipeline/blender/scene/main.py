@@ -27,10 +27,11 @@ from pathlib import Path
 
 # Blender does not put a script's folder on the path, and the pip module
 # puts this one's, which is the package itself: the package is imported
-# as `scene`, from the folder above it.
-BLENDER_DIR = str(Path(__file__).resolve().parents[1])
-if BLENDER_DIR not in sys.path:
-    sys.path.insert(0, BLENDER_DIR)
+# as `scene`, from the folder above it. The pipeline's folder too, for the
+# one module of it this stage reads: the material table, `src.materials`.
+for folder in (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1]):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
 
 import bpy  # noqa: E402
 
@@ -44,7 +45,6 @@ from scene.export import (  # noqa: E402
     write_web_view,
 )
 from scene.ground import (  # noqa: E402
-    WATER_RGB,
     _layered_summary,
     _terrain_summary,
     build_layered,
@@ -52,8 +52,8 @@ from scene.ground import (  # noqa: E402
 )
 from scene.materials import (  # noqa: E402
     make_cutout_material,
-    make_plain_material,
     make_textured_material,
+    table_material,
 )
 from scene.placed import build_barriers, build_furniture, build_trees  # noqa: E402
 from scene.structures import build_harbour, build_rails, build_structures  # noqa: E402
@@ -165,7 +165,7 @@ def main() -> int:
             water = build_water(
                 scene,
                 work_dir,
-                make_plain_material("Water", WATER_RGB, 0.08),
+                table_material("Water"),
                 name=f"{prefix}_Water",
                 offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),
                 file=str(scene["layered"].get("water_file") or "surfaces.npz"),

@@ -4,26 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import bpy
 import numpy as np
 
 from scene.common import _weld_corners, build_mesh_object, log
-from scene.materials import make_plain_material
+from scene.materials import table_material
 
 
 # The harbour's objects, by kind as harbour.npz numbers them: Dutch names as
-# the modellers name theirs, and a plain material each.
-HARBOUR_OBJECTS = {
-    "quay": ("Kademuren", "Beton", (0.8, 0.8, 0.8), 0.6),
-    "jetty": ("Steigers", "Hout", (0.16, 0.1, 0.055), 0.8),
-    "pontoon": ("Pontons", "Ponton", (0.12, 0.12, 0.13), 0.6),
-    "mooring_post": ("Meerpalen", "Meerpaal", (0.06, 0.05, 0.04), 0.7),
-    "catwalk": ("Loopbruggen", "Beton", (0.8, 0.8, 0.8), 0.6),
-    "fender": ("Remmingswerk", "Hout", (0.16, 0.1, 0.055), 0.8),
-    "railing": ("Leuningen", "Staal", (0.2, 0.22, 0.24), 0.4),
+# the modellers name theirs, and a material from the table each.
+HARBOUR_WORDS = {
+    "quay": "Kademuren", "jetty": "Steigers", "pontoon": "Pontons",
+    "mooring_post": "Meerpalen", "catwalk": "Loopbruggen",
+    "fender": "Remmingswerk", "railing": "Leuningen",
 }
-# Painted steel: the railings along bridges and catwalks.
-RAILING_MATERIAL = ("Staal", (0.2, 0.22, 0.24), 0.4)
+HARBOUR_MATERIALS = {
+    "quay": "Beton", "jetty": "Hout", "pontoon": "Ponton", "mooring_post": "Meerpaal",
+    "catwalk": "Beton", "fender": "Hout", "railing": "Staal",
+}
 
 
 def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
@@ -43,16 +40,13 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
     made = []
     for k, kind in enumerate(names):
         sel = tris[kinds == k]
-        if not len(sel) or kind not in HARBOUR_OBJECTS:
+        if not len(sel) or kind not in HARBOUR_WORDS:
             continue
-        word, material_name, rgb, rough = HARBOUR_OBJECTS[kind]
-        material = bpy.data.materials.get(material_name) or make_plain_material(
-            material_name, rgb, rough
-        )
+        material = table_material(HARBOUR_MATERIALS[kind])
         corners = sel.reshape(-1, 3)
         n = len(sel)
         obj = build_mesh_object(
-            f"{prefix}_{word}",
+            f"{prefix}_{HARBOUR_WORDS[kind]}",
             corners,
             np.arange(n * 3),
             np.arange(0, n * 3, 3),
@@ -240,10 +234,7 @@ def build_structures(scene: dict, work_dir: Path, material):
         loop_xy = corners[indices][:, :2]
         uvs = np.column_stack([loop_xy[:, 0] / 6.0, loop_xy[:, 1] / 6.0])
         # A railing is painted steel, not the concrete of the deck it is on.
-        own = (
-            bpy.data.materials.get(RAILING_MATERIAL[0])
-            or make_plain_material(*RAILING_MATERIAL)
-        ) if label == "railing" else material
+        own = table_material("Staal") if label == "railing" else material
         objects.append(
             build_mesh_object(
                 f"Structures_{label}",
