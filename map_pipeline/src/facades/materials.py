@@ -1,8 +1,9 @@
 """Which row of the material table a wall or a roof wears.
 
 A wall wears a row by its building's kind, its era and what the layout says
-it is built of (brick, plaster, stone), and the layout's wall colour picks
-among the era's bricks and tints the one picked (`wall_material`). A pitched
+it is built of (brick, plaster, stone); the layout's wall colour picks among
+the era's bricks by its family (red, orange, yellow, dark, grey) and tints
+the one picked (`wall_material`). A pitched
 roof wears tiles, slates or thatch by the median colour of its own photo,
 corrugated steel on a shed (`roof_row`).
 
@@ -26,11 +27,12 @@ from ..buildings import (
 )
 from ..materials import material, srgb8
 
-# The bricks of each era: the wall colour picks the nearest, then tints it.
+# The bricks of each era, in order: the wall colour's family (`family`)
+# picks the first of its family, or the first of all, and tints it.
 ERA_BRICK_MATERIALS: dict[str, tuple[str, ...]] = {
     "historic": ("Gevel_Baksteen_Historisch", "Gevel_Baksteen_Paars",
                  "Gevel_Baksteen_Geel", "Gevel_Baksteen_Oranje"),
-    "interbellum": ("Gevel_Baksteen_Rood", "Gevel_Baksteen_Roodbruin",
+    "interbellum": ("Gevel_Baksteen_Roodbruin", "Gevel_Baksteen_Rood",
                     "Gevel_Baksteen_Paars", "Gevel_Baksteen_Oranje"),
     "postwar": ("Gevel_Baksteen_Rood", "Gevel_Baksteen_Geel", "Gevel_Baksteen_Roodbruin"),
     "modern": ("Gevel_Baksteen_Roodbruin", "Gevel_Baksteen_Rood",
@@ -38,6 +40,32 @@ ERA_BRICK_MATERIALS: dict[str, tuple[str, ...]] = {
     "contemporary": ("Gevel_Baksteen_Grijs", "Gevel_Baksteen_Paars",
                      "Gevel_Baksteen_Roodbruin", "Gevel_Baksteen_Geel"),
 }
+# What each brick is, by the look of its photograph.
+BRICK_FAMILY = {
+    "Gevel_Baksteen_Historisch": "red", "Gevel_Baksteen_Rood": "red",
+    "Gevel_Baksteen_Roodbruin": "red", "Gevel_Baksteen_Modern": "red",
+    "Gevel_Baksteen_Oranje": "orange", "Gevel_Baksteen_Geel": "yellow",
+    "Gevel_Baksteen_Paars": "dark", "Gevel_Baksteen_Grijs": "grey",
+}
+
+
+def family(rgb) -> str:
+    """What a wall colour is, in brick: dark (CIE L* under 38), grey (chroma
+    under 15), yellow (hue past 65 degrees, light), orange (hue past 47,
+    strong), else red."""
+    L, a, b = (float(v) for v in lab(np.asarray(rgb, dtype=np.float64)))
+    chroma, hue = float(np.hypot(a, b)), float(np.degrees(np.arctan2(b, a)))
+    if L < 38.0:
+        return "dark"
+    if chroma < 15.0:
+        return "grey"
+    if hue > 65.0 and L > 55.0:
+        return "yellow"
+    if hue > 47.0 and chroma > 25.0:
+        return "orange"
+    return "red"
+
+
 # What the layout says a wall is built of, where that is one row.
 LAYOUT_MATERIALS: dict[str, str] = {
     "plaster": "Gevel_Stuc",
@@ -107,13 +135,6 @@ def _quantised(rgb) -> tuple[int, int, int]:
     return tuple(int(np.clip(round(float(v) / TINT_STEP) * TINT_STEP, 0, 255)) for v in rgb)
 
 
-def nearest_row(rows, rgb) -> str:
-    """Of `rows`, the one whose colour is nearest `rgb`, in CIE Lab."""
-    target = lab(np.asarray(rgb, dtype=np.float64))
-    colours = lab(np.array([row_rgb(r) for r in rows]))
-    return rows[int(np.argmin(((colours - target) ** 2).sum(axis=1)))]
-
-
 def wall_material(row: str, rgb) -> WallMaterial:
     """`row` tinted to the wall colour `rgb`; the row itself where the colour
     is its own, or for no colour at all."""
@@ -152,11 +173,13 @@ def kind_material(archetype: int, year: int | None, identifier: str, *, slender:
 
 
 def layout_row(era: str, layout_material: str, rgb) -> str:
-    """The row of a wall the layout describes: its era's brick nearest its
-    colour, or its plaster or stone."""
+    """The row of a wall the layout describes: its era's brick of its
+    colour's family, or its plaster or stone."""
     if layout_material in LAYOUT_MATERIALS:
         return LAYOUT_MATERIALS[layout_material]
-    return nearest_row(ERA_BRICK_MATERIALS.get(era, ERA_BRICK_MATERIALS["historic"]), rgb)
+    rows = ERA_BRICK_MATERIALS.get(era, ERA_BRICK_MATERIALS["historic"])
+    kind = family(rgb)
+    return next((r for r in rows if BRICK_FAMILY[r] == kind), rows[0])
 
 
 def merge_tints(chosen: list[WallMaterial], cap: int) -> dict[WallMaterial, WallMaterial]:
@@ -250,6 +273,6 @@ def lab(rgb: np.ndarray) -> np.ndarray:
 
 __all__ = [
     "ERA_BRICK_MATERIALS", "KIND_MATERIALS", "LAYOUT_MATERIALS", "PITCHED_DEG", "ROOF_MATERIALS",
-    "WallMaterial", "kind_material", "lab", "layout_row", "merge_tints", "nearest_row", "pick",
+    "WallMaterial", "family", "kind_material", "lab", "layout_row", "merge_tints", "pick",
     "roof_row", "row_of", "tinted_name", "wall_material",
 ]

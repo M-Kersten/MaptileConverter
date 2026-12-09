@@ -143,6 +143,18 @@ class TestMaterials(unittest.TestCase):
         own = srgb8(material("Gevel_Baksteen_Geel").rgb)
         self.assertIsNone(wall_material("Gevel_Baksteen_Geel", own).tint)
 
+    def test_the_wall_colour_picks_its_era_s_brick(self):
+        from src.facades.materials import layout_row
+
+        self.assertEqual(layout_row("historic", "brick", (152, 78, 60)), "Gevel_Baksteen_Historisch")
+        self.assertEqual(layout_row("historic", "brick", (186, 162, 122)), "Gevel_Baksteen_Geel")
+        self.assertEqual(layout_row("historic", "brick", (112, 72, 64)), "Gevel_Baksteen_Paars")
+        self.assertEqual(layout_row("interbellum", "brick", (174, 104, 74)), "Gevel_Baksteen_Oranje")
+        self.assertEqual(layout_row("contemporary", "brick", (134, 130, 124)), "Gevel_Baksteen_Grijs")
+        self.assertEqual(layout_row("postwar", "plaster", (208, 198, 164)), "Gevel_Stuc")
+        # No brick of its family in its era: the era's first.
+        self.assertEqual(layout_row("modern", "brick", (186, 162, 122)), "Gevel_Baksteen_Roodbruin")
+
     def test_measured_colours_share_a_few_tints(self):
         rng = np.random.default_rng(0)
         chosen = [WallMaterial("Gevel_Stuc", tuple(int(v) for v in rng.integers(0, 32, 3) * 8))
