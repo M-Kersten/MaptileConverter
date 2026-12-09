@@ -604,9 +604,12 @@ Other knobs worth knowing:
 | `rails.osm` | `true` | Platform numbers and where trains stop from OpenStreetMap, written with the track through each stop to `station.json`. |
 | `structures.bridges` | `true` | Bridge decks and piers from BGT `overbruggingsdeel`, heights read off the AHN surface model. |
 | `structures.deck_thickness_m` | `0.8` | From a deck's top to its underside, edge beam included. The surface model sees only the top, so this is chosen. `0` is the old flat sheet. |
+| `structures.deck_planes` | `true` | A deck over land as a plane per road, path and square on it, its stairs cut into treads. `false` builds it whole, one level. See "A deck over land is a plane for each thing on it" below. |
+| `structures.ground_under_decks` | `true` | The ground under a deck over land at the height of the road or path under it, read beside the deck. |
 | `structures.tunnels` | `true` | Tunnels from BGT `tunneldeel`: mouths read from the survey, the floor drawn between them. |
 | `structures.tunnel_water_depth_m` | `12.0` | The deepest the bed of the water over a tunnel is drawn. Nothing measures it; see below. |
 | `structures.tunnel_walls` | `true` | The tube: walls and a ceiling looking inward, and a headwall, cap and wing walls at each mouth. `false` leaves the floor alone. |
+| `structures.car_park_ramps` | `true` | A road below ground with no tunnel part over it gets a mouth and a short tube, where the survey shows one. |
 | `usage.enabled` | `true` | BAG building function, deciding the ground storey. |
 | `usage.addresses` | `true` | Each building's address from the BAG units in it, shown when it is clicked. About three times the records of the function alone. |
 | `facade.floor_height_m` | `3.0` | Nominal storey height for the window grid. |
@@ -2022,6 +2025,21 @@ Three things about the geometry are worth knowing:
   canopy stops where a building starts: its outline ran over the station hall,
   whose own roof the survey reads at the same height, and the two flickered
   through one another. The buildings' footprints are cut out of it first.
+- **A slot down a roof is bridged.** Two platform roofs at the north end of
+  Utrecht Centraal have a slot about 4 m wide down their middle, and there the
+  survey sees down to the platform, 4 m under the roof. That spread their
+  readings as far as two roofs on two levels, so they were draped, and dipped
+  into the slot at every lattice point: crumpled foil. The roof is now read on
+  a 1 m grid, and a cell with roof higher than itself within 8 m on both sides,
+  along any of four lines, is lifted to the lower of the two. Both roofs came
+  out flat at 9.4 m, and the flat roofs' median uses the same readings, so a
+  slot no longer pulls a roof down either. Both sides, not just near: a plain
+  closing (the highest within 4 m, then the lowest of those) also filled a dip
+  open to the edge, and lifted an awning three metres deep to the roof of the
+  building it hangs off, which the survey reads along its back edge. For the
+  same reason the test for draping reads only the cells a metre in from the
+  edge, like the flat roof's median always did: on its edge cells alone, a
+  narrow awning was draped up the facade behind it.
 - **Corners are matched to the micrometre.** The survey's own corners were
   found among the draped points with numpy's default *relative* tolerance —
   metres at RD coordinates — so a small wall lost every corner but one and came
@@ -2434,16 +2452,95 @@ Water under a deck stays under the water surface, and so does water within
 in the canal beside a bridge on the Oudegracht stood at 1.8 m, its faces a
 shoal across the water under the arch.
 
+**A deck over land is a plane for each thing on it** (`src/raised.py`). A
+canal bridge is one deck at one height; Utrecht Centraal is not. Its decks
+carry squares at 10.3 m, a footbridge at 12.1 m, viaducts at 4.4 m, and the
+flights of steps between them, and one height per deck, read at the 25th
+percentile of a surface model that also saw the hall roof, the canopies and the
+trees, put railings 24 m up and piers 34.6 m tall. Now each road, path and
+square the BGT draws on a deck over land (`relatieve_hoogteligging` above 0,
+no water under it) is a piece of its own, and so is what is left of the deck
+round them. Each piece gets the plane that fits the surface model's readings on
+it: planes through three readings at random, scored by the readings on them
+less twice those more than 0.3 m under them, so the floor wins over the roof
+over it even where the roof has more readings. A piece too big for one plane
+(the Stationsplein) is cut in two, up to three times. Nothing is read under an
+awning, a canopy or a building's roof. A piece nothing reads takes the level
+of the pieces it touches, then its deck's reading as a whole in the open air,
+then the nearest piece within 40 m. Pieces that meet within 8 cm meet at one
+level, their corners are welded, and where one is lower its side is drawn as
+a step, down to 2 m. Over the square kilometre round Utrecht Centraal: 27
+decks over land in 250 pieces, 122 measured, 80 from what they touch, 5
+guessed; the decks' tops run 1.3 to 14.8 m. `structures.deck_planes: false`
+builds every deck whole, as before.
+
+**A flight of steps is treads.** A path the BGT calls a stair (`voetpad op
+trap`) climbs from the piece at its foot to the piece at its head, along the
+outline's axis nearest the way the survey climbs, in risers of about 17 cm,
+each tread a block of its own (the `stairs` kind of `Structures_*`). An end
+reads the piece beyond it only where that agrees with the stair's own climb:
+from the Moreelsebrug's stairs the footbridge itself, overhead in plan, read
+as the foot. Where a foot reads lower than the ground, the ground is the foot.
+Over Utrecht Centraal that is 36 flights, the big stair down to the
+Jaarbeursplein from 2.5 m to 10.3 m among them; 19 that climbed nothing the
+survey could see, or impossibly steeply, are left out.
+
+**A deck under a roof is the building's.** What a building's roof covers is
+cut out of a deck over land, and a deck with half of it or more under roofs is
+not built at all: the passage through Hoog Catharijne over the
+Catharijnesingel, read off the shopping centre's roof at 23 m, was a bridge on
+piers 34 m tall with a railing in the sky. The building and its passage (see
+[Under a building](#under-a-building)) are that bridge. A pier under no deck,
+or under one left out, is left out with it. The hall's awnings over the
+concourse, a hectare of them, are read off the survey as the roof they are
+(`awnings_read_as_roofs`), not hung 2.4 m over the floor.
+
+**A bridge part with no type above the ground is a deck.** The railway's own
+viaducts at Utrecht Centraal are `overbruggingsdeel` at level 1 with no
+`type_overbruggingsdeel`: left out, the track on them lay on the ground and the
+road under them ran into a bank. Track over a viaduct now lies on the deck as
+it is built, rather than on the surface model's cell under it, which is as
+often a train or a wire (`tracks_on_a_deck`).
+
+**The ground under a viaduct is the road under it**
+(`structures.fill_under_decks`). Under a deck over land the bare-earth survey
+sees no ground, and where the deck is wide and open it reads the deck itself
+as the ground: on the squares over Utrecht Centraal's bus station four
+readings in five were the deck, 10.3 m up. The grid filled the rest from all
+round, which is the embankment at both ends: the road through the underpass
+under the track ran into a bank 5 m up, and the square stood on a mound. Now,
+before the roads are laid, every grid node under a deck over land, or under a
+road or square the BGT draws above the ground over one at it, is read again.
+A survey reading counts as ground only where the surface model stands at
+least 1 m over it and the deck the survey read within 15 m does too; under a
+tree or a lamp on the deck the first holds and the second does not. Every
+other node takes the height of the road, path or verge at ground level there,
+from that part's own surveyed ground beside the deck, eased so it slopes from
+one side to the other. What no such part reaches is filled from round about,
+from surveyed ground at ground level only: the square on the bus station's
+roof, which the survey also reads as ground, is no ground to fill from. Over
+the same square kilometre that is 41,000 nodes, 8,100 of them where the survey
+read the deck; a road through an underpass under the railway came down from
+4.6 m to −1.3 m, the bus lane under the viaduct from 4.5 m to 0 m.
+`structures.ground_under_decks: false` leaves the ground as the grid filled it.
+
 **A wall on a bridge is its parapet.** The BGT draws the parapets of the
 Utrecht bridges as walls (`muur`) at level 1, with no height, and a wall is
 two metres: every bridge over the Oudegracht stood boxed in between brick
 walls a head taller than the people on it. A wall on a deck is a parapet of
-1 m now (`barriers.heights.parapet` changes it). So is a wing wall: a wall
+1 m now (`barriers.heights.parapet` changes it), and a fence on a deck is a
+railing of 1 m (`barriers.heights.railing`): at a fence's 1.8 m every deck and
+stair at Utrecht Centraal was caged in bars a head taller than the people on
+them. So is a wing wall: a wall
 the BGT puts on the ground within 3 m of a deck, on the street the deck comes
 down to. As a two-metre wall its top dropped with the bank into the canal, a
 brown wedge each side of the bridge; as a parapet its top stays 1 m over the
 street or the deck, and its foot goes down the bank. A wall down on a wharf
-under the bridge is metres below the deck and stays a wall. A street photo taken on a
+under the bridge is metres below the deck and stays a wall. The wall is read
+every metre along, and is a wing wall only where its ground meets the deck
+beside it: a wall 155 m along the bus lane at Utrecht Centraal passed a low
+deck piece at one end and the station square at the other, and as a wing wall
+it went up 8 m to the square. A street photo taken on a
 bridge stands on its deck as well: placed on the survey, the camera stood on
 the wharf four metres down, inside the bridge, and was matched against walls
 it could not see.
@@ -2513,6 +2610,18 @@ ground used to be left out. It now follows the floor of the tunnel it is in,
 and is left out only where it runs below ground in no tunnel the BGT draws. A
 wall the BGT puts below ground is left out: the Maastunnel's dividing wall,
 stood on the ground, ran up over the headwall and across the park on top.
+
+**A ramp into a car park has a mouth.** The BGT draws the way down into a car
+park under a street as a road below ground (`wegdeel` at level -1) with no
+tunnel part over it, so the ground ran over it and the ramp ended in the
+grass. Each such road, driven on (not a path, a stair or a track) and 4 m² or
+more, is planned as a tunnel of its own, and kept where a mouth is found on
+it the way a tunnel's is: a headwall, a cap, the ground opened behind it, and
+a short tube into the dark. One where no mouth is found is left as it was.
+Round Utrecht Centraal that is four ramps, each with one mouth 2.6 to 3.1 m
+high. The footpaths
+down into the station's tunnels are not ramps and are left alone.
+`structures.car_park_ramps: false` turns it off.
 
 ### Under a building
 
@@ -3269,6 +3378,15 @@ above the deck: of the 353 found over Utrecht Centraal's decks, 286 reached no
 higher than the deck — they were the deck — and the rest were the roof over it,
 and all of those are dropped. The same tree registered twice under two
 identifiers, at the same spot to the centimetre, is now drawn once.
+
+**No tree is found on the railway.** The canopy model finds trees by their
+rough tops, and a station is all rough tops: the ragged edge of a platform
+roof, a departure board, a signal gantry, the masts of the overhead line. 277
+of them stood in rows on the platforms of Utrecht Centraal. The detector now
+finds none on a train platform at any level, nor within 2 m of a train track's
+centreline. A tram stop in a street is left alone, and a tree the BGT
+registers on a platform or a footbridge stays: the six in planters on the
+Moreelsebrug are real.
 
 ### Finding the trees nobody registered
 

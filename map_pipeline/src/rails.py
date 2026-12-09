@@ -353,12 +353,19 @@ def build_track_geometry(
     deck_sampler=None,
     tunnel_floor=None,
     ground_at=None,
+    deck_at=None,
 ) -> None:
     """Turn centrelines into ballast and rail geometry, draped on the ground.
 
     ``deck_sampler`` supplies the height of track that the BGT marks as being
     above ground level. Without one, a viaduct is drawn at ground level and
     said to be.
+
+    ``deck_at(x, y)`` is the top of the bridge decks as they are built, NaN
+    off them (`structures.DeckPlan.at`). Track above the ground lies on it
+    where there is one: the surface model's own cell under the track is as
+    often a train or a wire as the deck, and over a viaduct lower than
+    ``deck_sampler`` believes in, the track lay on the road under it.
 
     ``ground_at(x, y)`` is the ground under track at grade where something
     knows it better than ``sampler``, NaN elsewhere: beside a platform, the
@@ -389,6 +396,12 @@ def build_track_geometry(
                 )
         if line.level > 0 and deck_sampler is not None:
             ground = deck_sampler(points, ground)
+        if line.level > 0 and deck_at is not None:
+            planned = np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64)
+            on_deck = np.isfinite(planned)
+            if on_deck.any():
+                ground = np.where(on_deck, planned, ground)
+                rails.counts["tracks_on_a_deck"] = rails.counts.get("tracks_on_a_deck", 0) + 1
         if line.level < 0:
             if tunnel_floor is None:
                 continue
@@ -583,8 +596,12 @@ def draw_rails(
     terrain,
     tunnel_floor=None,
     ground_at=None,
+    deck_at=None,
 ) -> RailSet:
     """Draw the tracks `build_rails` fetched (with no terrain) on `terrain`.
+
+    `deck_at` is the top of the bridge decks as built, for track on a viaduct
+    (`build_track_geometry`).
 
     The two halves are apart so that something can be learned from the
     centrelines before they are drawn: which platforms stand along them, and
@@ -619,6 +636,7 @@ def draw_rails(
         deck_sampler=deck_sampler,
         tunnel_floor=tunnel_floor,
         ground_at=ground_at,
+        deck_at=deck_at,
     )
 
     LOG.info(

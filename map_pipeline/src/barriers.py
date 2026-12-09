@@ -150,6 +150,95 @@ ROOF_MAX_M = 30.0
 # guess.
 ROOF_SHARE = 0.3
 ROOF_SAMPLE_M = 1.0
+# A slot down a roof -- a glass strip, a gap between its two halves -- is
+# where the survey sees down to the platform. A dip in a roof's readings up
+# to this wide, with roof either side of it, is taken for one and bridged
+# (`_bridge_slots`). Two platform roofs at Utrecht Centraal have one about
+# 4 m wide down their middle, read 4 m under the roof, and draped on that
+# they came out crumpled foil.
+ROOF_GAP_M = 8.0
+
+
+def _shifted(z: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """`z[i + dy, j + dx]` at every cell `(i, j)`, NaN off the grid."""
+    out = np.full_like(z, np.nan)
+    h, w = z.shape
+    if abs(dy) >= h or abs(dx) >= w:
+        return out
+    out[max(0, -dy): h - max(0, dy), max(0, -dx): w - max(0, dx)] = (
+        z[max(0, dy): h - max(0, -dy), max(0, dx): w - max(0, -dx)]
+    )
+    return out
+
+
+def _bridge_slots(z: np.ndarray, reach_m: float, step: float) -> np.ndarray:
+    """A grid of roof readings with its slots bridged.
+
+    Each cell is looked past both ways along four lines -- across, down and
+    the two diagonals -- for `reach_m`. Where the highest reading on one side
+    and the highest on the other are both above the cell, it lies in a slot,
+    and is lifted to the lower of the two. A dip open on one side is no slot:
+    a reading the survey has nowhere on a side (NaN, or off the outline)
+    leaves the cell as it is. A plain closing fills that too, and lifted an
+    awning three metres deep to the roof of the building it hangs off, which
+    the survey reads along its back edge.
+    """
+    bridged = np.full_like(z, np.nan)
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        cells = max(1, int(round(reach_m / (step * np.hypot(dy, dx)))))
+        ahead = np.full_like(z, np.nan)
+        behind = np.full_like(z, np.nan)
+        for s in range(1, cells + 1):
+            ahead = np.fmax(ahead, _shifted(z, s * dy, s * dx))
+            behind = np.fmax(behind, _shifted(z, -s * dy, -s * dx))
+        bridged = np.fmax(bridged, np.minimum(ahead, behind))
+    return np.fmax(z, bridged)
+
+
+def _read_roof(polygon, ground, surface_at):
+    """The survey's roof over a polygon, on a `ROOF_SAMPLE_M` grid.
+
+    A namespace of the cells' centres (`x`, `y`), which of them are `inside`
+    the polygon and which are its `core`, at least `ROOF_SAMPLE_M` in from
+    the edge, where a reading is part roof and part whatever is beside it
+    (none, for a roof too thin to have one). Then their `raw` readings
+    (`_roof_heights`, NaN where there is none) and the `bridged` ones
+    (`_bridge_slots`): a slot the survey saw down through is filled to the
+    roof either side of it, and a step between two roofs stays where it is.
+    `at(x, y)` reads `bridged` at points, NaN off the polygon.
+    """
+    import shapely
+    from types import SimpleNamespace
+
+    step = ROOF_SAMPLE_M
+    x0, y0, x1, y1 = polygon.bounds
+    xs = np.arange(x0 + step / 2, x1, step)
+    ys = np.arange(y0 + step / 2, y1, step)
+    if not len(xs):
+        xs = np.array([(x0 + x1) / 2])
+    if not len(ys):
+        ys = np.array([(y0 + y1) / 2])
+    gx, gy = np.meshgrid(xs, ys)
+    inside = shapely.contains_xy(polygon, gx, gy)
+    inner = polygon.buffer(-step)
+    core = np.zeros_like(inside)
+    if not inner.is_empty:
+        core = inside & shapely.contains_xy(inner, gx, gy)
+    raw = np.full(gx.shape, np.nan)
+    if inside.any():
+        raw[inside], _ = _roof_heights(gx[inside], gy[inside], ground, surface_at)
+    # Off the outline is NaN in `raw`, so nothing outside fills a slot.
+    bridged = _bridge_slots(raw, ROOF_GAP_M, step)
+    bridged[~inside] = np.nan
+
+    def at(x, y):
+        col = np.clip(np.round((np.asarray(x) - xs[0]) / step).astype(int), 0, len(xs) - 1)
+        row = np.clip(np.round((np.asarray(y) - ys[0]) / step).astype(int), 0, len(ys) - 1)
+        return bridged[row, col]
+
+    return SimpleNamespace(
+        x=gx, y=gy, inside=inside, core=core, raw=raw, bridged=bridged, at=at
+    )
 
 
 def _measured_top(rings, ground, surface_at) -> float | None:
@@ -160,35 +249,24 @@ def _measured_top(rings, ground, surface_at) -> float | None:
     platform, under its own roof in the survey. The surface model sees the
     roof itself; the median of what it reads inside the outline, at least a
     metre in from the edge where the reading is part roof and part ground, is
-    the height of the top.
+    the height of the top -- with any slot it saw down through bridged first
+    (`_read_roof`), or a roof with a glass strip down it sits under its own
+    top.
     """
     import shapely
 
     polygon = shapely.Polygon(rings[0], rings[1:])
     if not polygon.is_valid:
         polygon = shapely.make_valid(polygon)
-    inner = polygon.buffer(-ROOF_SAMPLE_M)
-    if inner.is_empty or inner.area < 1.0:
-        inner = polygon
-    xmin, ymin, xmax, ymax = inner.bounds
-    xs, ys = np.meshgrid(
-        np.arange(xmin + ROOF_SAMPLE_M / 2, xmax, ROOF_SAMPLE_M),
-        np.arange(ymin + ROOF_SAMPLE_M / 2, ymax, ROOF_SAMPLE_M),
-    )
-    xs, ys = xs.ravel(), ys.ravel()
-    inside = shapely.contains_xy(inner, xs, ys)
-    if inside.sum() < 3:
-        centre = inner.representative_point()
-        xs, ys = np.array([centre.x]), np.array([centre.y])
-    else:
-        xs, ys = xs[inside], ys[inside]
-    roof = np.asarray(surface_at(xs, ys), dtype=np.float64).reshape(xs.shape)
-    under = np.asarray(ground(xs, ys), dtype=np.float64).reshape(xs.shape)
-    above = roof - under
-    seen = np.isfinite(above) & (above >= ROOF_MIN_M) & (above <= ROOF_MAX_M)
-    if seen.sum() < max(1, int(np.ceil(ROOF_SHARE * len(xs)))):
+    roof = _read_roof(polygon, ground, surface_at)
+    pick = roof.core if roof.core.any() else roof.inside
+    if pick.sum() < 3:
+        centre = polygon.representative_point()
+        top, _ = _roof_heights(np.array([centre.x]), np.array([centre.y]), ground, surface_at)
+        return float(top[0]) if np.isfinite(top[0]) else None
+    if np.isfinite(roof.raw[pick]).sum() < max(1, int(np.ceil(ROOF_SHARE * pick.sum()))):
         return None
-    return float(np.median(roof[seen]))
+    return float(np.nanmedian(roof.bridged[pick]))
 
 
 # A canopy whose roof the survey sees at heights this far apart (10th to 90th
@@ -231,6 +309,13 @@ def _draped_roof(rings, ground, surface_at, style):
     `ROOF_LATTICE_M` lattice -- the ground's own constrained fill, quads where
     they fit -- with each vertex at the survey's roof there, a slab the
     style's thickness under it, and its edge closed all round.
+
+    The readings are the bridged ones (`_read_roof`). A slot the survey saw
+    down through spreads them as far as two roofs do, and a roof draped on
+    that dips into it at every lattice point along it. And they are the
+    core's, a metre in from the edge: along an awning's back edge the survey
+    reads the building it hangs off, and on that alone a narrow awning at
+    Utrecht Centraal was draped up its facade.
     """
     import shapely
 
@@ -239,20 +324,20 @@ def _draped_roof(rings, ground, surface_at, style):
     polygon = shapely.Polygon(rings[0], rings[1:])
     if not polygon.is_valid or polygon.area < 4.0 * ROOF_LATTICE_M ** 2:
         return None
+    roof = _read_roof(polygon, ground, surface_at)
+    if roof.core.sum() < 4 or np.isfinite(roof.raw[roof.core]).mean() < ROOF_SHARE:
+        return None
+    seen = roof.bridged[roof.core]
+    seen = seen[np.isfinite(seen)]
+    if not len(seen) or np.percentile(seen, 90) - np.percentile(seen, 10) <= ROOF_SPREAD_M:
+        return None
     x0, y0, x1, y1 = polygon.bounds
     gx, gy = np.meshgrid(
         np.arange(x0 + ROOF_LATTICE_M / 2, x1, ROOF_LATTICE_M),
         np.arange(y0 + ROOF_LATTICE_M / 2, y1, ROOF_LATTICE_M),
     )
     inner = np.column_stack([gx.ravel(), gy.ravel()])
-    inside = shapely.contains_xy(polygon, inner[:, 0], inner[:, 1])
-    if inside.sum() < 4:
-        return None
-    probe, _ = _roof_heights(inner[inside, 0], inner[inside, 1], ground, surface_at)
-    seen = probe[np.isfinite(probe)]
-    if len(seen) < ROOF_SHARE * len(probe):
-        return None
-    if np.percentile(seen, 90) - np.percentile(seen, 10) <= ROOF_SPREAD_M:
+    if shapely.contains_xy(polygon, inner[:, 0], inner[:, 1]).sum() < 4:
         return None
 
     faces = _fill_pinned(polygon, inner, 0.45 * ROOF_LATTICE_M)
@@ -271,7 +356,7 @@ def _draped_roof(rings, ground, surface_at, style):
             corners.append(index[key])
         loops.append(corners)
     points = np.asarray(points, dtype=np.float64)
-    top, _ = _roof_heights(points[:, 0], points[:, 1], ground, surface_at)
+    top = np.array(roof.at(points[:, 0], points[:, 1]), dtype=np.float64)
     if not np.isfinite(top).any():
         return None
     # A vertex with no reading of its own takes its nearest neighbour's.
@@ -354,6 +439,12 @@ def _footprint_lookup(buildings):
 # tall: the BGT gives no height, and a wall's two metres boxed the bridges in.
 PARAPET_M = 1.0
 
+# A fence on a bridge deck is its railing, this tall: the same as the railings
+# drawn along a deck that has none (`railings.HEIGHT_M`). The BGT gives no
+# height here either, and a fence's 1.8 m caged every deck and stair at
+# Utrecht Centraal in bars a head taller than the people on them.
+RAILING_M = 1.0
+
 # A wall on the ground within this of a bridge deck, on ground no more than
 # `WING_STEP_M` below the deck there, is a wing wall: the parapet along the
 # bridge's ramp. The BGT puts it at level 0, so it got a garden wall's two
@@ -361,10 +452,20 @@ PARAPET_M = 1.0
 # dropped with it: a brown wedge either side of every Utrecht singel bridge.
 WING_REACH_M = 3.0
 WING_STEP_M = 0.5
+# Its outline is read this often for that: the BGT draws a wall by its
+# corners, and a wall's two ends say nothing about the deck beside its middle.
+WING_SAMPLE_M = 1.0
 
 # A canopy left smaller than this once the buildings are cut out of it is a
 # sliver along a facade, not a roof.
 CANOPY_MIN_M2 = 4.0
+
+# An awning this large is no shop front's: it is a roof, and its height is
+# read off the survey like a canopy's (`_measured_top`). Most of the hall of
+# Utrecht Centraal is drawn as awnings, a hectare of them, and 2.4 m over
+# the concourse they were a ceiling a tall man could touch, thirteen metres
+# under the roof they are.
+HALL_AWNING_M2 = 40.0
 
 
 def _off_buildings(rings, footprints_under):
@@ -1219,12 +1320,18 @@ def build_barriers(
         """A wall beside a bridge's end, on the street the deck meets.
 
         Not a wall down on a wharf under the bridge: its ground is metres
-        below the deck over it.
+        below the deck over it. Each point on the wall is weighed against
+        the deck beside that point, not the wall's highest ground against its
+        lowest deck: a wall 155 m along the bus lane at Utrecht Centraal had
+        a low deck piece by one end, ground in its middle as high as that
+        piece less half a metre, and the station square's deck 6.8 m up by
+        the other end; the whole wall went up to the square, 8 m of brick.
         """
         import shapely
 
         try:
-            xy = shapely.get_coordinates(shapely.geometry.shape(geometry))
+            outline = shapely.segmentize(shapely.geometry.shape(geometry), WING_SAMPLE_M)
+            xy = shapely.get_coordinates(outline)
         except Exception:  # noqa: BLE001 - a broken outline is just a wall
             return False
         if not len(xy):
@@ -1233,9 +1340,9 @@ def build_barriers(
         near = np.isfinite(deck)
         if not near.any():
             return False
-        ground = np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64)
-        ground = ground[np.isfinite(ground)]
-        return bool(len(ground)) and float(ground.max()) >= float(deck[near].min()) - WING_STEP_M
+        ground = np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
+        meets = near & np.isfinite(ground) & (ground >= deck - WING_STEP_M)
+        return bool(meets.any())
 
     def styled(table, collection, plus_type, raised=False):
         style = table.get((collection, plus_type))
@@ -1244,6 +1351,11 @@ def build_barriers(
             # wall's two metres, which closed every Utrecht bridge in. Its
             # own name, so `heights.parapet` sets it apart from the walls.
             style = replace(style, name="parapet", height_m=PARAPET_M)
+        elif style is not None and raised and style.name == "fence":
+            # And a fence on a bridge is its railing: hip height, where a
+            # fence round a yard is 1.8 m. Its own name as well
+            # (`heights.railing`), and its own object in the scene.
+            style = replace(style, name="railing", height_m=RAILING_M)
         style = apply_height_override(style, heights)
         return None if style is not None and style.name in skipped else style
 
@@ -1325,13 +1437,20 @@ def build_barriers(
                                     collision_chunks.append((c_verts, c_tris))
 
             elif geometry_type in ("Polygon", "MultiPolygon"):
-                style = styled(AREA_STYLES, collection, plus_type, raised)
-                if style is None:
+                drawn_as = styled(AREA_STYLES, collection, plus_type, raised)
+                if drawn_as is None:
                     continue
                 for group in polygon_rings(geometry):
                     rings = _prepare_rings(group, bbox)
                     if not rings:
                         continue
+                    style = drawn_as
+                    if (
+                        style.name == "awning" and not style.top_from_survey
+                        and abs(_signed_area(np.asarray(rings[0])[:, :2])) >= HALL_AWNING_M2
+                    ):
+                        style = replace(style, top_from_survey=True)
+                        counts["awnings_read_as_roofs"] = counts.get("awnings_read_as_roofs", 0) + 1
                     # A canopy over a building is the building's roof: cut the
                     # buildings out, or the two lie on one another at the same
                     # height and flicker (the hall at Utrecht Centraal).

@@ -250,8 +250,14 @@ def _polygons(geometry) -> list:
     return out
 
 
-def fetch_outlines(bbox: BBox, fetch_kwargs: dict | None = None) -> tuple[list, dict]:
-    """Every platform outline at ground level over `bbox`, clipped to it."""
+def fetch_outlines(
+    bbox: BBox, fetch_kwargs: dict | None = None, *, at_grade_only: bool = True,
+) -> tuple[list, dict]:
+    """Every platform outline at ground level over `bbox`, clipped to it.
+
+    Without `at_grade_only`, those on a viaduct or below ground as well: not
+    built, but no place for a tree either (`no_trees`).
+    """
     import shapely
     from shapely.geometry import shape
 
@@ -267,7 +273,7 @@ def fetch_outlines(bbox: BBox, fetch_kwargs: dict | None = None) -> tuple[list, 
             level = int(properties.get("relatieve_hoogteligging") or 0)
         except (TypeError, ValueError):
             level = 0
-        if level != 0:
+        if level != 0 and at_grade_only:
             counts["skipped_not_at_grade"] += 1
             continue
         try:
@@ -278,6 +284,53 @@ def fetch_outlines(bbox: BBox, fetch_kwargs: dict | None = None) -> tuple[list, 
             if polygon.area >= MIN_AREA_M2:
                 outlines.append(polygon)
     return outlines, counts
+
+
+# The canopy model finds its trees by their rough tops, and a station is all
+# rough tops: the ragged edge of a platform roof, a departure board, a signal
+# gantry, the masts of the overhead line. 277 of them stood in rows on the
+# platforms of Utrecht Centraal. No tree stands on a train platform, nor this
+# near the centreline of a train track: that is the bed, with the wire over it.
+TREE_FREE_TRACK_M = 2.0
+
+
+def no_trees(bbox: BBox, rails, fetch_kwargs: dict | None = None) -> list:
+    """Where the canopy detector is to find no tree on a railway: the train
+    platforms and the beds of the train tracks, as shapely outlines (RD).
+
+    A platform at any level, so long as a train track runs along it. A tram
+    stop in a street is left alone: the trees round it are real, and their
+    crowns hang over it. `rails` is the rails stage's set, drawn or not
+    (`rails.build_rails` without a terrain).
+
+    For the detector's finds only (`trees.build_trees`, `keep_off`). A tree
+    the BGT registers over a platform is a real one, in a planter on the
+    footbridge that crosses the station: the Moreelsebrug carries six.
+    """
+    import shapely
+
+    from .rails import KIND_TRAIN
+
+    lines = []
+    for line in (rails.lines if rails is not None else ()):
+        if line.kind != KIND_TRAIN or line.level < 0:
+            continue
+        points = np.asarray(line.points, dtype=np.float64)[:, :2]
+        if len(points) >= 2:
+            lines.append(shapely.LineString(points))
+    if not lines:
+        return []
+    beds = shapely.union_all(np.array(lines, dtype=object)).buffer(
+        TREE_FREE_TRACK_M, cap_style="flat",
+    )
+    out = [beds]
+    tracks = _Tracks(lines, [np.zeros(1)] * len(lines))
+    outlines, _ = fetch_outlines(bbox, fetch_kwargs, at_grade_only=False)
+    for polygon in outlines:
+        edge, _ = _edge(shapely.segmentize(polygon, STEP_M), tracks)
+        if edge is not None:
+            out.append(polygon)
+    return out
 
 
 def _edge(polygon, tracks: _Tracks):

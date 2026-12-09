@@ -624,6 +624,47 @@ class TestTrees(unittest.TestCase):
             )
         self.assertEqual(len(result), 2)
 
+    def test_a_found_tree_is_kept_off_an_outline_and_a_registered_one_is_not(self):
+        """The roof over a station platform has a ragged edge, which is what
+        the canopy model takes a tree for: 277 stood on the platforms of
+        Utrecht Centraal. The detector keeps off the outlines it is given. A
+        tree the BGT registers there is another matter -- the six over those
+        platforms stand in planters on the footbridge -- and stays."""
+        from unittest import mock
+
+        import shapely
+
+        from src import trees as trees_module
+        from src.geo import BBox
+
+        page = {"features": [
+            {"properties": {"lokaal_id": "a"},
+             "geometry": {"type": "Point", "coordinates": [22.0, 50.0]}},
+        ]}
+        cfg = {"api_url": "x", "page_limit": 10, "timeout_s": 1, "max_retries": 0,
+               "max_pages": 1, "detect": True, "min_height_m": 2.0, "max_height_m": 30.0,
+               "default_height_m": 7.0, "crown_radius_ratio": 0.25,
+               "trunk_height_ratio": 0.3, "crown_search_m": 2.0}
+        terrain = types_namespace(
+            geotiff_path=None, surface=lambda x, y: np.zeros(len(np.atleast_1d(x))),
+        )
+        found = (np.array([[30.0, 50.0], [70.0, 50.0]]), np.array([8.0, 9.0]))
+        platform = shapely.box(10.0, 40.0, 40.0, 60.0)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(trees_module, "iter_bgt_pages", lambda *a, **k: [page]), \
+                mock.patch.object(trees_module, "detect_trees", lambda *a, **k: found), \
+                mock.patch.object(trees_module, "_load_ndsm",
+                                  lambda *a, **k: (np.full((100, 100), 9.0), (0, 0, 100, 100))):
+            result = trees_module.build_trees(
+                BBox(0.0, 0.0, 100.0, 100.0), Path(tmp), trees_cfg=cfg, terrain=terrain,
+                keep_off=[platform],
+            )
+        spots = sorted((t.x, t.detected) for t in result.trees)
+        self.assertEqual(spots, [(22.0, False), (70.0, True)])
+        self.assertEqual(result.kept_off, 1)
+        self.assertEqual(result.stats()["kept_off"], 1)
+        self.assertIn("1 found where no tree stands", trees_module._summary_line(result))
+
     def test_building_mask_covers_roofs(self):
         from src.buildings import Building, BuildingSet
         from src.trees import _rasterize_buildings
@@ -6608,6 +6649,67 @@ class TestPlatforms(unittest.TestCase):
         self.assertEqual(built.counts["skipped_no_train_track"], 2)
         self.assertAlmostEqual(built.counts["edge_m"], 60.0, delta=0.6)
 
+    def test_no_tree_is_found_on_a_train_platform_or_between_the_rails(self):
+        """The roof over a platform, a departure board, the masts of the
+        overhead line: rough tops, which is what the canopy model takes a tree
+        for. The tree detector keeps off every train platform, on a viaduct
+        too, and off the track beds. Not off a tram stop, whose trees are
+        real, nor off what runs below ground."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import shapely
+
+        import src.platforms as platforms
+        from src.geo import BBox
+        from src.rails import KIND_TRAIN, KIND_TRAM, RailLine, RailSet
+
+        rails = RailSet(lines=[
+            RailLine(np.array([[0.0, 20.0], [100.0, 20.0]]), KIND_TRAIN, 0),
+            RailLine(np.array([[0.0, 38.4], [100.0, 38.4]]), KIND_TRAIN, 1),  # on a viaduct
+            RailLine(np.array([[0.0, 60.0], [100.0, 60.0]]), KIND_TRAM, 0),
+            RailLine(np.array([[0.0, 95.0], [100.0, 95.0]]), KIND_TRAIN, -1),  # in a tunnel
+        ])
+
+        def perron(xmin, ymin, xmax, ymax, level=0, kind="perron"):
+            return {
+                "geometry": shapely.geometry.mapping(shapely.box(xmin, ymin, xmax, ymax)),
+                "properties": {"type": kind, "relatieve_hoogteligging": level},
+            }
+
+        features = [
+            perron(20.0, 21.62, 80.0, 29.5),  # beside the train track
+            perron(30.0, 61.62, 60.0, 64.0),  # beside the tram
+            perron(10.0, 80.0, 20.0, 90.0),  # beside nothing
+            perron(40.0, 40.0, 60.0, 45.0, level=1),  # up on the viaduct, beside its track
+            perron(85.0, 30.0, 95.0, 35.0, kind="steiger"),
+        ]
+
+        def fetch(collection, _bbox, **_kwargs):
+            self.assertEqual(collection, "kunstwerkdeel_vlak")
+            return features, SimpleNamespace()
+
+        with mock.patch.object(platforms, "fetch_current", fetch):
+            zones = platforms.no_trees(BBox(0.0, 0.0, 100.0, 100.0), rails)
+        off = shapely.union_all(np.array(zones, dtype=object))
+
+        def kept_off(x, y):
+            return bool(shapely.contains_xy(off, x, y))
+
+        self.assertTrue(kept_off(50.0, 25.0))   # the train platform
+        self.assertTrue(kept_off(50.0, 43.0))   # the one on the viaduct
+        self.assertTrue(kept_off(50.0, 20.0))   # between the rails
+        self.assertTrue(kept_off(5.0, 21.5))    # the bed, where no platform is
+        self.assertTrue(kept_off(5.0, 38.4))    # and the bed on the viaduct
+        self.assertFalse(kept_off(5.0, 23.0))   # the bank beside the bed
+        self.assertFalse(kept_off(45.0, 62.5))  # the tram stop
+        self.assertFalse(kept_off(5.0, 60.0))   # the tram's track, in a street
+        self.assertFalse(kept_off(15.0, 85.0))  # a platform with no track
+        self.assertFalse(kept_off(50.0, 95.0))  # over the tunnel
+        # Without a train track, nothing: a tram town keeps its trees.
+        with mock.patch.object(platforms, "fetch_current", fetch):
+            self.assertEqual(platforms.no_trees(BBox(0.0, 0.0, 100.0, 100.0), RailSet(lines=rails.lines[2:3])), [])
+
     def test_the_track_beside_a_platform_lies_on_the_survey(self):
         self._build()
         # The bed's top on what the survey sees along the track, not on the
@@ -12031,7 +12133,9 @@ class TestTerminal(unittest.TestCase):
     def test_the_pipeline_keeps_the_trees_off_the_cranes(self):
         source = (Path(__file__).resolve().parents[1] / "pipeline.py").read_text()
         start = source.index("trees = build_trees(")
-        self.assertIn("keep_off=harbour.no_trees", source[start:start + 1100])
+        call = source[start:start + 1400]
+        self.assertIn("keep_off=[", call)
+        self.assertIn("*harbour.no_trees", call)
 
     def test_crane_rails_lie_in_the_paving_and_train_rails_are_left_alone(self):
         from src.harbour import CRANE_RAIL
@@ -13086,6 +13190,65 @@ class TestCollisionLayer(unittest.TestCase):
         self.assertIn("parapet", built.kind_names)
         self.assertIn("wall", built.kind_names)
 
+    def test_a_fence_on_a_bridge_is_a_railing_of_hip_height(self):
+        """The BGT draws a bridge's railing as a fence, with no height. A
+        fence is 1.8 m, and every deck and stair at Utrecht Centraal stood
+        caged in bars a head taller than the people on it. On a deck it is a
+        railing of a metre, under its own name; on the ground it stays a
+        fence, and `heights.railing` moves the one without the other."""
+        import tempfile
+
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        lines = [
+            {"properties": {"type": "hek", "relatieve_hoogteligging": 1},
+             "geometry": {"type": "LineString", "coordinates": [[40, 20], [40, 80]]}},
+            {"properties": {"type": "hek", "relatieve_hoogteligging": 0},
+             "geometry": {"type": "LineString", "coordinates": [[70, 20], [70, 80]]}},
+        ]
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return (lines if collection == "scheiding_lijn" else []), {}
+
+        class Terrain:
+            def surface(self, x, y):
+                return np.zeros(np.shape(np.atleast_1d(x)))
+
+        def deck_at(x, y):
+            x = np.atleast_1d(np.asarray(x, float))
+            return np.where((x > 35) & (x < 45), 2.5, np.nan)
+
+        def build(heights=None):
+            real = barriers_module.fetch_current
+            barriers_module.fetch_current = fake_fetch
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    return barriers_module.build_barriers(
+                        BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
+                        barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                                      "max_retries": 1, "max_pages": 1,
+                                      **({"heights": heights} if heights else {})},
+                        terrain=Terrain(), deck_at=deck_at,
+                    )
+            finally:
+                barriers_module.fetch_current = real
+
+        built = build()
+        v = built.vertices
+        railing = v[np.abs(v[:, 0] - 40) < 1]
+        fence = v[np.abs(v[:, 0] - 70) < 1]
+        self.assertAlmostEqual(railing[:, 2].max(), 2.5 + barriers_module.RAILING_M, places=2)
+        self.assertAlmostEqual(fence[:, 2].max(), 1.8, places=2)
+        self.assertIn("railing", built.kind_names)
+        self.assertIn("fence", built.kind_names)
+        # Still mostly holes: the cutout material, not a solid slab.
+        self.assertIn("railing", built.see_through)
+
+        taller = build({"railing": 1.2}).vertices
+        self.assertAlmostEqual(taller[np.abs(taller[:, 0] - 40) < 1][:, 2].max(), 2.5 + 1.2, places=2)
+        self.assertAlmostEqual(taller[np.abs(taller[:, 0] - 70) < 1][:, 2].max(), 1.8, places=2)
+
     def test_a_wall_beside_a_bridges_end_is_a_wing_wall(self):
         """The BGT puts a singel bridge's wing walls on the ground, level 0: a
         garden wall's two metres, its top dropping with the bank into the
@@ -13153,6 +13316,62 @@ class TestCollisionLayer(unittest.TestCase):
         self.assertTrue(len(wharf))
         self.assertLess(wharf[:, 2].max(), 3.0)
         self.assertIn("parapet", built.kind_names)
+
+    def test_a_long_wall_past_two_decks_is_no_wing_wall(self):
+        """A wall 155 m along the bus lane at Utrecht Centraal ran past a low
+        deck piece at one end and the station square's deck at the other.
+        Its highest ground, in the middle, was within half a metre of the
+        lowest deck, at the far end, and the whole wall went up to the
+        square: 8 m of brick. Where the deck is beside it the ground is
+        metres under the deck, so it stays a wall."""
+        import tempfile
+
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        walls = [{
+            "properties": {"type": "muur", "relatieve_hoogteligging": 0},
+            # With a corner on the rise in its middle, as the BGT drew it.
+            "geometry": {"type": "Polygon", "coordinates": [[
+                [1.0, 50.0], [50.0, 50.0], [99.0, 50.0], [99.0, 50.35],
+                [50.0, 50.35], [1.0, 50.35], [1.0, 50.0],
+            ]]},
+        }]
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return (walls if collection == "scheiding_vlak" else []), {}
+
+        class Terrain:
+            def surface(self, x, y):
+                # Low by the first deck, a rise in the middle, then level.
+                x = np.atleast_1d(np.asarray(x, float))
+                return np.interp(x, [0.0, 10.0, 50.0, 90.0, 100.0], [2.7, 2.7, 4.3, 3.6, 3.6])
+
+        def deck_at(x, y, reach=0.6):
+            # A low piece over x 0..5 and the square over x 90..100, both
+            # from y 52, within reach of the wall.
+            x = np.atleast_1d(np.asarray(x, float))
+            y = np.atleast_1d(np.asarray(y, float))
+            beside = (y > 52.0 - reach) & (y < 60.0 + reach)
+            low = beside & (x < 5.0 + reach)
+            square = beside & (x > 90.0 - reach)
+            return np.where(low, 4.6, np.where(square, 10.4, np.nan))
+
+        real = barriers_module.fetch_current
+        barriers_module.fetch_current = fake_fetch
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                built = barriers_module.build_barriers(
+                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
+                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                                  "max_retries": 1, "max_pages": 1},
+                    terrain=Terrain(), deck_at=deck_at,
+                )
+        finally:
+            barriers_module.fetch_current = real
+        self.assertFalse(built.counts.get("wing_walls"))
+        self.assertTrue(len(built.vertices))
+        self.assertLess(float(np.nanmax(built.vertices[:, 2])), 4.3 + 2.5)
 
     def test_a_wall_in_a_tunnel_is_not_drawn_over_it(self):
         """The Maastunnel's dividing wall is in the BGT below ground; stood on
@@ -14327,6 +14546,47 @@ class TestStreetDetail(unittest.TestCase):
         # One roof the survey sees at one height stays one flat slab.
         flat = lambda x, y: np.full(len(np.atleast_1d(x)), 8.0)  # noqa: E731
         self.assertIsNone(_draped_roof(_oriented([ring]), ground, flat, style))
+
+    def test_a_slot_down_a_roof_is_bridged(self):
+        """Two platform roofs at Utrecht Centraal have a slot down their
+        middle, where the survey sees the platform 4 m under the roof. Their
+        readings spread like a roof on two levels, and draped on them each
+        came out crumpled foil; laid flat at their median, a roof that is
+        mostly slot sat down in it. Bridged, each is one flat roof at its
+        top."""
+        from src.barriers import AREA_STYLES, _draped_roof, _measured_top, _oriented
+
+        ground = lambda x, y: np.full(len(np.atleast_1d(x)), 3.0)  # noqa: E731
+        ring = np.array([[0.0, 0.0], [110.0, 0.0], [110.0, 10.0], [0.0, 10.0]])
+
+        def roof(x, y):          # the roof at 9.4 m NAP, a 6 m slot down it
+            y = np.atleast_1d(np.asarray(y, dtype=float))
+            return np.where(np.abs(y - 5.0) < 3.0, 5.5, 9.4)
+
+        style = AREA_STYLES[("overigbouwwerk", "overkapping")]
+        self.assertIsNone(_draped_roof(_oriented([ring]), ground, roof, style))
+        self.assertAlmostEqual(_measured_top([ring], ground, roof), 9.4)
+
+        # A step wider than the slots it bridges is two roofs, and stays.
+        def two(x, y):
+            x = np.atleast_1d(np.asarray(x, dtype=float))
+            return np.where(x < 40.0, 9.4, 5.5)
+
+        vertices, _, _ = _draped_roof(_oriented([ring]), ground, two, style)
+        top = vertices[len(vertices) // 2:]
+        self.assertTrue(np.allclose(top[top[:, 0] < 35.0, 2], 9.4))
+        self.assertTrue(np.allclose(top[top[:, 0] > 45.0, 2], 5.5))
+
+        # A dip open on one side is no slot: an awning three metres deep,
+        # the building it hangs off read along its back edge, stays an
+        # awning. Closed over, it went up to the building's roof.
+        awning = np.array([[0.0, 0.0], [30.0, 0.0], [30.0, 3.0], [0.0, 3.0]])
+
+        def backed(x, y):
+            y = np.atleast_1d(np.asarray(y, dtype=float))
+            return np.where(y >= 2.0, 21.0, 6.3)
+
+        self.assertAlmostEqual(_measured_top([awning], ground, backed), 6.3)
 
     def test_a_canopy_stops_where_a_building_roofs_it(self):
         """The station roof's outline runs over the station hall, whose own
@@ -18988,6 +19248,251 @@ class TestKitMaterialsInBlender(unittest.TestCase):
         self.assertTrue(listed["M_fence"]["alpha_clip"])
         self.assertTrue(listed["M_fence"]["double_sided"])
         self.assertIn("kit_wood_normal.png", copied)
+
+
+class TestDecksOverLand(unittest.TestCase):
+    """A deck over land is a plane for each road, path and square on it, its
+    flights of steps treads between them, and the ground under it the road
+    that runs under it (`src/raised.py`, `structures.fill_under_decks`)."""
+
+    def test_the_floor_is_read_under_a_roof(self):
+        """Under the station's awnings the roof has more readings than the
+        floor: the floor is the plane with readings on it and none under it."""
+        from src.raised import fit_plane
+
+        rng = np.random.default_rng(1)
+        points = rng.uniform(0.0, 20.0, size=(500, 2))
+        z = 10.0 + 0.02 * points[:, 0] + rng.normal(0.0, 0.02, len(points))
+        roof = rng.random(len(points)) < 0.55
+        z[roof] = 16.0 + rng.normal(0.0, 0.05, int(roof.sum()))
+        fit = fit_plane(points, z, seed=3)
+        self.assertIsNotNone(fit)
+        self.assertAlmostEqual(float(fit.at(10.0, 10.0)), 10.2, delta=0.05)
+        self.assertAlmostEqual(float(fit.grad[0]), 0.02, delta=0.006)
+
+    def _stairway(self):
+        """A deck 40 m by 10 m: a square at 4 m, a flight of steps, a square
+        at 7 m, the surface model reading each as it is."""
+        import shapely
+
+        from src.raised import plan_raised
+
+        def dsm(x, y):
+            x = np.atleast_1d(np.asarray(x, dtype=float))
+            return np.clip(4.0 + 0.3 * (x - 15.0), 4.0, 7.0)
+
+        def ground(x, y):
+            return np.zeros(np.shape(np.atleast_1d(x)))
+
+        parts = [
+            (shapely.box(0.0, 0.0, 15.0, 10.0), "voetpad"),
+            (shapely.box(15.0, 0.0, 25.0, 10.0), "voetpad op trap"),
+            (shapely.box(25.0, 0.0, 40.0, 10.0), "voetpad"),
+        ]
+        return plan_raised([shapely.box(0.0, 0.0, 40.0, 10.0)], parts, ground_at=ground, dsm_at=dsm)
+
+    def test_each_square_on_a_deck_has_its_own_level(self):
+        plan = self._stairway()
+        self.assertAlmostEqual(float(plan.top(5.0, 5.0)[0]), 4.0, delta=0.05)
+        self.assertAlmostEqual(float(plan.top(35.0, 5.0)[0]), 7.0, delta=0.05)
+        self.assertEqual(plan.counts.get("flights"), 1)
+
+    def test_a_flight_of_steps_climbs_from_one_square_to_the_other(self):
+        plan = self._stairway()
+        # What stands on it walks up its pitch line.
+        x = np.linspace(15.5, 24.5, 19)
+        z = plan.top(x, np.full_like(x, 5.0))
+        self.assertTrue(np.isfinite(z).all())
+        self.assertTrue((np.diff(z) >= -1e-6).all())
+        self.assertGreater(z[-1] - z[0], 2.0)
+        # And it is built as treads: level tops, one riser higher each.
+        built = plan.geometry(0.8, 0.05)
+        self.assertEqual({kind for _, kind in built}, {"deck", "stairs"})
+        stairs = np.concatenate([t for t, kind in built if kind == "stairs"])
+        normal = np.cross(stairs[:, 1] - stairs[:, 0], stairs[:, 2] - stairs[:, 0])
+        up = normal[:, 2] > 0.99 * np.linalg.norm(normal, axis=1)
+        treads = np.unique(np.round(stairs[up][:, :, 2].mean(axis=1), 2))
+        self.assertGreater(len(treads), 8)
+        self.assertLess(float(np.diff(treads).max()), 0.25)
+
+    def test_a_bridge_part_with_no_type_above_the_ground_is_a_deck(self):
+        """The railway's viaducts at Utrecht Centraal are drawn so: left out,
+        the track lay on the ground and the road under it ran into a bank."""
+        from src.structures import KIND_DECK, KIND_PIER, _bridge_kind
+
+        self.assertEqual(_bridge_kind({"relatieve_hoogteligging": 1}), (KIND_DECK, 1))
+        self.assertEqual(
+            _bridge_kind({"type_overbruggingsdeel": "waardeOnbekend", "relatieve_hoogteligging": 2}),
+            (KIND_DECK, 2),
+        )
+        self.assertIsNone(_bridge_kind({"relatieve_hoogteligging": 0})[0])
+        self.assertEqual(
+            _bridge_kind({"type_overbruggingsdeel": "pijler", "relatieve_hoogteligging": 0})[0],
+            KIND_PIER,
+        )
+
+    def test_track_on_a_viaduct_lies_on_the_deck_as_built(self):
+        """The surface model's cell under the track is as often a train as
+        the deck: where a deck is planned, the track lies on it."""
+        from src.rails import KIND_TRAIN, RailLine, RailSet, build_track_geometry
+
+        line = np.array([[0.0, 0.0], [40.0, 0.0]])
+        flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
+        train = lambda points, ground: np.full(len(points), 9.0)  # noqa: E731
+        deck = lambda x, y: np.where(np.asarray(x, dtype=float) < 30.0, 4.4, np.nan)  # noqa: E731
+        rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 1)])
+        build_track_geometry(rails, flat, deck_sampler=train, deck_at=deck)
+        self.assertEqual(rails.counts.get("tracks_on_a_deck"), 1)
+        tris = rails.ballast_tris
+        on = tris[:, :, 0].max(axis=1) < 26.0
+        off = tris[:, :, 0].min(axis=1) > 34.0
+        self.assertLess(tris[on][:, :, 2].max(), 5.5)
+        self.assertGreater(tris[on][:, :, 2].min(), 4.3)
+        self.assertGreater(tris[off][:, :, 2].min(), 8.9)
+
+    # ---- the ground under a viaduct ---------------------------------------
+
+    def _viaduct(self, dsm=True):
+        """A viaduct running east over a road running north: the road at
+        -1 m, the banks of grass either side at 4 m, the deck at 5 m. Under
+        the deck's west half the survey read the deck as the ground, and a
+        tree on it; under its east half it saw nothing. The grid filled the
+        hole from all round: 4.5 m, a bank across the road."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        import src.structures as structures
+        from src.geo import BBox
+
+        def survey(x, y):
+            road = (x > 40.0) & (x < 60.0)
+            under = (y > 45.0) & (y < 55.0)
+            z = np.where(road, -1.0, 4.0)
+            return np.where(under, np.where(x < 50.0, 5.0, np.nan), z)
+
+        def surface(x, y):
+            x = np.atleast_1d(np.asarray(x, dtype=float))
+            y = np.atleast_1d(np.asarray(y, dtype=float))
+            under = (y > 45.0) & (y < 55.0)
+            z = np.where((x > 40.0) & (x < 60.0), -1.0, 4.0)
+            z = np.where(under, 5.0, z)
+            return np.where(under & (x > 26.0) & (x < 34.0), 12.0, z)
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        tif = Path(tmp.name) / "dtm.tif"
+        centres = 0.25 + 0.5 * np.arange(200)
+        cx, cy = np.meshgrid(centres, 100.0 - centres)
+        with rasterio.open(
+            tif, "w", driver="GTiff", width=200, height=200, count=1,
+            dtype="float32", transform=from_origin(0.0, 100.0, 0.5, 0.5), nodata=None,
+        ) as dataset:
+            dataset.write(survey(cx, cy).astype(np.float32)[None])
+
+        xs = ys = np.arange(101, dtype=np.float64)
+        gx, gy = np.meshgrid(xs, ys)
+        heights = survey(gx, gy)
+        heights = np.where(np.isfinite(heights) & ~((gy > 45.0) & (gy < 55.0)), heights, 4.5)
+        terrain = SimpleNamespace(xs=xs, ys=ys, heights=heights.astype(np.float32),
+                                  measured=heights.astype(np.float32), geotiff_path=tif)
+
+        def feature(ring, **properties):
+            return {"geometry": {"type": "Polygon", "coordinates": [ring.tolist()]},
+                    "properties": properties}
+
+        rows = {
+            "overbruggingsdeel": [feature(_rect_ring(-5.0, 45.0, 105.0, 55.0),
+                                          type_overbruggingsdeel="dek", relatieve_hoogteligging=1)],
+            "wegdeel": [feature(_rect_ring(40.0, -5.0, 60.0, 105.0),
+                                functie="rijbaan lokale weg", relatieve_hoogteligging=0)],
+            "begroeidterreindeel": [
+                feature(_rect_ring(-5.0, -5.0, 40.0, 105.0), relatieve_hoogteligging=0),
+                feature(_rect_ring(60.0, -5.0, 105.0, 105.0), relatieve_hoogteligging=0),
+            ],
+        }
+
+        def fetch(collection, _bbox, **_kwargs):
+            return rows.get(collection, []), SimpleNamespace(summary=lambda: "")
+
+        with mock.patch.object(structures, "fetch_current", fetch):
+            stats = structures.fill_under_decks(
+                terrain, BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={},
+                dsm_at=surface if dsm else None,
+            )
+        return terrain, stats
+
+    def test_the_road_under_a_viaduct_is_at_its_own_height(self):
+        terrain, stats = self._viaduct()
+        self.assertEqual(stats["decks"], 1)
+        for grid in (terrain.heights, terrain.measured):
+            # [iy, ix]: the road under the deck, on both halves.
+            for ix in (45, 50, 55):
+                self.assertAlmostEqual(float(grid[50, ix]), -1.0, delta=0.05)
+
+    def test_the_deck_read_as_ground_is_not_the_ground(self):
+        """Under the west half the survey read the deck; under the tree on it
+        the surface model stood far over that reading, and it still was."""
+        terrain, stats = self._viaduct()
+        self.assertGreater(stats["read_the_deck"], 0)
+        self.assertEqual(stats["kept_as_ground"], 0)
+        # The banks under the deck at the banks' height, the tree's too.
+        for ix in (10, 30, 80):
+            self.assertAlmostEqual(float(terrain.measured[50, ix]), 4.0, delta=0.05)
+
+    def test_without_the_surface_model_only_the_unseen_ground_is_filled(self):
+        terrain, stats = self._viaduct(dsm=False)
+        self.assertEqual(stats["read_the_deck"], 0)
+        # Read as ground, with nothing to say otherwise: kept as it was.
+        self.assertAlmostEqual(float(terrain.measured[50, 45]), 4.5, delta=0.05)
+        # The rest from the road's readings, no longer the bank across it.
+        self.assertLess(float(terrain.measured[50, 55]), 4.0)
+
+    # ---- a ramp into a car park -------------------------------------------
+
+    @staticmethod
+    def _ramp_survey(x, y):
+        x = np.atleast_1d(np.asarray(x, dtype=float))
+        y = np.atleast_1d(np.asarray(y, dtype=float))
+        out = np.full(x.shape, 3.0)
+        lane = np.abs(y) < 3.0
+        down = lane & (x < 0.0)
+        # The open ramp climbs at 10% to the street, 30 m out.
+        out[down] = -0.3 + 0.1 * np.minimum(-x[down], 33.0)
+        out[lane & (x >= 0.0) & (x <= 20.0)] = np.nan
+        return out
+
+    def _ramp_plan(self, survey, polygons=()):
+        import shapely
+
+        from src.tunnels import plan_tunnels
+
+        return plan_tunnels(
+            list(polygons), ground=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.0),
+            survey=survey, area=shapely.box(-100.0, -50.0, 100.0, 50.0),
+            ramps=[shapely.box(0.0, -3.0, 20.0, 3.0)],
+        )
+
+    def test_a_road_below_ground_with_a_mouth_is_a_car_park_ramp(self):
+        plan = self._ramp_plan(self._ramp_survey)
+        self.assertEqual(len(plan), 1)
+        tunnel = plan.tunnels[0]
+        self.assertTrue(tunnel.ramp)
+        self.assertEqual(len(tunnel.portals), 1)
+        self.assertAlmostEqual(tunnel.portals[0].floor_nap, -0.15, delta=0.3)
+        self.assertTrue(tunnel.stats["car_park_ramp"])
+
+    def test_a_road_below_ground_with_no_mouth_is_left_alone(self):
+        flat = lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.0)  # noqa: E731
+        self.assertEqual(len(self._ramp_plan(flat)), 0)
+
+    def test_a_ramp_in_a_tunnel_is_that_tunnel(self):
+        import shapely
+
+        plan = self._ramp_plan(self._ramp_survey, polygons=[shapely.box(-2.0, -3.0, 30.0, 3.0)])
+        self.assertEqual(sum(1 for t in plan.tunnels if t.ramp), 0)
 
 
 if __name__ == "__main__":

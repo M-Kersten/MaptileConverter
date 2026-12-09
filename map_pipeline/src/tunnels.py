@@ -130,6 +130,8 @@ class Tunnel:
     floor: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
     # What the floor came out at, for the metadata.
     stats: dict = field(default_factory=dict)
+    # A road down into a car park, not a tunnel part in the BGT (`plan_tunnels`).
+    ramp: bool = False
 
     @property
     def kind(self) -> str:
@@ -1009,9 +1011,16 @@ def plan_tunnels(
     surface_roads=(),
     water_depth_m: float = WATER_DEPTH_M,
     beds=(),
+    ramps=(),
 ) -> TunnelPlan:
     """Group the BGT tunnel parts into tunnels, find their mouths, and draw
     each one's floor.
+
+    `ramps` are roads the BGT lays below ground with no tunnel part over
+    them: the way down into a car park under a street or a square. Each is a
+    tunnel of its own where at least one mouth is found on it, so it gets a
+    headwall, a cap and a short tube into the dark; otherwise it is left as
+    it was, a road the ground is drawn over.
 
     `ground` is the gridded terrain and `survey` the raw terrain model, NaN
     where it saw no ground, each `f(x, y)` in RD (see `top_reader`).
@@ -1028,7 +1037,13 @@ def plan_tunnels(
 
     plan = TunnelPlan()
     groups = group_parts(polygons)
-    if not groups:
+    # A ramp under a tunnel part is in that tunnel already.
+    covered = shapely.union_all(np.array(groups, dtype=object)) if groups else None
+    ramp_groups = [
+        g for g in group_parts(ramps)
+        if covered is None or g.intersection(covered).area < 0.5 * g.area
+    ] if ramps else []
+    if not groups and not ramp_groups:
         return plan
     water_polygons = []
     for body in water or ():
@@ -1037,7 +1052,7 @@ def plan_tunnels(
         if rings:
             water_polygons.append(shapely.make_valid(shapely.Polygon(rings[0], rings[1:])))
     wet = shapely.union_all(np.array(water_polygons, dtype=object)) if water_polygons else None
-    others = shapely.union_all(np.array(groups, dtype=object))
+    others = shapely.union_all(np.array([*groups, *ramp_groups], dtype=object))
 
     def blocked(probe):
         hit = shapely.contains_xy(others, probe[:, 0], probe[:, 1])
@@ -1059,15 +1074,17 @@ def plan_tunnels(
 
     frame = area if area is not None else None
     top = top_reader(ground, survey)
-    for polygon in groups:
+    for polygon, ramp in [*((g, False) for g in groups), *((g, True) for g in ramp_groups)]:
         kinds = _kinds_inside(polygon, roads, tracks)
-        tunnel = Tunnel(polygon=polygon, kinds=kinds)
+        tunnel = Tunnel(polygon=polygon, kinds=kinds, ramp=ramp)
         tunnel.clearance_m = max(CLEARANCE_M[k] for k in kinds)
         tunnel.grade = min(GRADE[k] for k in kinds)
         tunnel.portals = consistent(find_portals(
             polygon, ground=top, survey=survey, inside_area=area, blocked=blocked,
             opening=opening,
         ), tunnel.grade)
+        if ramp and not tunnel.portals:
+            continue
         # No more room than the mouths show there is: an underpass under a
         # dike road is lower than any rule of thumb, and a measured mouth
         # wins over a guessed one.
@@ -1081,11 +1098,14 @@ def plan_tunnels(
         plan_floor(tunnel, ground=top, area=area, water=water, frame=frame,
                    water_depth_m=water_depth_m, beds=beds)
         if tunnel.floor.size:
+            tunnel.stats["car_park_ramp"] = ramp
             plan.tunnels.append(tunnel)
     LOG.info(
         "tunnels: %d (%s), %d portals read from the survey",
         len(plan.tunnels),
-        ", ".join(f"{t.kind} {t.polygon.area:.0f} m2" for t in plan.tunnels),
+        ", ".join(
+            f"{'car park ramp' if t.ramp else t.kind} {t.polygon.area:.0f} m2" for t in plan.tunnels
+        ),
         sum(len(t.portals) for t in plan.tunnels),
     )
     return plan

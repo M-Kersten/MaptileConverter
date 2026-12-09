@@ -536,7 +536,8 @@ DEFAULTS: dict[str, Any] = {
         "drape_tolerance_m": 0.05,
         # The BGT surveys where a wall is, never how tall. These are the
         # assumption, in one place, for someone to argue with. Keys are the
-        # names in barriers.LINE_STYLES and AREA_STYLES.
+        # names in barriers.LINE_STYLES and AREA_STYLES, and "parapet" and
+        # "railing": a wall and a fence up on a bridge deck.
         "heights": {},
         # How long one tile of the fence texture is. The uprights keep this
         # spacing however long the run, which is the point of tiling it.
@@ -591,6 +592,15 @@ DEFAULTS: dict[str, Any] = {
         # Used only when the surface model has no reading over a deck, which is
         # rare. A Dutch road bridge clears what it crosses by about this much.
         "fallback_clearance_m": 5.0,
+        # A deck over land -- a viaduct, a raised square, a footbridge over a
+        # road -- built a plane for each road, path and square the BGT draws
+        # on it, its flights of steps cut into treads (src/raised.py). False
+        # builds it whole, one level, as a deck over water is.
+        "deck_planes": True,
+        # The ground under a deck over land at the height of the road or path
+        # that runs under it, read beside the deck: the survey sees none there,
+        # or reads the deck as ground (structures.fill_under_decks).
+        "ground_under_decks": True,
         # A tunnel's mouths are measured: the AHN sees the cutting in front of
         # each down to the tunnel's edge. Between them the floor is drawn, a
         # roof and a clearance under what is over the tunnel. Under water that
@@ -601,6 +611,10 @@ DEFAULTS: dict[str, Any] = {
         # headwall, a cap and wing walls over where the ground is opened.
         # False leaves the floor alone, for a road to drive on.
         "tunnel_walls": True,
+        # A road the BGT lays below ground with no tunnel part over it is the
+        # way down into a car park: where the survey shows its mouth, it gets
+        # one too, a headwall, a cap and a short tube, as a tunnel does.
+        "car_park_ramps": True,
         "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,

@@ -116,19 +116,20 @@ from src.platforms import (  # noqa: E402
     PlatformSet,
     StationPlan,
     build_platforms,
+    no_trees as railway_without_trees,
     plan_stations,
     save_platforms,
     station_layout,
     write_station_list,
 )
 from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
-from src.structures import deck_outlines, fill_approaches  # noqa: E402
+from src.structures import deck_outlines, fill_approaches, fill_under_decks  # noqa: E402
 from src.structures import (  # noqa: E402
     StructureSet,
     build_structures,
-    deck_surface,
     lift_area_tunnels,
     plan_area_tunnels,
+    plan_decks,
     save_structures,
     write_bridge_list,
 )
@@ -631,6 +632,35 @@ def wall_footprints(surfaces):
     return shapely.union_all(np.array(bands, dtype=object)) if bands else None
 
 
+def tree_free_railway(config, work_dir: Path) -> list:
+    """Where the tree detector keeps off the railway (`platforms.no_trees`).
+
+    Read ten stages before the railway is built, and whether or not it is:
+    a roof edge taken for a tree is no tree with the tracks left out either.
+    The BGT's tracks and platforms are cached, so the railways stage reads
+    them again for nothing. A soft source: without it the trees are found as
+    they were.
+    """
+    try:
+        tracks = build_rails(config.bbox, work_dir, rails_cfg=config.rails, terrain=None)
+        return railway_without_trees(
+            config.bbox,
+            tracks,
+            fetch_kwargs={
+                "page_limit": int(config.rails.get("page_limit", 1000)),
+                "timeout": float(config.rails.get("timeout_s", 180)),
+                "max_retries": int(config.rails.get("max_retries", 4)),
+                "max_pages": int(config.rails.get("max_pages", 200)),
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - the trees do not stand or fall by it
+        LOG.warning(
+            "the railway could not be read for the trees (%s); a canopy peak on a "
+            "platform or between the rails is kept as a tree", exc,
+        )
+        return []
+
+
 def stair_outlines(surfaces) -> list:
     """The BGT's flights of public steps ("voetpad op trap"), as polygons."""
     import numpy as np
@@ -1044,7 +1074,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             # them with the bridge, and the hole, filled in from all round,
             # sank every street into the canal at the bridge. Filled from the
             # street side instead, once the water is known and before the
-            # roads, or anything else, are laid on the ground.
+            # roads, or anything else, are laid on the ground. And under a
+            # viaduct the ground is the road that runs under it, not the
+            # embankment either side nor the deck the survey read as ground.
             approaches = {}
 
             def mend_approaches(water):
@@ -1055,6 +1087,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 if filled:
                     LOG.info("%d terrain nodes on the streets up to bridges filled "
                              "from the street", filled)
+                if config.structures.get("ground_under_decks", True):
+                    approaches["under"] = fill_under_decks(
+                        terrain, config.bbox, structures_cfg=config.structures, water=water,
+                        dsm_at=deck_dsm or (raster_sampler(level_dsm) if level_dsm else None),
+                    )
 
             surfaces = build_surfaces(
                 config.bbox,
@@ -1364,9 +1401,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     # a planter on a station deck, a parapet along a canal bridge. Read once,
     # as the bridges stage will build the decks.
     deck_at = None
+    deck_plan = None
     surface_at = None
-    # A sign post on a bridge stands on it too.
-    if want_trees or want_barriers or want_signs:
+    # A sign post on a bridge stands on it too; and the bridges themselves are
+    # built at the heights planned here, so nothing stands beside its deck.
+    if want_trees or want_barriers or want_signs or want_structures:
         surface_dsm = ensure_dsm(
             terrain.bbox,
             work_dir,
@@ -1376,16 +1415,25 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             max_retries=int(config.terrain["max_retries"]),
         )
         surface_at = raster_sampler(surface_dsm) if surface_dsm else None
-        if want_structures:
-            deck_at = deck_surface(
-                config.bbox,
-                structures_cfg=config.structures,
-                terrain=terrain,
-                dsm_sampler=surface_at,
-                # The same water the bridges stage reads: a deck over it is a
-                # hump, and what stands on it follows.
-                water=surfaces.water if want_surfaces else None,
-            )
+        if want_structures and config.structures.get("bridges", True):
+            try:
+                deck_plan = plan_decks(
+                    config.bbox,
+                    structures_cfg=config.structures,
+                    terrain=terrain,
+                    dsm_sampler=surface_at,
+                    # The same water the bridges stage reads: a deck over it
+                    # is a hump, and what stands on it follows.
+                    water=surfaces.water if want_surfaces else None,
+                    # Where the roofs are: the survey saw them and not the
+                    # deck under them, and a deck under a roof is the
+                    # building's.
+                    buildings=buildings,
+                )
+                deck_at = deck_plan.at
+            except Exception as exc:  # noqa: BLE001 - what stands on a deck stays on the ground
+                LOG.warning("could not plan the bridge decks (%s); they are read again "
+                            "when the bridges are built", exc)
 
     trees = TreeSet()
     tree_texture = None
@@ -1404,8 +1452,13 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 deck_at=(
                     (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
                 ),
-                # A crane is not a clump of tall trees, nor a stack a hedge.
-                keep_off=harbour.no_trees,
+                # A crane is not a clump of tall trees, nor a stack a hedge;
+                # nor the roof over a platform, or a mast between the rails.
+                keep_off=[
+                    *harbour.no_trees,
+                    *(tree_free_railway(config, work_dir)
+                      if bool(config.trees.get("detect", True)) else []),
+                ],
             )
             if len(trees):
                 write_tree_list(
@@ -1722,6 +1775,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 # Planned before the layered ground, which was cut round
                 # their mouths; None plans them here.
                 tunnels=early_tunnels,
+                # The decks as planned for what stands on them; None plans
+                # them here, with the roofs over them.
+                decks=deck_plan,
+                buildings=buildings,
             )
             if len(structures.tris):
                 save_structures(structures, work_dir / "structures.npz")
@@ -1796,6 +1853,10 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             rails = draw_rails(
                 rails, work_dir, rails_cfg=config.rails, terrain=terrain,
                 tunnel_floor=tunnel_floor, ground_at=station_ground,
+                # Track on a viaduct lies on the deck as it is built.
+                deck_at=(
+                    (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
+                ),
             )
             if len(rails.ballast_tris) or len(rails.rail_tris):
                 save_rails(rails, work_dir / "rails.npz")

@@ -70,6 +70,8 @@ class TreeSet:
     outside_bbox_dropped: int = 0
     on_deck: int = 0
     deck_dropped: int = 0
+    # Canopy peaks left out because nothing grows there (`build_trees`, `keep_off`).
+    kept_off: int = 0
 
     def __len__(self) -> int:
         return len(self.trees)
@@ -90,6 +92,7 @@ class TreeSet:
             "detected": sum(1 for t in self.trees if t.detected),
             "on_deck": self.on_deck,
             "deck_dropped": self.deck_dropped,
+            "kept_off": self.kept_off,
             "raw_features": self.raw_features,
             "superseded_dropped": self.superseded_dropped,
             "pages_fetched": self.pages_fetched,
@@ -786,7 +789,9 @@ def build_trees(
     a planter on a deck stands on the deck: see `_on_decks`. `keep_off` is a
     list of shapely outlines no tree is found in: a harbour crane is thirty
     metres of rough returns, which is what the detector takes a tree for,
-    and so is the ragged edge of a container stack.
+    and so is the ragged edge of a container stack, or of the roof over a
+    station platform (`platforms.no_trees`). Found, not registered: a tree
+    the BGT has there stays.
     """
     result = TreeSet()
 
@@ -949,7 +954,11 @@ def build_trees(
                 found[:, 0], found[:, 1],
             )
             if taken.any():
-                LOG.info("dropped %d canopy peaks on harbour cranes and containers", int(taken.sum()))
+                result.kept_off = int(taken.sum())
+                LOG.info(
+                    "dropped %d canopy peaks where no tree stands: on a harbour crane, "
+                    "a container stack, a train platform or a track bed", result.kept_off,
+                )
                 found, heights = found[~taken], np.asarray(heights)[~taken]
         if len(found):
             ground = np.asarray(
@@ -1211,6 +1220,10 @@ def _summary_line(result: TreeSet) -> str:
         + (
             f"; {stats['deck_dropped']} found on a deck were the deck or a roof over it"
             if stats["deck_dropped"] else ""
+        )
+        + (
+            f"; {stats['kept_off']} found where no tree stands were left out"
+            if stats["kept_off"] else ""
         )
     )
 
