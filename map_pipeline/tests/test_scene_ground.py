@@ -18,6 +18,7 @@ from tests.helpers import (
     _FakeModifiers,
     _layered_fixture,
     _process_namespace,
+    _rect_ring,
     types_namespace,
 )
 
@@ -55,11 +56,12 @@ class TestLayeredInBlender(unittest.TestCase):
             ("Curb Material", "Socket_6"),
         ])
 
-    def _build(self, curb_group):
+    def _build(self, curb_group, folder=None, paving=None):
         made = []
 
         def build_mesh_object(name, vertices, loops, starts, sizes, uvs, slots, materials, **kw):
             obj = _FakeMeshObject(name, vertices, loops, starts, sizes, uvs, slots, materials)
+            obj.uv_values = np.asarray(uvs, dtype=np.float64)
             made.append(obj)
             return obj
 
@@ -87,6 +89,8 @@ class TestLayeredInBlender(unittest.TestCase):
             {"build_mesh_object": build_mesh_object, "_Layer": _Layer,
              "table_material": lambda name: f"material {name}",
              "table_row": material, "srgb_to_linear": srgb_to_linear,
+             "make_textured_material": lambda name, *a, **k: types_namespace(
+                 name=f"photographed {name}", diffuse_color=None),
              "load_curb_generator": lambda: curb_group,
              "_kerb_group": kerb_group},
         )
@@ -100,9 +104,36 @@ class TestLayeredInBlender(unittest.TestCase):
                 "curb": {"Width": 0.3, "Height": 0.15, "Height Offset Curb": 0.02},
                 "walkway_material": "", "curb_material": "Beton",
             },
+            "_paving": dict(paving or {}),
         }
-        summary = namespace["build_layered"](scene, self.folder, "aerial")
+        summary = namespace["build_layered"](scene, folder or self.folder, "aerial")
         return summary, {obj.name: obj for obj in made}
+
+    def test_the_terrain_wears_what_the_bgt_names_and_the_aerial_elsewhere(self):
+        """A yard the BGT names is the terrain in its own material, its UVs
+        in metres over the size of its photograph; the ground the BGT names
+        nothing keeps the aerial, on the aerial's UVs."""
+        from src.layered import TERRAIN, GroundArea, build_layered_ground
+
+        terrain, areas = _layered_fixture()
+        yard = GroundArea([_rect_ring(1100.0, 2040.0, 1150.0, 2068.0)], TERRAIN, "Erf")
+        ground = build_layered_ground(terrain, [*areas, yard], prefix="T")
+        folder = Path(tempfile.mkdtemp())
+        ground.save(folder)
+        paving = {"Erf": {"colour_path": folder / "paving_Erf.jpg", "normal_path": None,
+                          "tile_m": 3.0, "rgb": [117, 118, 115]}}
+        _, made = self._build(self._curb_group(), folder, paving)
+        obj = made["T_Terrein"]
+        self.assertEqual([getattr(m, "name", m) for m in obj.materials], ["aerial", "photographed Erf"])
+        xy = obj.data.co[obj.data.loops][:, :2] + np.array([1080.0, 2080.0])
+        face = np.repeat(np.arange(len(obj.slots)), obj.data.loop_sizes)
+        in_yard = obj.slots[face] == 1
+        inside = (xy[:, 0] > 1100.5) & (xy[:, 0] < 1149.5) & (xy[:, 1] > 2040.5) & (xy[:, 1] < 2067.5)
+        self.assertTrue(in_yard[inside].all())
+        self.assertGreater(int(in_yard.sum()), 0)
+        # Metres over the tiles' 3 m; the aerial's UVs run 0 to 1 over the area.
+        np.testing.assert_allclose(obj.uv_values[in_yard], (xy[in_yard] - [1080.0, 2080.0]) / 3.0, atol=1e-6)
+        self.assertTrue(((obj.uv_values[~in_yard] >= 0) & (obj.uv_values[~in_yard] <= 1)).all())
 
     def test_the_ground_once_in_pieces(self):
         """"Not needed to have it twice": the terrain object holds only the
@@ -408,7 +439,7 @@ class TestKerbsInBlender(unittest.TestCase):
         without kerbs instead, and the kerb stays on the path."""
         import shapely
 
-        from src.layered import GRASS, ROAD, TERRAIN, WALKWAY, _code
+        from src.layered import GRASS, ROAD, STRIDE, TERRAIN, WALKWAY, _code
         from src.layered_mesh import THIN_M, _without_thin
 
         walk = _code(WALKWAY, "Beton_Geel")
@@ -420,8 +451,8 @@ class TestKerbsInBlender(unittest.TestCase):
         ground = shapely.Polygon([(0, 0), (1, 0), (1, -2), (-4, -2), (-4, 0)])
         street = shapely.box(4, -6, 10, 6)
         path = shapely.box(-6, -6, 4, 6).difference(shapely.union_all([needle, lawn, ground]))
-        pieces = [(path, walk), (needle, TERRAIN * 16), (lawn, _code(GRASS, "Gras")),
-                  (ground, TERRAIN * 16), (street, _code(ROAD, "Asfalt"))]
+        pieces = [(path, walk), (needle, TERRAIN * STRIDE), (lawn, _code(GRASS, "Gras")),
+                  (ground, TERRAIN * STRIDE), (street, _code(ROAD, "Asfalt"))]
 
         def walkway(**kw):
             folded, count = _without_thin(pieces, THIN_M, **kw)

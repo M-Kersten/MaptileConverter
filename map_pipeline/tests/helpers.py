@@ -249,6 +249,7 @@ class _FakeMesh:
     def __init__(self, vertices, loops, sizes):
         self.co = np.asarray(vertices, dtype=np.float64)
         self.loops = np.asarray(loops)
+        self.loop_sizes = np.asarray(sizes)
         self.polygons = list(range(len(sizes)))
         self.vertices = list(range(len(self.co)))
         self.made = {}

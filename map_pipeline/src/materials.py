@@ -123,12 +123,24 @@ ROWS: tuple[Material, ...] = (
          smoothness=0.15, hue=srgb(130, 126, 118)),
     _row("Grind", (0.3515, 0.2961, 0.2016), 0.9, "gravel_floor", 2.25,
          smoothness=0.05, hue=srgb(160, 148, 124)),
-    # Ground the BGT names that wears the aerial today (package A). Flat
-    # colours and roughness are the photographs' means.
-    _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0),
-    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0),
-    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0),
-    _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0),
+    # The ground the BGT names but does not pave (`layered.GREEN_WORDS`,
+    # `UNPAVED_WORDS`). Flat colours, roughness and hues are the photographs'
+    # means. Bare soil, sand and yards take much of the aerial's colour, which
+    # tells pale construction sand from dark ploughed land and an industrial
+    # yard from a garden; under planting and trees the aerial sees the plants.
+    _row("Aarde", (0.099, 0.051, 0.022), 0.98, "farm_soil", 2.0,
+         smoothness=0.02, hue=srgb(88, 63, 40)),
+    _row("Bosgrond", (0.292, 0.248, 0.12), 0.94, "forrest_ground_01", 2.0,
+         smoothness=0.06, hue=srgb(145, 135, 93), aerial_share=0.3),
+    _row("Zand", (0.227, 0.174, 0.11), 0.96, "coast_sand_01", 15.0,
+         smoothness=0.04, hue=srgb(130, 114, 91)),
+    _row("Beplanting", (0.091, 0.045, 0.013), 0.88, "wood_chips", 2.0,
+         smoothness=0.12, hue=srgb(80, 56, 27), aerial_share=0.3),
+    # The BGT's yards ("erf"): round every house, shed and works, and nothing
+    # says what they are. Grey 60 cm garden tiles, the commonest answer, and
+    # apart from the street's own paving.
+    _row("Erf", (0.179, 0.182, 0.171), 0.84, "large_floor_tiles_02", 3.0,
+         smoothness=0.16, hue=srgb(117, 118, 115), aerial_share=0.5),
     _row("Water", (0.018, 0.045, 0.05), 0.08, kind="water"),
 
     # ---- The street furniture (`src/kit_materials.py`): one row per patch of

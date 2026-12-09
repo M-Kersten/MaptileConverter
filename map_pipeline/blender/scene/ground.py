@@ -293,10 +293,14 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
     ])
 
     # ---- the terrain: the ground no layer covers ---------------------------
+    # The aerial where the BGT names nothing; the yards, bare soil and sand it
+    # names in their own materials, at their size (`layered.TERRAIN_MATERIALS`).
     bare = np.flatnonzero((face_object < 0) | (face_layer == 0))
     points, local, local_starts, local_sizes, used = _faces_subset(
         vertices, loops, starts, sizes, bare
     )
+    named = sorted({int(m) for m in face_material[bare] if m >= 0})
+    slot_of = {m: i + 1 for i, m in enumerate(named)}
     with _Layer(f"{prefix}_Terrain", f"{prefix}_Terrain"):
         terrain = build_mesh_object(
             str(data["terrain_name"]),
@@ -304,9 +308,11 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
             local,
             local_starts,
             local_sizes,
-            planar_uv(points[local][:, :2], bbox_local),
-            np.zeros(len(local_sizes)),
-            [aerial_material],
+            _paving_uv(
+                points[local][:, :2], np.repeat(face_material[bare], local_sizes), tile_m, bbox_local,
+            ),
+            np.array([slot_of.get(int(m), 0) for m in face_material[bare]]),
+            [aerial_material] + [materials[material_names[m]] for m in named],
             shade_smooth=True,
         )
         terrain["maptile_role"] = "terrain"
