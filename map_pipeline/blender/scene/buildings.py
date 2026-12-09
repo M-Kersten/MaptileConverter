@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from scene.common import _weld_corners, build_mesh_object, log, planar_uv
-from scene.materials import make_plain_material
+from scene.materials import table_material
 
 
 def wall_uvs(
@@ -128,7 +128,7 @@ def build_buildings(
     )
     if has_passages and passage_material is None:
         # Only without the concrete texture: the colour of its base.
-        passage_material = make_plain_material("M_structure", (0.30, 0.30, 0.29), 0.8)
+        passage_material = table_material("M_structure")
     ground_style = (
         data["ground_style"]
         if "ground_style" in data.files
@@ -442,8 +442,6 @@ def build_buildings(
 
 
 # The doors of sheds, barns and kiosks (src/doors.py): part of the buildings.
-DOOR_OBJECTS = {
-    "doors": ("Doors", ("Deur", (0.16, 0.13, 0.1), 0.7)),
-    "steel_doors": ("SteelDoors", ("Staaldeur", (0.3, 0.32, 0.31), 0.45)),
-    "door_frames": ("DoorFrames", ("Kozijn", (0.82, 0.81, 0.77), 0.55)),
-}
+# By npz key, the object each becomes and its material.
+DOOR_OBJECTS = {"doors": "Doors", "steel_doors": "SteelDoors", "door_frames": "DoorFrames"}
+DOOR_MATERIALS = {"doors": "Deur", "steel_doors": "Staaldeur", "door_frames": "Kozijn"}

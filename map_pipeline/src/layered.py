@@ -50,32 +50,24 @@ LAYER_NAMES = {
 # The word each layer's objects are named with, as in the hand-made file.
 LAYER_WORDS = {ROAD: "Wegen", MOTORWAY: "Snelweg", WALKWAY: "Voetpaden", GRASS: "Gras"}
 
-# Flat colours, named and coloured as in the hand-made file where it has one:
-# linear RGB and roughness. Asfalt, Bakstenen, Beton, Beton_Geel and Gras are
-# theirs; Fietspad and Verharding are the two surfaces their square did not
-# need a colour for. Sierbestrating, Tegels, Betonstenen and Grind are what the
-# BGT says a street is paved with where it says (`paving_material`): a city
-# centre is brick and setts from wall to wall, not yellow concrete.
-MATERIALS: dict[str, tuple[tuple[float, float, float], float]] = {
-    "Asfalt": ((0.0496, 0.0496, 0.0496), 0.5),
-    "Bakstenen": ((0.1414, 0.0969, 0.0822), 0.5),
-    "Fietspad": ((0.2, 0.045, 0.035), 0.6),
-    "Verharding": ((0.25, 0.25, 0.24), 0.7),
-    "Beton_Geel": ((0.6146, 0.4983, 0.1433), 0.5),
-    "Beton": ((0.8, 0.8, 0.8), 0.5),
-    "Gras": ((0.0697, 0.1031, 0.0007), 1.0),
-    "Sierbestrating": ((0.2159, 0.1878, 0.15), 0.7),
-    "Tegels": ((0.305, 0.2961, 0.2705), 0.6),
-    "Betonstenen": ((0.2307, 0.2159, 0.1878), 0.65),
-    "Grind": ((0.3515, 0.2961, 0.2016), 0.9),
-}
-MATERIAL_NAMES = tuple(MATERIALS)
+# The materials the ground is drawn in, in the order its face codes number
+# them, each a row of the material table (`src/materials.py`) with its flat
+# colour and its photographed paving. Asfalt, Bakstenen, Beton, Beton_Geel and
+# Gras are the hand-made file's own; Fietspad and Verharding are the two
+# surfaces their square did not need a colour for. Sierbestrating, Tegels,
+# Betonstenen and Grind are what the BGT says a street is paved with where it
+# says (`paving_material`): a city centre is brick and setts from wall to
+# wall, not yellow concrete.
+MATERIAL_NAMES = (
+    "Asfalt", "Bakstenen", "Fietspad", "Verharding", "Beton_Geel", "Beton", "Gras",
+    "Sierbestrating", "Tegels", "Betonstenen", "Grind",
+)
 
 # What a BGT surface is paved with, by its `plus_fysiek_voorkomen` (matched by
 # substring: "gebakken klinkers", "betonstraatstenen") and failing that its
 # `fysiek_voorkomen`. Over the Ganzenmarkt in Utrecht 116 of 153 road parts
 # say which; in Bourtange 73 of 73.
-PAVINGS: tuple[tuple[str, str], ...] = (
+PAVING_WORDS: tuple[tuple[str, str], ...] = (
     ("klinker", "Bakstenen"),
     ("sierbestrating", "Sierbestrating"),
     ("natuursteen", "Sierbestrating"),
@@ -94,8 +86,8 @@ PAVINGS: tuple[tuple[str, str], ...] = (
 # a walkway too, and Beton_Geel, the modellers' own walkway, where the BGT does
 # not say. A walkway the survey shows level with the road beside it is laid as
 # road (`flush_walkways`), in its own material.
-ROAD_SURFACES = ("Asfalt", "Bakstenen", "Sierbestrating", "Betonstenen", "Tegels", "Fietspad")
-WALKWAY_SURFACES = (
+ROAD_MATERIALS = ("Asfalt", "Bakstenen", "Sierbestrating", "Betonstenen", "Tegels", "Fietspad")
+WALKWAY_MATERIALS = (
     "Beton_Geel", "Bakstenen", "Sierbestrating", "Betonstenen", "Tegels", "Asfalt",
     "Verharding", "Grind",
 )
@@ -104,8 +96,8 @@ WALKWAY_SURFACES = (
 # so this only settles the slivers where two surveys disagree.
 PRIORITY = (
     ((MOTORWAY, "Asfalt"),)
-    + tuple((ROAD, material) for material in ROAD_SURFACES)
-    + tuple((WALKWAY, material) for material in WALKWAY_SURFACES)
+    + tuple((ROAD, material) for material in ROAD_MATERIALS)
+    + tuple((WALKWAY, material) for material in WALKWAY_MATERIALS)
     + ((ROAD, "Beton_Geel"), (ROAD, "Verharding"), (ROAD, "Grind"), (GRASS, "Gras"))
 )
 
@@ -177,7 +169,7 @@ class GroundArea:
 
 def paving_material(physical: str, plus: str, default: str) -> str:
     """What a surface is paved with, from the BGT's words for it."""
-    for token, material in PAVINGS:
+    for token, material in PAVING_WORDS:
         if token in plus:
             return material
     if "half verhard" in physical:
@@ -410,8 +402,6 @@ class LayeredGround:
 
     def to_npz_fields(self) -> dict:
         fields = self.mesh.to_npz_fields()
-        rgb = np.array([MATERIALS[name][0] for name in MATERIAL_NAMES], dtype=np.float64)
-        rough = np.array([MATERIALS[name][1] for name in MATERIAL_NAMES], dtype=np.float64)
         fields.update(
             face_layer=np.asarray(self.mesh.face_kind, dtype=np.int8),
             face_material=self.face_material.astype(np.int16),
@@ -424,8 +414,6 @@ class LayeredGround:
                 dtype=np.float64,
             ),
             material_names=np.array(MATERIAL_NAMES, dtype=str),
-            material_rgb=rgb,
-            material_roughness=rough,
             terrain_name=np.array(self.terrain_name, dtype=str),
         )
         return fields
@@ -581,8 +569,8 @@ def build_layered_ground(
         # Roads get rows wide enough to ladder straight across; yards,
         # forecourts and footpaths the grid's.
         paved_codes={_code(MOTORWAY, "Asfalt")}
-        | {_code(ROAD, material) for material in ROAD_SURFACES},
-        narrow_codes={_code(WALKWAY, material) for material in WALKWAY_SURFACES}
+        | {_code(ROAD, material) for material in ROAD_MATERIALS},
+        narrow_codes={_code(WALKWAY, material) for material in WALKWAY_MATERIALS}
         | {_code(ROAD, m) for m in ("Beton_Geel", "Verharding", "Grind")},
         # What the curb generator kerbs: no thin strip of anything else goes
         # into it while it has another neighbour.
@@ -1201,13 +1189,12 @@ __all__ = [
     "GroundArea",
     "LAYER_NAMES",
     "LayeredGround",
-    "MATERIALS",
     "MATERIAL_NAMES",
     "MOTORWAY",
     "ROAD",
     "TERRAIN",
     "WALKWAY",
-    "PAVINGS",
+    "PAVING_WORDS",
     "build_layered_ground",
     "classify",
     "flush_walkways",

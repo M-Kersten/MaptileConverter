@@ -14,6 +14,7 @@ import json
 import sys
 from pathlib import Path
 
+import bpy
 import numpy as np
 
 blender, work, out = sys.argv[-3:]
@@ -23,15 +24,16 @@ from scene.common import build_mesh_object
 from scene.furniture import _box
 from scene.main import reset_scene
 from scene.materials import (
-    apply_kit_materials, make_cutout_material, make_textured_material, write_material_list,
+    apply_kit_materials, make_cutout_material, make_textured_material, table_material,
+    write_material_list,
 )
 from src.kit_materials import build_kit_materials
 
 reset_scene()
 work, out = Path(work), Path(out)
 kit = build_kit_materials(work, size_px=16, photo=False)
-atlas = make_textured_material("M_furniture", work / "kit_steel.png", 0.55)
-fence = make_cutout_material("M_fence", work / "kit_paint.png", 0.6)
+atlas = make_textured_material("M_furniture", work / "kit_blue_metal_plate.png", 0.55)
+fence = make_cutout_material("M_fence", work / "kit_green_metal_rust.png", 0.6)
 uv = kit["atlases"]["M_furniture"]
 verts, faces, uvs, slots = [], [], [], []
 offset = 0
@@ -55,6 +57,21 @@ obj = build_mesh_object(
 counted = apply_kit_materials({"kit": kit}, work, out)
 loops = np.zeros(len(obj.data.loops) * 2, dtype=np.float32)
 obj.data.uv_layers.active.data.foreach_get("uv", loops)
+# A kerb as the curb generator makes one: its material set by geometry
+# nodes, in no slot of the outline it is built from.
+group = bpy.data.node_groups.new("SetKerb", "GeometryNodeTree")
+group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+source, sink = group.nodes.new("NodeGroupInput"), group.nodes.new("NodeGroupOutput")
+paint = group.nodes.new("GeometryNodeSetMaterial")
+paint.inputs["Material"].default_value = table_material("Beton")
+group.links.new(source.outputs[0], paint.inputs["Geometry"])
+group.links.new(paint.outputs["Geometry"], sink.inputs[0])
+outline = bpy.data.meshes.new("Outline")
+outline.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0)], [], [(0, 1, 2)])
+kerb = bpy.data.objects.new("Kerb", outline)
+bpy.context.scene.collection.objects.link(kerb)
+kerb.modifiers.new("Kerb", "NODES").node_group = group
 write_material_list(out)
 json.dump({
     "counted": counted,
@@ -95,7 +112,11 @@ class TestKitMaterialsInBlender(unittest.TestCase):
         self.assertGreater(found["uv_span"], 1.5)
         listed = found["listed"]
         self.assertEqual(listed["M_kit_metal"]["metallic"], 1.0)
-        self.assertEqual(listed["M_kit_metal"]["mask_map"], "kit_steel_ms.png")
+        self.assertEqual(listed["M_kit_metal"]["mask_map"], "kit_blue_metal_plate_ms.png")
         self.assertTrue(listed["M_fence"]["alpha_clip"])
         self.assertTrue(listed["M_fence"]["double_sided"])
-        self.assertIn("kit_wood_normal.png", copied)
+        self.assertIn("kit_weathered_brown_planks_normal.png", copied)
+        # In the model through geometry nodes alone, and listed all the same,
+        # in the table's flat look: (0.8, 0.8, 0.8) linear is 0.9063 sRGB.
+        self.assertEqual(listed["Beton"]["base_color"], [0.9063, 0.9063, 0.9063])
+        self.assertEqual(listed["Beton"]["smoothness"], 0.5)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.materials import material, srgb_to_linear
 from tests.helpers import (
     HAVE_BPY,
     REPO_ROOT,
@@ -79,12 +80,13 @@ class TestLayeredInBlender(unittest.TestCase):
 
         namespace = _process_namespace(
             {"build_layered", "_layer_objects", "_mark_layer_outlines", "_faces_subset",
-             "_GROUND", "split_pinches", "_paving_uv", "srgb_to_linear",
+             "_GROUND", "split_pinches", "_paving_uv",
              "_weighted_normals", "_triangulate_on_export", "set_modifier_input",
              "planar_uv", "LAYER_ROAD", "LAYER_MOTORWAY", "LAYER_WALKWAY", "LAYER_GRASS",
              "LAYER_ROLES"},
             {"build_mesh_object": build_mesh_object, "_Layer": _Layer,
-             "make_plain_material": lambda name, rgb, rough: f"material {name}",
+             "table_material": lambda name: f"material {name}",
+             "table_row": material, "srgb_to_linear": srgb_to_linear,
              "load_curb_generator": lambda: curb_group,
              "_kerb_group": kerb_group},
         )

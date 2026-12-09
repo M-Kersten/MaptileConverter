@@ -241,12 +241,12 @@ class TestUnityMaterialNames(unittest.TestCase):
     def test_the_names_are_the_ones_the_pipeline_writes(self):
         import inspect
 
-        from src.kit_materials import KIT_MASK_SUFFIX, KIT_NORMAL_SUFFIX
+        from src.polyhaven import MASK_SUFFIX, NORMAL_SUFFIX
         from src.trees import write_tree_list
 
         names = TestUnityPackage._constants("Editor/TerreinLabNames.cs")
-        self.assertEqual(names["MaskMapSuffix"], KIT_MASK_SUFFIX)
-        self.assertEqual(names["NormalMapSuffix"], KIT_NORMAL_SUFFIX)
+        self.assertEqual(names["MaskMapSuffix"], MASK_SUFFIX)
+        self.assertEqual(names["NormalMapSuffix"], NORMAL_SUFFIX)
         default = inspect.signature(write_tree_list).parameters["filename"].default
         self.assertEqual(names["TreesFile"], default)
         source = _scene_source()

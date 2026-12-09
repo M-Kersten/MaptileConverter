@@ -35,13 +35,12 @@ if BLENDER_DIR not in sys.path:
 
 import bpy  # noqa: E402
 
-from scene.buildings import DOOR_OBJECTS, build_buildings  # noqa: E402
+from scene.buildings import DOOR_MATERIALS, DOOR_OBJECTS, build_buildings  # noqa: E402
 from scene.collision import build_collision, reused_colliders  # noqa: E402
 from scene.common import _Layer, log  # noqa: E402
 from scene.export import copy_textures, export_fbx, save_blend, write_web_view  # noqa: E402
 from scene.furniture import build_furniture  # noqa: E402
 from scene.ground import (  # noqa: E402
-    WATER_RGB,
     _layered_summary,
     _terrain_summary,
     build_layered,
@@ -50,8 +49,8 @@ from scene.ground import (  # noqa: E402
 from scene.materials import (  # noqa: E402
     apply_kit_materials,
     make_cutout_material,
-    make_plain_material,
     make_textured_material,
+    table_material,
     write_material_list,
 )
 from scene.placed import build_landmarks, build_signs, build_traffic  # noqa: E402
@@ -198,7 +197,7 @@ def main() -> int:
             passage_material=structure_material,
             roof_materials=roof_materials, report=roof_report,
         )
-        build_landmarks(scene, work_dir, DOOR_OBJECTS)
+        build_landmarks(scene, work_dir, DOOR_OBJECTS, DOOR_MATERIALS)
 
     werf_entry = scene["layered"].get("werf") or {}
     if werf_entry.get("file") and (work_dir / werf_entry["file"]).is_file():
@@ -216,7 +215,7 @@ def main() -> int:
             water = build_water(
                 scene,
                 work_dir,
-                make_plain_material("Water", WATER_RGB, 0.08),
+                table_material("Water"),
                 name=f"{prefix}_Water",
                 file=str(scene["layered"].get("water_file") or "surfaces.npz"),
                 offset_m=float(scene["layered"].get("water_level_offset_m", 0.0)),

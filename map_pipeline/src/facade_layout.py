@@ -1178,14 +1178,16 @@ RELIEF_PLINTH = 0.55
 RELIEF_DOOR = 0.36
 RELIEF_FASCIA = 0.58
 
-MASONRY = {
-    ("brick", "historic"): "medieval_red_brick",
-    ("brick", "interbellum"): "brick_wall_10",
-    ("brick", "postwar"): "brick_wall_006",
-    ("brick", "modern"): "brick_wall_006",
-    ("brick", "contemporary"): "brick_wall_006",
-    ("plaster", None): "painted_plaster_wall",
-    ("stone", None): "sandstone_blocks_04",
+# The wall material each drawn wall is painted over, by what it is built of and
+# its era: rows of the material table (`src/materials.py`).
+MASONRY_MATERIALS = {
+    ("brick", "historic"): "Gevel_Baksteen_Historisch",
+    ("brick", "interbellum"): "Gevel_Baksteen_Paars",
+    ("brick", "postwar"): "Gevel_Baksteen_Modern",
+    ("brick", "modern"): "Gevel_Baksteen_Modern",
+    ("brick", "contemporary"): "Gevel_Baksteen_Modern",
+    ("plaster", None): "Gevel_Stuc_Geverfd",
+    ("stone", None): "Gevel_Natuursteen",
 }
 
 
@@ -1197,31 +1199,31 @@ class Masonry:
         self.tint = tint
         self._cache: dict[str, tuple[np.ndarray, float, float] | None] = {}
 
-    def _load(self, slug: str):
-        if slug in self._cache:
-            return self._cache[slug]
+    def _load(self, name: str):
+        if name in self._cache:
+            return self._cache[name]
         found = None
         if self.work_dir is not None:
             try:
-                from PIL import Image
+                from .materials import material as table_row
+                from .polyhaven import photograph
 
-                from .textures import fetch_texture, texture_size_m
-
-                path = fetch_texture(slug, self.work_dir)
-                w_m, h_m = texture_size_m(slug, self.work_dir)
-                with Image.open(path) as image:
-                    pixels = np.asarray(image.convert("RGB"), dtype=np.float32)
-                found = (pixels, float(w_m), float(h_m))
+                row = table_row(name)
+                pixels = photograph(row.texture, self.work_dir).astype(np.float32)
+                found = (pixels, float(row.size_m), float(row.size_m))
             except Exception as exc:  # noqa: BLE001 - drawn walls fall back to a plain wall
-                LOG.debug("no masonry %s: %s", slug, exc)
-        self._cache[slug] = found
+                LOG.debug("no masonry %s: %s", name, exc)
+        self._cache[name] = found
         return found
 
     def wall(self, material: str, era: str, rgb: tuple, shape: tuple[int, int], m_per_px: float,
              seed: int = 0) -> np.ndarray:
         h, w = shape
-        slug = MASONRY.get((material, era)) or MASONRY.get((material, None)) or "medieval_red_brick"
-        loaded = self._load(slug)
+        name = (
+            MASONRY_MATERIALS.get((material, era)) or MASONRY_MATERIALS.get((material, None))
+            or "Gevel_Baksteen_Historisch"
+        )
+        loaded = self._load(name)
         target = np.asarray(rgb, dtype=np.float32)
         if loaded is None:
             rng = np.random.default_rng(seed)

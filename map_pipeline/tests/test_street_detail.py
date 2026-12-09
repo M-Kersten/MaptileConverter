@@ -162,13 +162,14 @@ class PavingTests(unittest.TestCase):
             tmp = Path(tmp)
             source = tmp / "brick_1k.jpg"
             Image.fromarray(np.full((32, 32, 3), 90, dtype=np.uint8)).save(source)
-            with mock.patch.object(paving, "fetch_texture", lambda slug, work_dir, **k: source), \
-                    mock.patch.object(paving, "texture_size_m", lambda slug, work_dir, **k: (2.4, 2.4)):
+            with mock.patch.object(paving, "fetch_map", lambda slug, work_dir, **k: source), \
+                    mock.patch.object(paving, "photograph", lambda slug, work_dir, **k: np.full((32, 32, 3), 90.0)):
                 made = paving.build_paving_textures(
                     ["Bakstenen", "Nothing"], tmp, targets={"Bakstenen": ((150, 90, 70), "street photos")},
                 )
             self.assertEqual(set(made), {"Bakstenen"})
             texture = made["Bakstenen"]
+            # The real size of the herringbone photograph, from the table.
             self.assertAlmostEqual(texture.tile_m, 2.4)
             mean = np.asarray(Image.open(texture.colour)).reshape(-1, 3).mean(axis=0)
             np.testing.assert_allclose(mean, (150, 90, 70), atol=3)

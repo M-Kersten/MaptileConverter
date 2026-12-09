@@ -233,32 +233,20 @@ def save_werf(werf: WerfSet, path: Path) -> Path:
     return path
 
 
-def _brick(work_dir: Path, w: int, h: int, px_per_m: int) -> np.ndarray:
-    """`w` by `h` pixels of old red brick at `px_per_m`: photographed where it
-    can be had (Poly Haven, CC0), drawn where it cannot."""
-    brick = None
-    try:
-        from .textures import _tile_to, _tint, fetch_texture, texture_size_m
-
-        path = fetch_texture("medieval_red_brick", work_dir)
-        bw, bh = texture_size_m("medieval_red_brick", work_dir)
-        with Image.open(path) as image:
-            pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
-        side = max(w, h)
-        brick = _tint(_tile_to(pixels, side, side / px_per_m / bw, side / px_per_m / bh)[:h, :w], (122, 70, 54), 0.5)
-    except Exception:  # noqa: BLE001 - offline: a drawn brick
-        brick = None
-    if brick is None or brick.shape[:2] != (h, w):
-        rng = np.random.default_rng(5)
-        brick = np.zeros((h, w, 3))
-        course = max(2, int(0.065 * px_per_m))
-        length = max(4, int(0.21 * px_per_m))
-        for row in range(0, h, course):
-            offset = (row // course % 2) * length // 2
-            for col in range(-offset, w, length):
-                tone = np.array([128, 72, 56]) * rng.uniform(0.82, 1.12)
-                brick[row:row + course - 1, max(col, 0):col + length - 1] = tone
-            brick[row + course - 1:row + course] = (150, 140, 128)
+def _brick(w: int, h: int, px_per_m: int) -> np.ndarray:
+    """`w` by `h` pixels of old red brick at `px_per_m`, drawn: courses of
+    21 by 6.5 cm in half bond. Package A draws the bridges' and wharves' brick
+    from its row in the material table (`M_bridge_brick`) instead."""
+    rng = np.random.default_rng(5)
+    brick = np.zeros((h, w, 3))
+    course = max(2, int(0.065 * px_per_m))
+    length = max(4, int(0.21 * px_per_m))
+    for row in range(0, h, course):
+        offset = (row // course % 2) * length // 2
+        for col in range(-offset, w, length):
+            tone = np.array([128, 72, 56]) * rng.uniform(0.82, 1.12)
+            brick[row:row + course - 1, max(col, 0):col + length - 1] = tone
+        brick[row + course - 1:row + course] = (150, 140, 128)
     return brick
 
 
@@ -269,7 +257,7 @@ def generate_brick_texture(work_dir: Path, *, px_per_m: int = 128, size_m: float
     from .facade import relief_to_normal_map
 
     n = int(size_m * px_per_m)
-    colour = _brick(work_dir, n, n, px_per_m)
+    colour = _brick(n, n, px_per_m)
     relief = colour.mean(axis=2) / 255.0 * 0.4
     colour_path = Path(work_dir) / "bridge_brick.png"
     normal_path = Path(work_dir) / "bridge_brick_normal.png"
@@ -289,7 +277,7 @@ def generate_werf_texture(work_dir: Path, *, px_per_m: int = 128) -> tuple[Path,
     from .facade import relief_to_normal_map
 
     w, h = int(TILE_W_M * px_per_m), int(TILE_H_M * px_per_m)
-    colour = _brick(work_dir, w, h, px_per_m).copy()
+    colour = _brick(w, h, px_per_m).copy()
     relief = colour.mean(axis=2) / 255.0 * 0.4
 
     yy, xx = np.mgrid[0:h, 0:w]

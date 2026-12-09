@@ -19,6 +19,8 @@ winter through haze reads duller than the street. Each channel is scaled, so
 every brick, joint and stain stays where the photograph has it.
 
 Nothing here is required: with no network the ground keeps its flat colours.
+Which photograph each material wears, its real size and its typical colour
+are its row in the material table (`src/materials.py`).
 """
 
 from __future__ import annotations
@@ -30,42 +32,19 @@ from pathlib import Path
 
 import numpy as np
 
-from .textures import LICENCE, TextureUnavailable, _tint, fetch_texture, texture_size_m
+from .materials import Material, material as table_row, srgb8
+from .polyhaven import fetch_map, photograph, tint
 
 LOG = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class Paving:
-    """What one ground material looks like up close."""
-
-    slug: str  # the Poly Haven texture
-    rgb: tuple[int, int, int]  # a typical colour for it, sRGB
-    roughness: float
-    aerial_share: float = 0.6  # how far the aerial's colour wins over `rgb`
-
-
-# By the layered ground's material names (`layered.MATERIALS`). Beton, the
-# kerb, stays plain: the curb generator builds it and lays its own UVs.
-PAVINGS: dict[str, Paving] = {
-    # Gebakken klinkers in a herringbone, 21 x 10 cm: the Dutch street.
-    "Bakstenen": Paving("herringbone_pavement_03", (122, 78, 62), 0.85),
-    # Setts. "Sierbestrating" is anything ornamental, mostly natural stone.
-    "Sierbestrating": Paving("square_cobblestone", (124, 116, 104), 0.85),
-    # The 30 x 30 cm stoeptegel.
-    "Tegels": Paving("concrete_tiles", (150, 148, 142), 0.8),
-    # Betonstraatstenen, 21 x 10.5 cm, in half bond.
-    "Betonstenen": Paving("concrete_pavers_02", (130, 126, 118), 0.85),
-    # A walkway the BGT gives no paving for is most likely tiles too.
-    "Beton_Geel": Paving("concrete_tiles", (150, 148, 142), 0.8),
-    "Verharding": Paving("concrete_floor_01", (138, 136, 130), 0.85),
-    "Asfalt": Paving("clean_asphalt", (72, 72, 74), 0.9),
-    # Red asphalt, and only the cycle path is.
-    "Fietspad": Paving("clean_asphalt", (142, 66, 54), 0.9, aerial_share=0.4),
-    "Grind": Paving("gravel_floor", (160, 148, 124), 0.95),
-    # Lawn. The aerial is flown in late winter, when grass is brown: half of it.
-    "Gras": Paving("grass_ground", (84, 104, 52), 1.0, aerial_share=0.3),
-}
+def paving_row(name: str) -> Material | None:
+    """The row of a ground material that wears a photographed paving, or None."""
+    try:
+        row = table_row(name)
+    except KeyError:
+        return None
+    return row if row.texture and row.hue is not None else None
 
 
 @dataclass
@@ -74,7 +53,6 @@ class PavingTexture:
     colour: Path
     normal: Path | None
     tile_m: float  # metres of ground the texture covers, each way
-    roughness: float
     rgb: tuple[int, int, int]  # the colour it was given
     origin: str = "typical"  # where that colour came from
 
@@ -299,7 +277,7 @@ def target_colours(
     The street photos give the hue; the aerial, the model's one standard for
     brightness, gives the brightness, softened by `strength` and never above
     `ceiling`, as the walls are (`photo_colour`). Without a street photo the
-    hue is the material's typical one (`PAVINGS`).
+    hue is the material's typical one, its row's `hue`.
     """
     from .facade_capture import luminance
 
@@ -307,13 +285,13 @@ def target_colours(
     aerial = aerial or {}
     out: dict[str, tuple[tuple[int, int, int], str]] = {}
     for material in materials:
-        paving = PAVINGS.get(material)
+        paving = paving_row(material)
         if paving is None:
             continue
         if material in photo:
             base, source = np.asarray(photo[material]["rgb"], dtype=np.float64), "street photos"
         else:
-            base, source = np.asarray(paving.rgb, dtype=np.float64), "typical"
+            base, source = np.asarray(srgb8(paving.hue), dtype=np.float64), "typical"
             if material in aerial and paving.aerial_share > 0:
                 # Part of the way to what the aerial sees: a typical brick
                 # brightened to Bourtange's aerial came out orange.
@@ -353,25 +331,22 @@ def build_paving_textures(
     made: dict[str, PavingTexture] = {}
     missed: list[str] = []
     for material in materials:
-        paving = PAVINGS.get(material)
+        paving = paving_row(material)
         if paving is None:
             continue
         try:
-            source = fetch_texture(paving.slug, work_dir, timeout_s=timeout_s)
-            width_m, height_m = texture_size_m(paving.slug, work_dir, timeout_s=timeout_s)
-        except (TextureUnavailable, Exception) as exc:  # noqa: BLE001 - optional
+            pixels = photograph(paving.texture, work_dir, timeout_s=timeout_s)
+        except Exception as exc:  # noqa: BLE001 - optional
             missed.append(f"{material} ({exc})")
             continue
         try:
-            normal_source = fetch_texture(paving.slug, work_dir, timeout_s=timeout_s, kind="normal")
+            normal_source = fetch_map(paving.texture, work_dir, timeout_s=timeout_s, kind="normal")
         except Exception:  # noqa: BLE001 - a flat surface is still a surface
             normal_source = None
 
-        target_rgb, origin = targets.get(material, (paving.rgb, "typical"))
+        target_rgb, origin = targets.get(material, (srgb8(paving.hue), "typical"))
         target = np.asarray(target_rgb, dtype=np.float64)
-        with Image.open(source) as image:
-            pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
-        coloured = _tint(pixels, tuple(target), 1.0)
+        coloured = tint(pixels, tuple(target), 1.0)
         colour_path = Path(work_dir) / f"paving_{material}.jpg"
         Image.fromarray(np.clip(coloured, 0, 255).astype(np.uint8)).save(colour_path, quality=92)
         normal_path = None
@@ -382,8 +357,7 @@ def build_paving_textures(
             material=material,
             colour=colour_path,
             normal=normal_path,
-            tile_m=float(max(0.5, (width_m + height_m) / 2.0)),
-            roughness=paving.roughness,
+            tile_m=paving.size_m,
             rgb=tuple(int(round(v)) for v in target),
             origin=origin,
         )
@@ -391,7 +365,7 @@ def build_paving_textures(
         LOG.info(
             "paving: %s",
             "; ".join(
-                f"{t.material} {PAVINGS[t.material].slug} {t.tile_m:.1f} m, rgb {t.rgb} ({t.origin})"
+                f"{t.material} {table_row(t.material).texture} {t.tile_m:.1f} m, rgb {t.rgb} ({t.origin})"
                 for t in made.values()
             ),
         )
@@ -407,7 +381,6 @@ def scene_entry(textures: dict[str, PavingTexture]) -> dict:
             "colour": t.colour.name,
             "normal": t.normal.name if t.normal else None,
             "tile_m": round(t.tile_m, 4),
-            "roughness": t.roughness,
             "rgb": list(t.rgb),
             "colour_from": t.origin,
         }
@@ -416,12 +389,10 @@ def scene_entry(textures: dict[str, PavingTexture]) -> dict:
 
 
 __all__ = [
-    "LICENCE",
-    "PAVINGS",
-    "Paving",
     "PavingTexture",
     "aerial_colours",
     "build_paving_textures",
+    "paving_row",
     "photo_colours",
     "scene_entry",
     "target_colours",

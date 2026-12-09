@@ -11,32 +11,30 @@ import bpy
 import numpy as np
 
 from scene.common import _weld_corners, build_mesh_object, log
-from scene.materials import make_plain_material, make_textured_material
+from scene.materials import make_textured_material, table_material
 
 
 # The harbour's objects, by kind as harbour.npz numbers them: Dutch names as
-# the modellers name theirs, and a plain material each.
+# the modellers name theirs, and a plain material each. Cranes and containers
+# are painted, each in one of the paints harbour.npz names.
 HARBOUR_OBJECTS = {
-    "quay": ("Kademuren", "Beton", (0.8, 0.8, 0.8), 0.6),
-    "jetty": ("Steigers", "Hout", (0.16, 0.1, 0.055), 0.8),
-    "pontoon": ("Pontons", "Ponton", (0.12, 0.12, 0.13), 0.6),
-    "mooring_post": ("Meerpalen", "Meerpaal", (0.06, 0.05, 0.04), 0.7),
-    "catwalk": ("Loopbruggen", "Beton", (0.8, 0.8, 0.8), 0.6),
-    "fender": ("Remmingswerk", "Hout", (0.16, 0.1, 0.055), 0.8),
-    "railing": ("Leuningen", "Staal", (0.2, 0.22, 0.24), 0.4),
-    "pile": ("Steigerpalen", "Meerpaal", (0.06, 0.05, 0.04), 0.7),
-    "bollard": ("Bolders", "Gietijzer", (0.03, 0.03, 0.035), 0.5),
-    "ladder": ("Kadetrappen", "Staal", (0.2, 0.22, 0.24), 0.4),
-    "crane_rail": ("Kraanbanen", "Staal", (0.2, 0.22, 0.24), 0.4),
-    # Painted per crane and per container: the paints are in harbour.npz.
-    "crane": ("Kranen", "Staal", (0.2, 0.22, 0.24), 0.4),
-    "container": ("Containers", "Container_Grijs", (0.35, 0.36, 0.37), 0.6),
+    "quay": "Kademuren", "jetty": "Steigers", "pontoon": "Pontons",
+    "mooring_post": "Meerpalen", "catwalk": "Loopbruggen", "fender": "Remmingswerk",
+    "railing": "Leuningen", "pile": "Steigerpalen", "bollard": "Bolders",
+    "ladder": "Kadetrappen", "crane_rail": "Kraanbanen", "crane": "Kranen",
+    "container": "Containers",
+}
+HARBOUR_MATERIALS = {
+    "quay": "Beton", "jetty": "Hout", "pontoon": "Ponton", "mooring_post": "Meerpaal",
+    "catwalk": "Beton", "fender": "Hout", "railing": "Staal", "pile": "Meerpaal",
+    "bollard": "Gietijzer", "ladder": "Staal", "crane_rail": "Staal", "crane": "Staal",
+    "container": "Container_Grijs",
 }
 # Painted steel: the railings along bridges and catwalks.
-RAILING_MATERIAL = ("Staal", (0.2, 0.22, 0.24), 0.4)
+RAILING_MATERIAL = "Staal"
 # The road through a tunnel: the ground's own asphalt, by name, so the model
 # has one asphalt rather than two.
-TUNNEL_ROAD_MATERIAL = ("Asfalt", (0.0496, 0.0496, 0.0496), 0.5)
+TUNNEL_ROAD_MATERIAL = "Asfalt"
 
 
 def _werf_brick(scene: dict, work_dir: Path):
@@ -61,11 +59,7 @@ def _werf_brick(scene: dict, work_dir: Path):
 
 # Lock gates are tarred timber, their balance beams painted white, a weir is
 # steel: no texture says any of that better than the colour does.
-PLAIN_STRUCTURES = {
-    "lock_gate": ("Sluisdeur", (0.07, 0.05, 0.035), 0.8),
-    "lock_beam": ("Balans", (0.82, 0.82, 0.8), 0.6),
-    "weir": ("Stuw", (0.23, 0.25, 0.26), 0.5),
-}
+STRUCTURE_MATERIALS = {"lock_gate": "Sluisdeur", "lock_beam": "Balans", "weir": "Stuw"}
 
 
 def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
@@ -96,22 +90,15 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str) -> list:
         sel = tris[kinds == k]
         if not len(sel) or kind not in HARBOUR_OBJECTS:
             continue
-        word, material_name, rgb, rough = HARBOUR_OBJECTS[kind]
+        word = HARBOUR_OBJECTS[kind]
         # Slot 0 is the kind's own material; each paint used gets the next.
-        slots = [(material_name, rgb, rough)]
+        slots = [HARBOUR_MATERIALS[kind]]
         painted = paints[kinds == k]
         slot_of = np.zeros(len(sel), dtype=np.int64)
         for paint in np.unique(painted[painted >= 0]):
             slot_of[painted == paint] = len(slots)
-            slots.append((
-                paint_names[paint],
-                tuple(float(c) for c in data["paint_rgb"][paint]),
-                float(data["paint_rough"][paint]),
-            ))
-        materials = [
-            bpy.data.materials.get(name) or make_plain_material(name, colour, roughness)
-            for name, colour, roughness in slots
-        ]
+            slots.append(paint_names[paint])
+        materials = [table_material(name) for name in slots]
         corners = sel.reshape(-1, 3)
         n = len(sel)
         uvs = np.column_stack([corners[:, 0] / 2.0, corners[:, 1] / 2.0])
@@ -166,9 +153,7 @@ def build_guardrails(scene: dict, work_dir: Path, prefix: str):
         return None
     origin = np.array([*scene["origin_rd"], float(scene["ground_z_offset_nap"])])
     vertices = data["vertices"].astype(np.float64) - origin
-    material = bpy.data.materials.get(RAILING_MATERIAL[0]) or make_plain_material(
-        *RAILING_MATERIAL
-    )
+    material = table_material(RAILING_MATERIAL)
     n = len(triangles)
     obj = build_mesh_object(
         f"{prefix}_Geleiderail",
@@ -275,7 +260,7 @@ def build_werf(scene: dict, work_dir: Path, out_dir: Path, entry: dict, *, name:
             out_dir / normal if normal and (out_dir / normal).is_file() else None,
         )
     else:
-        material = make_plain_material("M_werfmuur", (0.2, 0.09, 0.06), 0.85)
+        material = table_material("M_werfmuur")
     n = len(tris)
     obj = build_mesh_object(
         name,
@@ -433,10 +418,8 @@ def _barrier_faces(triangles):
 # material each is drawn in. Tegels is the layered ground's own, by name, so a
 # photographed paving of that name is the platform's too.
 PLATFORM_MATERIALS = {
-    "paving": ("Tegels", (0.305, 0.2961, 0.2705), 0.6),
-    "edge_stones": ("Perronrand", (0.42, 0.42, 0.40), 0.7),
-    "tactile_strip": ("Geleidelijn", (0.72, 0.72, 0.68), 0.7),
-    "sides": ("Perronrand", (0.42, 0.42, 0.40), 0.7),
+    "paving": "Tegels", "edge_stones": "Perronrand", "tactile_strip": "Geleidelijn",
+    "sides": "Perronrand",
 }
 
 
@@ -474,13 +457,10 @@ def build_platforms(scene: dict, work_dir: Path) -> list:
     slot_of_kind = np.zeros(len(kind_names), dtype=np.int64)
     materials = []
     for k, kind in enumerate(kind_names):
-        material_name, rgb, rough = PLATFORM_MATERIALS.get(kind, PLATFORM_MATERIALS["sides"])
+        material_name = PLATFORM_MATERIALS.get(kind, PLATFORM_MATERIALS["sides"])
         if material_name not in slot_names:
             slot_names.append(material_name)
-            materials.append(
-                bpy.data.materials.get(material_name)
-                or make_plain_material(material_name, rgb, rough)
-            )
+            materials.append(table_material(material_name))
         slot_of_kind[k] = slot_names.index(material_name)
     # In the paving's own tiles where the ground has it photographed.
     paving = ((scene.get("layered") or {}).get("paving") or {}).get("Tegels") or {}
@@ -710,17 +690,13 @@ def build_structures(scene: dict, work_dir: Path, material):
             own, tile = deck_material, deck_tile
         elif label == "railing":
             # A railing is painted steel, not the concrete of the deck it is on.
-            own = bpy.data.materials.get(RAILING_MATERIAL[0]) or make_plain_material(*RAILING_MATERIAL)
-        elif label in PLAIN_STRUCTURES:
+            own = table_material(RAILING_MATERIAL)
+        elif label in STRUCTURE_MATERIALS:
             # Lock gates, their balance beams and weirs: a colour each.
-            plain = PLAIN_STRUCTURES[label]
-            own = bpy.data.materials.get(plain[0]) or make_plain_material(*plain)
+            own = table_material(STRUCTURE_MATERIALS[label])
         elif label == "tunnel_road":
             # A tunnel's floor is the road through it.
-            own = (
-                bpy.data.materials.get(TUNNEL_ROAD_MATERIAL[0])
-                or make_plain_material(*TUNNEL_ROAD_MATERIAL)
-            )
+            own = table_material(TUNNEL_ROAD_MATERIAL)
         uvs = _face_uv(corners[indices].reshape(-1, 3, 3), tile)
         objects.append(
             build_mesh_object(

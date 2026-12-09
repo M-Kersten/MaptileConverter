@@ -9,57 +9,22 @@ import numpy as np
 class TestPhotoTextures(unittest.TestCase):
     """Photographed masonry under the generated windows."""
 
-    def test_every_style_has_a_texture_mapped(self):
+    def test_every_style_has_a_wall_material_with_a_photograph(self):
         from src.facade import GROUND_STYLES, STYLES, wall_styles
-        from src.textures import DRAWN_STYLES, WALL_TEXTURES
+        from src.materials import material
+        from src.textures import DRAWN_STYLES, STYLE_MATERIALS
 
         for style in wall_styles(len(STYLES)) + list(GROUND_STYLES):
             if style.name in DRAWN_STYLES:
                 continue
-            self.assertIn(style.name, WALL_TEXTURES, f"{style.name} has no surface")
-
-    def test_a_texture_is_tiled_to_its_real_world_size(self):
-        """Bricks at the wrong scale are the first thing the eye catches."""
-        from src.textures import _tile_to
-
-        # A photograph with one white row, so repeats are countable.
-        photo = np.zeros((100, 100, 3), dtype=np.float64)
-        photo[0, :] = 255
-
-        # A 3 m photograph over a 6 m tile has to repeat twice.
-        tiled = _tile_to(photo, 200, repeats_x=1.0, repeats_y=2.0)
-        white_rows = np.flatnonzero(tiled[:, 0, 0] > 128)
-        self.assertEqual(len(white_rows), 2)
-
-    def test_tinting_moves_the_colour_but_keeps_the_grain(self):
-        from src.textures import _tint
-
-        rng = np.random.default_rng(3)
-        photo = rng.uniform(40, 210, (64, 64, 3))
-        tinted = _tint(photo, (150, 90, 70), strength=1.0)
-
-        np.testing.assert_allclose(
-            tinted.reshape(-1, 3).mean(axis=0), (150, 90, 70), atol=6.0
-        )
-        # Detail survives exactly: each channel is only rescaled, so every
-        # brick, joint and stain stays where it was.
-        for channel in range(3):
-            self.assertGreater(
-                np.corrcoef(
-                    photo[:, :, channel].ravel(), tinted[:, :, channel].ravel()
-                )[0, 1],
-                0.9999,
-            )
-
-    def test_no_tint_leaves_the_photograph_alone(self):
-        from src.textures import _tint
-
-        photo = np.full((8, 8, 3), 120.0)
-        np.testing.assert_array_equal(_tint(photo, (10, 200, 30), 0.0), photo)
+            self.assertIn(style.name, STYLE_MATERIALS, f"{style.name} has no surface")
+            row = material(STYLE_MATERIALS[style.name])
+            self.assertTrue(row.texture and row.size_m > 0, row.name)
 
     def test_a_missing_style_falls_back_rather_than_failing(self):
         from src.facade import FacadeStyle
-        from src.textures import TextureUnavailable, wall_base
+        from src.polyhaven import TextureUnavailable
+        from src.textures import wall_base
 
         unknown = FacadeStyle(
             name="not_a_real_style",

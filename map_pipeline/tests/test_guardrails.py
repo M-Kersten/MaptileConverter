@@ -392,7 +392,7 @@ class TestGuardrails(unittest.TestCase):
         namespace = _process_namespace(
             {"build_guardrails", "_GUARDRAIL_POINTS", "RAILING_MATERIAL"},
             {"build_mesh_object": build_mesh_object, "bpy": bpy,
-             "make_plain_material": lambda name, rgb, rough: f"material {name}"},
+             "table_material": lambda name: f"material {name}"},
         )
         with tempfile.TemporaryDirectory() as tmp:
             self.built.save(Path(tmp) / "guardrails.npz")

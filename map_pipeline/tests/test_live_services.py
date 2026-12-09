@@ -82,3 +82,20 @@ class TestLiveServices(unittest.TestCase):
             "pages shared a transform; merging raw pages would be safe, but the "
             "pipeline no longer assumes that",
         )
+
+    def test_every_texture_of_the_material_table_is_on_poly_haven_at_its_size(self):
+        """The table keeps each photograph's real size so a run never needs the
+        catalogue; this is where a slug that moved, or a size that was misread,
+        shows."""
+        from src.http_util import get_with_retry
+        from src.materials import ROWS
+        from src.polyhaven import API, DRAWN_PREFIX
+
+        catalogue = get_with_retry(f"{API}/assets?t=textures", timeout=60).json()
+        for row in ROWS:
+            if not row.texture or row.texture.startswith(DRAWN_PREFIX):
+                continue
+            with self.subTest(material=row.name, texture=row.texture):
+                self.assertIn(row.texture, catalogue)
+                width_mm = float(catalogue[row.texture]["dimensions"][0])
+                self.assertAlmostEqual(row.size_m, width_mm / 1000.0, delta=0.01 * row.size_m)
