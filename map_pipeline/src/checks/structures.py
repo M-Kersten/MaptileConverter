@@ -2,9 +2,34 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from .report import CheckReport
+
+
+def ground_under_decks(terrain, x, y) -> np.ndarray:
+    """The ground a deck crosses, at RD points: the bare-earth survey where it
+    saw the ground there, and where it did not, the ground as built.
+
+    The survey sees no ground under a bridge. Its grid is drawn in across the
+    gap from the streets either side, a ridge at street height over the
+    canal; at the Oudegracht's bridges that ridge stood 0.6 m over decks
+    whose height the surface model confirms, four metres above the canal bed
+    the model has under them, and the check failed on it at 96.2 %. Where
+    the survey did see the ground, a deck under it is buried.
+    """
+    from ..elevation import raster_sampler
+
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    seen = np.full(len(x), np.nan)
+    path = getattr(terrain, "geotiff_path", None)
+    if path is not None and Path(path).is_file():
+        seen = np.asarray(raster_sampler(path)(x, y), dtype=np.float64)
+    drawn = np.asarray(terrain.ground(x, y), dtype=np.float64)
+    return np.where(np.isfinite(seen), seen, drawn)
 
 
 def check_structures(report: CheckReport, structures, terrain) -> None:
@@ -54,15 +79,16 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
     if decks.any():
         z = structures.tris[decks][:, :, 2]
         centre = structures.tris[decks].reshape(-1, 3)
-        ground = terrain.sample(centre[:, 0], centre[:, 1])
+        ground = ground_under_decks(terrain, centre[:, 0], centre[:, 1])
         # The reason this exists: draping a deck on the terrain sank the
         # Erasmusbrug into the Maas.
         above = float((centre[:, 2] >= ground - 0.5).mean())
         report.add(
             "decks_above_the_ground_they_cross",
             above > 0.98,
-            f"{100 * above:.1f}% of deck geometry sits at or above the terrain "
-            f"under it, spanning {z.min():.2f} to {z.max():.2f} m NAP",
+            f"{100 * above:.1f}% of deck geometry sits at or above the ground "
+            f"under it (as surveyed, or as built where the survey saw none), "
+            f"spanning {z.min():.2f} to {z.max():.2f} m NAP",
         )
 
     tunnels = (structures.tri_kind == KIND_TUNNEL_ROAD)

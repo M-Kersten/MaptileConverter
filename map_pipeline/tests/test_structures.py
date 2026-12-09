@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tests.helpers import _rect_ring
+from tests.helpers import _rect_ring, types_namespace
 
 
 class TestStructures(unittest.TestCase):
@@ -309,9 +309,13 @@ class TestDeckSlab(unittest.TestCase):
     viaduct a bridge is mostly its edge and its underside."""
 
     class _Flat:
+        geotiff_path = None
+
         @staticmethod
         def sample(x, y):
             return np.zeros(np.shape(np.atleast_1d(x)))
+
+        ground = sample
 
     @staticmethod
     def _deck(x0, x1, y0=0.0, y1=10.0):
@@ -433,3 +437,40 @@ class TestDeckSlab(unittest.TestCase):
         check_structures(report, built, self._Flat())
         result = {c.name: c for c in report.checks}["decks_above_the_ground_they_cross"]
         self.assertTrue(result.passed, result.detail)
+
+    def test_the_check_holds_a_deck_to_the_ground_the_survey_saw_not_its_gaps(self):
+        """Under a canal bridge the survey has no return, and its grid is drawn
+        in from the streets either side, a ridge over the deck; the ground as
+        built is the canal bed. Where the survey did see the ground over the
+        deck's top, the deck is buried."""
+        import tempfile
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from src.checks import CheckReport, check_structures
+
+        built = self._build([(0.0, 20.0, 4.0)])
+
+        def verdict(survey_value):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "dtm.tif"
+                band = np.full((40, 80), survey_value, dtype=np.float32)
+                with rasterio.open(
+                    path, "w", driver="GTiff", width=80, height=40, count=1, dtype="float32",
+                    crs="EPSG:28992", transform=from_origin(-10.0, 15.0, 0.5, 0.5),
+                    nodata=3.4028235e38,
+                ) as out:
+                    out.write(band, 1)
+                terrain = types_namespace(
+                    geotiff_path=path,
+                    sample=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 5.0),
+                    ground=lambda x, y: np.zeros(np.shape(np.atleast_1d(x))),
+                )
+                report = CheckReport()
+                check_structures(report, built, terrain)
+            return {c.name: c for c in report.checks}["decks_above_the_ground_they_cross"].passed
+
+        self.assertTrue(verdict(3.4028235e38), "no return under the deck: the canal bed counts")
+        self.assertFalse(verdict(5.0), "the survey saw ground over the deck: buried")
+
