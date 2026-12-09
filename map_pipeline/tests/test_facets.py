@@ -58,6 +58,23 @@ class TestFacets(unittest.TestCase):
             tris, _ = facet.triangles()
             self.assertTrue({tuple(p) for p in tris.reshape(-1, 3)} <= source)
 
+    def test_walls_and_roof_close_up_apart_from_the_foot(self):
+        """Each edge above the ground is shared by two faces: no crack
+        between the facets, nor between a facet and the roof."""
+        building = box()
+        walls = [f.triangles()[0] for f in wall_facets(building.wall_tris, building.wall_face)]
+        tris = np.concatenate(walls + [building.roof_tris])
+        corners = {tuple(p): i for i, p in enumerate(np.unique(tris.reshape(-1, 3), axis=0))}
+        edges: dict = {}
+        for t in tris:
+            ids = [corners[tuple(p)] for p in t]
+            for a, b in ((0, 1), (1, 2), (2, 0)):
+                key = tuple(sorted((ids[a], ids[b])))
+                edges[key] = edges.get(key, 0) + 1
+        z = {i: p[2] for p, i in corners.items()}
+        open_above = [k for k, n in edges.items() if n == 1 and max(z[k[0]], z[k[1]]) > 0.0]
+        self.assertEqual(open_above, [])
+
     def test_a_hole_in_a_wall_stays_a_hole(self):
         from src.buildings import triangulate_surface
 

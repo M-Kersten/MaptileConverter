@@ -138,7 +138,7 @@ def roof_outline(tris_rd: np.ndarray, faces: np.ndarray):
     """The roof faces seen from above, less a strip along the edge."""
     from .facets import outline
 
-    whole = outline(tris_rd[:, :, :2], faces)
+    whole = shapely.union_all(outline(tris_rd[:, :, :2], faces))
     inner = whole.buffer(-EDGE_M)
     return inner if inner.area > 1.0 else whole
 

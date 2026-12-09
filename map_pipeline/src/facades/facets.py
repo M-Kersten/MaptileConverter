@@ -32,8 +32,11 @@ import shapely
 # close: one degree, five centimetres.
 PLANE_COS = math.cos(math.radians(1.0))
 PLANE_M = 0.05
-# Outlines snap to the millimetre (`outline`).
-GRID_M = 0.001
+# Outlines snap to 0.1 mm (`outline`), Blender's weld; 3DBAG's own vertices
+# lie on a millimetre grid, so two of them never snap together, and a corner
+# within half a millimetre of a source vertex is that vertex (`to_3d`).
+GRID_M = 0.0001
+SOURCE_M = 0.0005
 NARROW_M = 2.5
 BLIND_M = 0.5
 STREET_M = 25.0
@@ -75,14 +78,10 @@ class Facet:
             + uv[:, 1:] * np.array([0.0, 0.0, 1.0])
         )
         corner_uv = np.column_stack([self.corners @ self.along, self.corners[:, 2]])
-        lookup = {
-            key: index
-            for index, key in enumerate(map(tuple, np.round(corner_uv / GRID_M).astype(np.int64)))
-        }
-        for index, key in enumerate(map(tuple, np.round(uv / GRID_M).astype(np.int64))):
-            source = lookup.get(key)
-            if source is not None:
-                out[index] = self.corners[source]
+        squared = ((uv[:, None, :] - corner_uv[None, :, :]) ** 2).sum(axis=-1)
+        nearest = squared.argmin(axis=1)
+        hit = squared[np.arange(len(uv)), nearest] < SOURCE_M**2
+        out[hit] = self.corners[nearest[hit]]
         return out
 
     def triangles(self) -> tuple[np.ndarray, np.ndarray]:
@@ -95,13 +94,16 @@ class Facet:
         flat = np.concatenate(rings)
         ends = np.cumsum([len(ring) for ring in rings]).astype(np.uint32)
         index = np.asarray(mapbox_earcut.triangulate_float64(flat, ends), dtype=np.int64)
-        uv = flat[index].reshape(-1, 3, 2)
+        index = index.reshape(-1, 3)
+        uv, xyz = flat[index], self.to_3d(flat)[index]
         a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
         signed = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-        uv = uv[np.abs(signed) > 1e-9]
-        flipped = signed[np.abs(signed) > 1e-9] < 0
-        uv[flipped] = uv[flipped][:, ::-1]
-        return self.to_3d(uv).reshape(-1, 3, 3), uv
+        # Two corners snapped onto one source vertex leave nothing to draw.
+        area = np.linalg.norm(np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]), axis=1)
+        keep = (np.abs(signed) > 1e-9) & (area > 1e-9)
+        uv, xyz, flipped = uv[keep], xyz[keep], signed[keep] < 0
+        uv[flipped], xyz[flipped] = uv[flipped][:, ::-1], xyz[flipped][:, ::-1]
+        return xyz, uv
 
 
 def wall_facets(tris: np.ndarray, faces: np.ndarray) -> list[Facet]:
@@ -144,27 +146,37 @@ def wall_facets(tris: np.ndarray, faces: np.ndarray) -> list[Facet]:
     for index, (normal, offset, _) in enumerate(planes):
         along = np.array([-normal[1], normal[0], 0.0])
         mine = tris[plane_of == index]
-        merged = outline(np.stack([mine @ along, mine[:, :, 2]], axis=-1), faces[plane_of == index])
-        if merged is None:
-            continue
+        pieces = outline(np.stack([mine @ along, mine[:, :, 2]], axis=-1), faces[plane_of == index])
         corners = mine.reshape(-1, 3)
-        for part in shapely.get_parts(merged):
-            if part.geom_type == "Polygon" and part.area > 0.01:
+        for part in shapely.get_parts(pieces):
+            if part.geom_type == "Polygon" and part.area > 1e-6:
                 facets.append(Facet(normal, offset, shapely.orient_polygons(part), corners))
     return facets
 
 
-def outline(triangles: np.ndarray, faces: np.ndarray):
-    """The union of 2D triangles, or None, with `faces` the source surface of
-    each. A surface's own triangles tile it, which a coverage union joins
-    fast; surfaces join snapped to the millimetre, which closes the hairline
-    gaps between two that share an edge without sharing its vertices."""
+def outline(triangles: np.ndarray, faces: np.ndarray) -> list:
+    """The pieces of wall the 2D triangles make, with `faces` the source
+    surface of each.
+
+    A surface's own triangles tile it, which a coverage union joins fast.
+    Surfaces join where they meet, snapped to `GRID_M`, which closes the
+    hairline gaps between two that share an edge without sharing its
+    vertices. Two that overlap stay apart: they are walls a few centimetres
+    behind one another, each with its own roof edge, and one outline round
+    both would match neither.
+    """
     polygons = shapely.polygons(triangles)
     keep = shapely.area(polygons) > 1e-8
-    pieces = [_tiled(polygons[keep & (faces == face)]) for face in np.unique(faces[keep])]
-    if not pieces:
-        return None
-    return pieces[0] if len(pieces) == 1 else shapely.union_all(pieces, grid_size=GRID_M)
+    pieces: list = []
+    for face in np.unique(faces[keep]):
+        piece = _tiled(polygons[keep & (faces == face)])
+        for index, other in enumerate(pieces):
+            if other.intersects(piece) and other.intersection(piece).area < 1e-4:
+                pieces[index] = shapely.union_all([other, piece], grid_size=GRID_M)
+                break
+        else:
+            pieces.append(piece)
+    return pieces
 
 
 def _tiled(polygons):
