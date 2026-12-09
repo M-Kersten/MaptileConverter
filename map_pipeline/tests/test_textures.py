@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -91,3 +95,113 @@ class TestPhotoTextures(unittest.TestCase):
             _wall_bases(wall_styles(1), 64, Path("/tmp"), {"photo_textures": False}),
             {},
         )
+
+
+class TestFetcher(unittest.TestCase):
+    """One fetcher for any map at any resolution; the network is faked."""
+
+    SET = "test_set"
+    BODIES = {
+        "diff_1k.jpg": b"albedo 1k",
+        "diff_2k.jpg": b"albedo 2k",
+        "nor_gl_2k.png": b"normal 2k",
+        "arm_1k.jpg": b"arm 1k",
+    }
+
+    def setUp(self):
+        from src import http_util
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name) / "_textures"
+        online = mock.patch.object(http_util, "OFFLINE", False)
+        online.start()
+        self.addCleanup(online.stop)
+
+        def spec(name, body=None):
+            body = self.BODIES[name] if body is None else body
+            return {"url": f"https://dl.example/{self.SET}_{name}",
+                    "md5": hashlib.md5(body).hexdigest(), "size": len(body)}
+
+        # The shape of a `/files/<id>` answer: map, resolution, format.
+        files = {
+            "Diffuse": {"1k": {"jpg": spec("diff_1k.jpg")},
+                        "2k": {"png": spec("diff_1k.jpg"), "jpg": spec("diff_2k.jpg")}},
+            "nor_gl": {"2k": {"exr": spec("nor_gl_2k.png", b"exr"), "png": spec("nor_gl_2k.png")}},
+            "arm": {"1k": {"jpg": spec("arm_1k.jpg")}},
+        }
+        self.served = {f"https://dl.example/{self.SET}_{k}": v for k, v in self.BODIES.items()}
+        self.served[f"https://api.polyhaven.com/files/{self.SET}"] = files
+        self.served["https://api.polyhaven.com/assets?t=textures"] = {
+            self.SET: {"name": "Test Set", "dimensions": [2400.0, 1200.0]}}
+        self.asked = []
+
+        def fake_get(url, **kwargs):
+            self.asked.append(url)
+            body = self.served[url]
+            return types.SimpleNamespace(content=body, json=lambda: body)
+
+        fetch = mock.patch("src.textures.get_with_retry", fake_get)
+        fetch.start()
+        self.addCleanup(fetch.stop)
+
+    def test_each_map_is_kept_under_its_own_name(self):
+        from src.textures import fetch_texture
+
+        for map_name, resolution, name, body in (
+            ("Diffuse", "2k", f"{self.SET}_2k.jpg", b"albedo 2k"),
+            ("nor_gl", "2k", f"{self.SET}_nor_gl_2k.png", b"normal 2k"),
+            ("arm", "1k", f"{self.SET}_arm_1k.jpg", b"arm 1k"),
+        ):
+            with self.subTest(map_name):
+                path = fetch_texture(self.SET, self.cache, map_name=map_name, resolution=resolution)
+                self.assertEqual(path, self.cache / name)
+                self.assertEqual(path.read_bytes(), body)
+        # The answer about the set is asked once and kept beside its maps.
+        self.assertEqual(self.asked.count(f"https://api.polyhaven.com/files/{self.SET}"), 1)
+        self.assertTrue((self.cache / f"{self.SET}.json").is_file())
+        self.assertEqual(len(self.asked), 4)
+
+    def test_a_map_in_the_cache_is_not_asked_for_again(self):
+        from src.textures import fetch_texture
+
+        first = fetch_texture(self.SET, self.cache, map_name="arm")
+        self.asked.clear()
+        self.assertEqual(fetch_texture(self.SET, self.cache, map_name="arm"), first)
+        self.assertEqual(self.asked, [])
+
+    def test_no_other_resolution_stands_in(self):
+        """A 1k map kept under a 2k name would make the library lie about its size."""
+        from src.textures import TextureUnavailable, fetch_texture
+
+        with self.assertRaises(TextureUnavailable):
+            fetch_texture(self.SET, self.cache, map_name="arm", resolution="2k")
+        with self.assertRaises(TextureUnavailable):
+            fetch_texture(self.SET, self.cache, map_name="Rough")
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), [f"{self.SET}.json"])
+
+    def test_a_damaged_download_is_not_kept(self):
+        from src.http_util import ServiceError
+        from src.textures import fetch_texture
+
+        self.served[f"https://dl.example/{self.SET}_diff_1k.jpg"] = b"albedo 1k, cut sho"
+        with self.assertRaises(ServiceError):
+            fetch_texture(self.SET, self.cache)
+        self.assertEqual(list(self.cache.glob(f"{self.SET}_1k.*")), [])
+
+    def test_offline_a_missing_map_ends_the_run_naming_it(self):
+        from src import http_util
+        from src.textures import fetch_texture
+
+        with mock.patch.object(http_util, "OFFLINE", True), self.assertRaises(SystemExit) as stop:
+            fetch_texture(self.SET, self.cache, map_name="nor_gl", resolution="2k")
+        self.assertIn(f"{self.SET}_nor_gl_2k.jpg is not there", str(stop.exception))
+        self.assertEqual(self.asked, [])
+
+    def test_the_catalogue_is_asked_once_and_gives_the_size(self):
+        from src.textures import catalogue, texture_size_m
+
+        self.assertEqual(catalogue(self.cache)[self.SET]["name"], "Test Set")
+        self.assertEqual(texture_size_m(self.SET, self.cache), (2.4, 1.2))
+        self.assertEqual(texture_size_m("not_listed", self.cache), (2.0, 2.0))
+        self.assertEqual(self.asked, ["https://api.polyhaven.com/assets?t=textures"])

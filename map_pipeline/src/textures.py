@@ -15,17 +15,22 @@ Nothing here is required. The download happens once per area, the result is
 cached under the work directory, and a run with no network falls back to the
 procedural wall. A run started with --offline stops instead, naming the
 texture it does not have.
+
+The fetcher, `fetch_texture`, takes any map at any resolution, and the
+material library tool (tools/build_library.py) fetches its sets through it
+into the same cache, `work/_textures/`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
 
 import numpy as np
 
-from .http_util import get_with_retry, must_reuse, short_error
+from .http_util import ServiceError, get_with_retry, must_reuse, short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -68,92 +73,104 @@ def _cache_dir(work_dir: Path) -> Path:
     return work_dir.parent / "_textures"
 
 
-def _diffuse_entry(files: dict) -> dict:
-    """Find the albedo map, whatever this asset happens to call it.
+def _answer(cache: Path, name: str, query: str, description: str, timeout_s: float) -> dict:
+    """An answer of the Poly Haven API, asked once and kept in `cache`."""
+    path = cache / name
+    if path.is_file() or must_reuse(path):
+        return json.loads(path.read_text(encoding="utf-8"))
+    answer = get_with_retry(
+        f"{API}{query}", timeout=timeout_s, max_retries=2, description=description
+    ).json()
+    cache.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(answer), encoding="utf-8")
+    return answer
 
-    Poly Haven is not consistent: most assets expose ``Diffuse``, some only
-    ``diff_png``, a few use ``albedo``.
+
+def catalogue(cache: Path, *, timeout_s: float = 60.0) -> dict:
+    """Poly Haven's texture catalogue, `/assets?t=textures`, as `assets.json`.
+
+    Keyed by set id; each entry has the set's `name`, `categories`, `tags`,
+    `authors` and `dimensions`, the width and height it covers in mm.
     """
-    for key in ("Diffuse", "diffuse", "diff", "diff_png", "albedo", "Albedo"):
+    return _answer(cache, "assets.json", "/assets?t=textures", "texture index", timeout_s)
+
+
+def _map_entry(files: dict, map_name: str) -> dict:
+    """One map of an asset's `/files/<id>` answer: its resolutions.
+
+    The albedo goes by several names. Poly Haven is not consistent: most
+    assets expose ``Diffuse``, some only ``diff_png``, a few use ``albedo``.
+    """
+    names = (map_name,)
+    if map_name == "Diffuse":
+        names = ("Diffuse", "diffuse", "diff", "diff_png", "albedo", "Albedo")
+    for key in names:
         entry = files.get(key)
         if isinstance(entry, dict) and entry:
             return entry
-    raise TextureUnavailable("asset publishes no diffuse map")
+    raise TextureUnavailable(f"asset publishes no {map_name} map")
 
 
-def _pick_file(entry: dict) -> str:
-    resolutions = [RESOLUTION] + [r for r in entry if r != RESOLUTION]
-    for resolution in resolutions:
-        formats = entry.get(resolution) or {}
-        for fmt in (FORMAT, "png", "jpg"):
-            spec = formats.get(fmt)
-            if isinstance(spec, dict) and spec.get("url"):
-                return str(spec["url"])
-    raise TextureUnavailable("asset publishes no downloadable diffuse map")
+def _pick_file(entry: dict, resolution: str) -> dict:
+    """The file of one map at `resolution`, JPEG first: `url`, `md5`, `size`.
+
+    No other resolution stands in: the cached file is named by the one asked.
+    """
+    formats = entry.get(resolution) or {}
+    for fmt in (FORMAT, "png"):
+        spec = formats.get(fmt)
+        if isinstance(spec, dict) and spec.get("url"):
+            return spec
+    raise TextureUnavailable(f"asset publishes no {resolution} file of this map")
 
 
-def fetch_texture(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> Path:
-    """Download one texture's albedo, or return the copy already on disk."""
-    cache = _cache_dir(work_dir)
-    cache.mkdir(parents=True, exist_ok=True)
+def fetch_texture(
+    slug: str,
+    cache: Path,
+    *,
+    map_name: str = "Diffuse",
+    resolution: str = RESOLUTION,
+    timeout_s: float = 60.0,
+) -> Path:
+    """One map of one set at one resolution, or the copy already in `cache`.
 
-    for existing in cache.glob(f"{slug}_{RESOLUTION}.*"):
+    `map_name` is a key of the `/files/<id>` answer (`Diffuse`, `nor_gl`,
+    `arm`, ...). The albedo is kept as `<id>_<resolution>.jpg`, any other map
+    as `<id>_<map>_<resolution>.jpg`, beside the answer itself, `<id>.json`.
+    """
+    stem = slug if map_name == "Diffuse" else f"{slug}_{map_name}"
+    for existing in sorted(cache.glob(f"{stem}_{resolution}.*")):
         return existing
     # Offline, with nothing on disk, this ends the run.
-    must_reuse(cache / f"{slug}_{RESOLUTION}.{FORMAT}")
+    must_reuse(cache / f"{stem}_{resolution}.{FORMAT}")
 
-    meta_path = cache / f"{slug}.json"
-    if meta_path.is_file():
-        files = json.loads(meta_path.read_text(encoding="utf-8"))
-    else:
-        response = get_with_retry(
-            f"{API}/files/{slug}",
-            timeout=timeout_s,
-            max_retries=2,
-            description=f"texture metadata for {slug}",
-        )
-        files = response.json()
-        meta_path.write_text(json.dumps(files), encoding="utf-8")
-
-    url = _pick_file(_diffuse_entry(files))
-    suffix = Path(url).suffix or ".jpg"
-    path = cache / f"{slug}_{RESOLUTION}{suffix}"
-
+    files = _answer(cache, f"{slug}.json", f"/files/{slug}",
+                    f"texture metadata for {slug}", timeout_s)
+    spec = _pick_file(_map_entry(files, map_name), resolution)
+    description = f"texture {slug}" + ("" if stem == slug else f" {map_name}")
     response = get_with_retry(
-        url,
+        str(spec["url"]),
         timeout=timeout_s,
         max_retries=2,
         expect_binary=True,
-        description=f"texture {slug}",
+        description=description,
     )
+    # A damaged file in the cache would stay there for good.
+    if spec.get("md5") and hashlib.md5(response.content).hexdigest() != spec["md5"]:
+        raise ServiceError(f"{description} arrived damaged: its md5 is not the one listed")
+    path = cache / f"{stem}_{resolution}{Path(str(spec['url'])).suffix or '.jpg'}"
     path.write_bytes(response.content)
     LOG.info("cached %s (%.1f MB)", path.name, len(response.content) / 1e6)
     return path
 
 
-def texture_size_m(slug: str, work_dir: Path, *, timeout_s: float = 60.0) -> tuple[float, float]:
+def texture_size_m(slug: str, cache: Path, *, timeout_s: float = 60.0) -> tuple[float, float]:
     """How much wall the photograph covers, in metres.
 
     Without this the bricks come out at whatever size fills the tile, which is
     the difference between a wall and a photograph of a wall.
     """
-    cache = _cache_dir(work_dir)
-    cache.mkdir(parents=True, exist_ok=True)
-    index_path = cache / "assets.json"
-
-    if index_path.is_file() or must_reuse(index_path):
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-    else:
-        response = get_with_retry(
-            f"{API}/assets?t=textures",
-            timeout=timeout_s,
-            max_retries=2,
-            description="texture index",
-        )
-        index = response.json()
-        index_path.write_text(json.dumps(index), encoding="utf-8")
-
-    dimensions = (index.get(slug) or {}).get("dimensions")
+    dimensions = (catalogue(cache, timeout_s=timeout_s).get(slug) or {}).get("dimensions")
     if not dimensions or len(dimensions) < 2:
         # A sane default beats failing: most wall textures are a couple of
         # metres square.
@@ -215,8 +232,9 @@ def wall_base(
 
     from PIL import Image
 
-    path = fetch_texture(slug, work_dir, timeout_s=timeout_s)
-    photo_w, photo_h = texture_size_m(slug, work_dir, timeout_s=timeout_s)
+    cache = _cache_dir(work_dir)
+    path = fetch_texture(slug, cache, timeout_s=timeout_s)
+    photo_w, photo_h = texture_size_m(slug, cache, timeout_s=timeout_s)
 
     with Image.open(path) as image:
         pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
@@ -282,6 +300,7 @@ __all__ = [
     "RESOLUTION",
     "TextureUnavailable",
     "WALL_TEXTURES",
+    "catalogue",
     "fetch_texture",
     "load_wall_bases",
     "texture_size_m",
