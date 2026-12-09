@@ -28,7 +28,7 @@ def check_buildings(report: CheckReport, buildings, *, max_height_m: float) -> N
         bool((heights <= max_height_m).all()),
         f"tallest {heights.max():.2f} m (ceiling {max_height_m:.0f} m)",
     )
-    missing_walls = sum(1 for b in buildings.buildings if not len(b.all_wall_tris))
+    missing_walls = sum(1 for b in buildings.buildings if not len(b.wall_tris))
     missing_roofs = sum(1 for b in buildings.buildings if not len(b.roof_tris))
     report.add(
         "buildings_have_walls_and_roofs",
@@ -57,9 +57,7 @@ def check_buildings_on_terrain(
     """
     floating = []
     for building in buildings.buildings:
-        # After the ground-floor split the base of the building sits in the
-        # ground-storey geometry, so both halves have to be considered.
-        walls = building.all_wall_tris
+        walls = building.wall_tris
         if not len(walls):
             continue
         points = walls.reshape(-1, 3)

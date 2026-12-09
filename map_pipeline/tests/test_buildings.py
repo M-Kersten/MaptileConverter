@@ -89,67 +89,62 @@ class TestCityJSON(unittest.TestCase):
         )
 
 
-class TestGroundFloorSplit(unittest.TestCase):
-    """Cutting a wall at the first-floor line must not lose or move any surface."""
+def box_feature(identifier="0001", size=(10.0, 6.0, 9.0), at=(0.0, 0.0), attributes=None):
+    """A made-up CityJSONFeature: a box on the ground, its south wall in two
+    surfaces, as 3DBAG gives a Building with one BuildingPart."""
+    w, d, h = size
+    x, y = at
+    vertices = [
+        [x, y, 0], [x + w, y, 0], [x + w, y + d, 0], [x, y + d, 0],
+        [x, y, h], [x + w, y, h], [x + w, y + d, h], [x, y + d, h],
+        [x + w / 2, y, 0], [x + w / 2, y, h],
+    ]
+    shell = [
+        [[0, 3, 2, 1]],  # ground, facing down
+        [[0, 8, 9, 4]], [[8, 1, 5, 9]],  # south, in two
+        [[1, 2, 6, 5]], [[2, 3, 7, 6]], [[3, 0, 4, 7]],
+        [[4, 9, 5, 6, 7]],  # roof
+    ]
+    part = f"NL.IMBAG.Pand.{identifier}-0"
+    return {
+        "CityObjects": {
+            f"NL.IMBAG.Pand.{identifier}": {
+                "type": "Building", "children": [part],
+                "attributes": {"b3_h_maaiveld": 0.0, "b3_h_dak_max": h,
+                               "oorspronkelijkbouwjaar": 1930, **(attributes or {})},
+            },
+            part: {"type": "BuildingPart", "geometry": [{
+                "type": "Solid", "lod": "2.2", "boundaries": [shell],
+                "semantics": {
+                    "surfaces": [{"type": "GroundSurface"}, {"type": "WallSurface"},
+                                 {"type": "RoofSurface"}],
+                    "values": [[0, 1, 1, 1, 1, 1, 2]],
+                },
+            }]},
+        },
+        "vertices": vertices,
+    }
 
-    @staticmethod
-    def _area(triangles):
-        if len(triangles) == 0:
-            return 0.0
-        return float(
-            sum(
-                0.5 * np.linalg.norm(np.cross(t[1] - t[0], t[2] - t[0]))
-                for t in triangles
-            )
-        )
 
-    def test_area_is_conserved(self):
-        from src.buildings import split_walls_at_height
+class TestExtraction(unittest.TestCase):
+    """What the facades need survives the reading of a feature."""
 
-        rng = np.random.default_rng(11)
-        walls = rng.random((500, 3, 3)) * np.array([12.0, 12.0, 9.0])
-        lower, upper = split_walls_at_height(walls, np.full(len(walls), 3.6))
-        self.assertAlmostEqual(
-            self._area(walls), self._area(lower) + self._area(upper), places=6
-        )
+    def _building(self):
+        from src.buildings import BuildingSet, _extract_feature
 
-    def test_nothing_crosses_the_cut(self):
-        from src.buildings import split_walls_at_height
+        transform = {"scale": [1.0, 1.0, 1.0], "translate": [0.0, 0.0, 0.0]}
+        return _extract_feature(box_feature(), transform, "2.2", BuildingSet())
 
-        rng = np.random.default_rng(12)
-        walls = rng.random((300, 3, 3)) * np.array([10.0, 10.0, 8.0])
-        lower, upper = split_walls_at_height(walls, np.full(len(walls), 4.0))
-        if len(lower):
-            self.assertLessEqual(lower[:, :, 2].max(), 4.0 + 1e-9)
-        if len(upper):
-            self.assertGreaterEqual(upper[:, :, 2].min(), 4.0 - 1e-9)
+    def test_each_wall_triangle_knows_its_surface(self):
+        building = self._building()
+        self.assertEqual(len(building.wall_face), len(building.wall_tris))
+        self.assertEqual(sorted(set(building.wall_face.tolist())), [0, 1, 2, 3, 4])
+        self.assertEqual(len(building.roof_face), len(building.roof_tris))
 
-    def test_wall_entirely_below_or_above_is_untouched(self):
-        from src.buildings import split_walls_at_height
-
-        below = np.array([[[0, 0, 0], [2, 0, 0], [0, 0, 1]]], dtype=float)
-        lower, upper = split_walls_at_height(below, np.array([3.0]))
-        self.assertEqual(len(lower), 1)
-        self.assertEqual(len(upper), 0)
-
-        above = np.array([[[0, 0, 5], [2, 0, 5], [0, 0, 7]]], dtype=float)
-        lower, upper = split_walls_at_height(above, np.array([3.0]))
-        self.assertEqual(len(lower), 0)
-        self.assertEqual(len(upper), 1)
-
-    def test_each_building_is_cut_at_its_own_height(self):
-        """The cut follows the terrain, so it cannot be one global plane."""
-        from src.buildings import split_walls_at_height
-
-        walls = np.array(
-            [
-                [[0, 0, 0], [2, 0, 0], [0, 0, 10]],
-                [[0, 0, 0], [2, 0, 0], [0, 0, 10]],
-            ],
-            dtype=float,
-        )
-        lower, _ = split_walls_at_height(walls, np.array([2.0, 8.0]))
-        self.assertLess(self._area(lower[:1]), self._area(lower[1:]))
+    def test_the_footprint_is_the_ground_surface(self):
+        building = self._building()
+        self.assertAlmostEqual(building.footprint.area, 60.0)
+        self.assertAlmostEqual(building.footprint_m2, 60.0)
 
 
 class TestArchetypes(unittest.TestCase):
@@ -180,7 +175,7 @@ class TestArchetypes(unittest.TestCase):
             wall_top_nap=104.3,
             build_year=1382,
             storeys_known=False,
-            footprint_m2=1100.0,
+            footprint_m2=378.0,
         )
         self.assertEqual(classify_archetype(dom), ARCH_MONUMENTAL)
 
@@ -232,52 +227,24 @@ class TestArchetypes(unittest.TestCase):
         )
         self.assertEqual(classify_archetype(block), ARCH_APARTMENT)
 
-    def test_the_special_archetypes_get_their_own_style_slots(self):
-        from src.facade import style_for_archetype, wall_styles
+    def test_a_turbine_is_a_structure(self):
+        """The Hazeldonk turbine (pand 0879100000024198): 136 m, no storeys,
+        no function, classed until now as 45 storeys of flats."""
+        from src.buildings import ARCH_STRUCTURE, classify_archetype
 
-        self.assertIsNone(style_for_archetype(0, 5))  # house: era decides
-        self.assertEqual(style_for_archetype(5, 5), 5)  # monumental
-        self.assertEqual(style_for_archetype(4, 5), 6)  # industrial
-
-        styles = wall_styles(5)
-        self.assertEqual(len(styles), 7)
-        self.assertEqual(styles[5].name, "monumental")
-        self.assertEqual(styles[6].name, "industrial")
-
-    def test_slots_stay_put_when_the_era_count_changes(self):
-        """Blender addresses these by index, so they cannot shift about."""
-        from src.facade import style_for_archetype, wall_styles
-
-        for variants in (1, 3, 5):
-            styles = wall_styles(variants)
-            self.assertEqual(
-                styles[style_for_archetype(5, variants)].name, "monumental"
-            )
-            self.assertEqual(
-                styles[style_for_archetype(4, variants)].name, "industrial"
-            )
-
-    def test_a_church_keeps_its_wall_whole(self):
-        """A cathedral has no shopfront to split off."""
-        from src.buildings import (
-            ARCH_HOUSE,
-            ARCH_MONUMENTAL,
-            BuildingSet,
-            apply_ground_floor_split,
+        turbine = self._building(
+            roof_max_nap=136.0, wall_top_nap=136.0, floors=45, build_year=2014,
+            storeys_known=False, footprint_m2=20.0,
         )
+        self.assertEqual(classify_archetype(turbine), ARCH_STRUCTURE)
 
-        wall = np.array([[[0, 0, 0], [6, 0, 0], [0, 0, 20]]], dtype=float)
-        church = self._building(
-            wall_tris=wall.copy(), roof_max_nap=20.0, wall_top_nap=20.0
+    def test_a_stray_roof_point_does_not_make_a_mast(self):
+        """Beside the Dom tower a shed of 83 m2 peaks at 83 m in 3DBAG, from
+        one stray point; its 70th percentile is 16 m."""
+        from src.buildings import ARCH_STRUCTURE, classify_archetype
+
+        shed = self._building(
+            ground_z_nap=5.0, roof_max_nap=82.9, wall_top_nap=82.9, build_year=1450,
+            footprint_m2=82.7, roof_70p_nap=16.2,
         )
-        church.archetype = ARCH_MONUMENTAL
-        house = self._building(
-            wall_tris=wall.copy(), roof_max_nap=20.0, wall_top_nap=20.0
-        )
-        house.archetype = ARCH_HOUSE
-
-        apply_ground_floor_split(BuildingSet([church, house], lod="2.2"), 3.6)
-
-        self.assertEqual(len(church.ground_wall_tris), 0)
-        self.assertEqual(len(church.wall_tris), 1)
-        self.assertGreater(len(house.ground_wall_tris), 0)
+        self.assertNotEqual(classify_archetype(shed), ARCH_STRUCTURE)
