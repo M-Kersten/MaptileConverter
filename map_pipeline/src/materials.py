@@ -202,6 +202,10 @@ ROWS: tuple[Material, ...] = (
     # its boards level along the wall.
     _row("Gevel_Hout", srgb(124, 92, 58), 0.8, "weathered_brown_planks", 1.8, smoothness=0.2),
 
+    # The sign board over a shop front: painted steel or board, its colour
+    # the shop's (`facades.materials.FASCIA_RGB`); the paint set's grain.
+    _row("Pui_Bord", srgb(38, 40, 44), 0.5, "green_metal_rust", 1.0, neutral=True, smoothness=0.5),
+
     # ---- Pitched roofs (package B).
     _row("Dak_Pannen_Rood", (0.311, 0.086, 0.027), 0.92, "clay_roof_tiles_02", 2.5),
     _row("Dak_Pannen_Antraciet", (0.109, 0.106, 0.097), 0.86, "grey_roof_01", 8.0),
@@ -291,7 +295,8 @@ ATLASES: dict[str, str] = {
     "M_traffic_symbols": "road symbols are artwork, cut out",
     "M_rail": "ballast with the sleepers drawn in, and rail steel: 63,000 sleepers cost nothing",
     "M_tree": "stand-in crowns and trunks: Unity places the owner's trees",
-    "M_facade_openings": "painted windows, doors and shop fronts: package B makes them geometry",
+    "M_facade_openings": "what fills the openings, painted on the panel at the back of each: "
+                         "package B3 builds frames, glass and door leaves in front of it",
 }
 
 

@@ -2,8 +2,8 @@
 
 A wall wears a row by its building's kind, its era and what the layout says
 it is built of (brick, plaster, stone); the layout's wall colour picks among
-the era's bricks by its family (red, orange, yellow, dark, grey) and tints
-the one picked (`wall_material`). A pitched
+the era's bricks of its family (red, orange, yellow, dark, grey) the one
+nearest it, and tints it (`wall_material`). A pitched
 roof wears tiles, slates or thatch by the median colour of its own photo,
 corrugated steel on a shed (`roof_row`).
 
@@ -91,6 +91,11 @@ MODERN_BARN_FROM = 1950
 SLENDER_MATERIAL = ("Gevel_Beton_Glad", ((226, 226, 222),))
 SLENDER_OLD_UNTIL = 1940
 
+# The sign board over a shop front, in one of the colours shops paint it:
+# a measured colour takes the nearest.
+FASCIA_MATERIAL = "Pui_Bord"
+FASCIA_RGB = ((38, 40, 44), (64, 32, 30), (30, 52, 44), (196, 190, 176), (44, 56, 82))
+
 # The colour of a tint is rounded to this many sRGB steps a channel.
 TINT_STEP = 8
 # A wall this near (sRGB distance) its row's own colour wears the row itself.
@@ -132,7 +137,9 @@ def row_rgb(row: str) -> np.ndarray:
 
 
 def _quantised(rgb) -> tuple[int, int, int]:
-    return tuple(int(np.clip(round(float(v) / TINT_STEP) * TINT_STEP, 0, 255)) for v in rgb)
+    """Each channel to the nearest step, halves up: rounding halves to even
+    turned the warm grey (158, 148, 140) mauve, (160, 144, 144)."""
+    return tuple(int(np.clip(np.floor(float(v) / TINT_STEP + 0.5) * TINT_STEP, 0, 255)) for v in rgb)
 
 
 def wall_material(row: str, rgb) -> WallMaterial:
@@ -144,6 +151,14 @@ def wall_material(row: str, rgb) -> WallMaterial:
     if float(np.linalg.norm(np.asarray(tint, float) - row_rgb(row))) < SAME_AS_ROW:
         return WallMaterial(row, None)
     return WallMaterial(row, tint)
+
+
+def fascia_material(rgb) -> WallMaterial:
+    """The sign board's material: `FASCIA_MATERIAL` in the shop colour
+    nearest `rgb`, the first for none."""
+    palette = np.asarray(FASCIA_RGB, dtype=np.float64)
+    k = 0 if rgb is None else int(np.argmin(((lab(palette) - lab(np.asarray(rgb, float))) ** 2).sum(axis=1)))
+    return wall_material(FASCIA_MATERIAL, FASCIA_RGB[k])
 
 
 def pick(choices, identifier: str):
@@ -174,12 +189,18 @@ def kind_material(archetype: int, year: int | None, identifier: str, *, slender:
 
 def layout_row(era: str, layout_material: str, rgb) -> str:
     """The row of a wall the layout describes: its era's brick of its
-    colour's family, or its plaster or stone."""
+    colour's family nearest its colour, or its plaster or stone."""
     if layout_material in LAYOUT_MATERIALS:
         return LAYOUT_MATERIALS[layout_material]
     rows = ERA_BRICK_MATERIALS.get(era, ERA_BRICK_MATERIALS["historic"])
     kind = family(rgb)
-    return next((r for r in rows if BRICK_FAMILY[r] == kind), rows[0])
+    # Of its family, the brick nearest the colour: a dark brick tinted far
+    # lighter turned pastel, the offices of Hazeldonk pink.
+    found = [r for r in rows if BRICK_FAMILY[r] == kind]
+    if not found:
+        return rows[0]
+    target = lab(np.asarray(rgb, dtype=np.float64))
+    return min(found, key=lambda r: float(((lab(row_rgb(r)) - target) ** 2).sum()))
 
 
 def merge_tints(chosen: list[WallMaterial], cap: int) -> dict[WallMaterial, WallMaterial]:
@@ -272,7 +293,7 @@ def lab(rgb: np.ndarray) -> np.ndarray:
 
 
 __all__ = [
-    "ERA_BRICK_MATERIALS", "KIND_MATERIALS", "LAYOUT_MATERIALS", "PITCHED_DEG", "ROOF_MATERIALS",
-    "WallMaterial", "family", "kind_material", "lab", "layout_row", "merge_tints", "pick",
+    "ERA_BRICK_MATERIALS", "FASCIA_MATERIAL", "KIND_MATERIALS", "LAYOUT_MATERIALS", "PITCHED_DEG",
+    "ROOF_MATERIALS", "WallMaterial", "fascia_material", "family", "kind_material", "lab", "layout_row", "merge_tints", "pick",
     "roof_row", "row_of", "tinted_name", "wall_material",
 ]
