@@ -1688,6 +1688,8 @@ const PROPERTY = {
   bag_id: ["BAG-pand", v => String(v).replace(/^NL\.IMBAG\.Pand\./, "")],
   build_year: ["bouwjaar", v => String(v)],
   height_m: ["hoogte", v => `${String(v).replace(".", ",")} m`],
+  function: ["functie", v => String(v)],
+  archetype: ["type", v => String(v)],
   detected: ["herkomst", v => (v ? "gevonden in het hoogtemodel" : "BGT-bomenregister")],
   kind: ["soort", v => String(v)]
 };
