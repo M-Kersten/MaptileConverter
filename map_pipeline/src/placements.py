@@ -334,7 +334,8 @@ def review_spots(geo, terrain, roads, buildings) -> list[dict]:
     longer of its two ends. A spot scores for a building within 25 m on either
     side, for a long view and for standing in the middle of the road. The
     best spots are taken in turn, each at least a set distance from the ones
-    before; the distance shrinks until there are six.
+    before, and the distance shrinks until there are six: from the streets
+    with buildings on both sides first, then from any street.
     """
     from .bgt import rasterize_rings
     from .surfaces import CLASS_ROAD, CLASS_ROAD_BRICK
