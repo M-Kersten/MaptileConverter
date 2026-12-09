@@ -33,7 +33,8 @@ with its count. That report is the shopping list for an area.
   its placement, the way its front faces. A tree is turned as its stand-in
   is, so no two trees of one prefab stand alike. Street furniture faces the
   nearest road: a lamppost's arm reaches over it, a bench, a cabinet or a
-  litter bin faces it, a bus shelter is open to it and runs along it.
+  litter bin faces it, a bus shelter is open to it and runs along it. With
+  no road within 10 m, the nearest footpath takes its place.
 - Pivot on the ground, in the middle of the footprint (a tree: the foot of the trunk).
 - URP Lit materials, or the SpeedTree shader of URP for trees.
 - Real size. The importer scales a tree to its measured height and reports any scale outside 0.6 to 1.6, which means a size is missing. Other prefabs are not scaled.

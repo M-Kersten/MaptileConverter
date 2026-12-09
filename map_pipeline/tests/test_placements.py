@@ -134,24 +134,30 @@ class HeadingTest(unittest.TestCase):
         self.assertGreater(np.std(yaws), 80.0, "every tree is turned alike")
 
     def test_furniture_faces_the_nearest_road(self):
-        """A road along x with a cycle path south of it, and one along y:
-        what stands north of the first faces south, what stands just north of
-        the cycle path faces it, what stands east of the second faces west.
-        A footpath is no road: a lamppost stands on one."""
+        """A road along x with a cycle path south of it, one along y, and a
+        footpath beside the first and one far from both. Beside a road a piece
+        faces it; on one, it faces into it; a footpath counts only with no
+        road near."""
         roads = [
             _road(136600, 455890, 136800, 455900), _road(136600, 455870, 136800, 455874, CLASS_CYCLE),
             _road(136840, 455700, 136850, 456100),
             _road(136600, 455903, 136800, 455910, CLASS_FOOTPATH),
+            _road(136600, 456000, 136606, 456100, CLASS_FOOTPATH),
         ]
+        spots = {
+            "lamppost": ((136700.0, 455905.0), 180.0),  # on the footpath beside the road
+            "bench": ((136700.0, 455876.0), 180.0),     # just north of the cycle path
+            "cabinet": ((136856.0, 456000.0), 270.0),   # east of the road along y
+            "bollard": ((136700.0, 455899.0), 180.0),   # on the road, by its north edge
+            "sign": ((136610.0, 456050.0), 270.0),      # by the far footpath
+        }
         furniture = FurnitureSet(
-            xy=np.array([[136700.0, 455905.0], [136700.0, 455876.0], [136856.0, 456000.0]]),
-            ground_z_nap=np.full(3, 2.0), kind=["lamppost", "bench", "cabinet"],
-            source_id=["G1", "G2", ""],
+            xy=np.array([xy for xy, _ in spots.values()]), ground_z_nap=np.full(len(spots), 2.0),
+            kind=list(spots), source_id=[f"G{i}" for i in range(len(spots))],
         )
         items = {e["key"]: e for e in furniture_items(furniture, GEO, OFFSET, roads)}
-        self.assertEqual(items["furniture.lamppost"]["yaw"], 180.0)
-        self.assertEqual(items["furniture.bench"]["yaw"], 180.0)
-        self.assertEqual(items["furniture.cabinet"]["yaw"], 270.0)
+        for kind, (_, yaw) in spots.items():
+            self.assertEqual(items[f"furniture.{kind}"]["yaw"], yaw, kind)
         self.assertEqual(items["furniture.lamppost"]["h"], 5.0)
         manifest = {"version": 1, "origin_rd": [1.0, 2.0], "ground_z_offset_nap": OFFSET,
                     "items": list(items.values())}

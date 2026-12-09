@@ -203,33 +203,47 @@ def tree_items(trees: Iterable, geo, ground_z_offset_nap: float) -> list[dict]:
     ]
 
 
+# Street furniture faces a road within this distance; without one, a
+# footpath within it.
+FACING_REACH_M = 10.0
+
+
 def road_bearings(xy: np.ndarray, roads) -> np.ndarray:
-    """From each RD point to the nearest edge of a road, in degrees clockwise
-    from north; 0 where the area has no road.
+    """The way each RD point faces the nearest road, in degrees clockwise from
+    north; 0 where the area has no road.
 
     A road is any surface traffic uses: a carriageway, a cycle path, a bus
-    lane, a parking bay. A bay lies along the road it opens onto, so facing
-    it is facing the road.
+    lane, a parking bay, which lies along the road it opens onto. Beside a
+    road a point faces the road's nearest edge; on one, it faces away from
+    that edge, into the road. Where no road is within 10 m, a footpath within
+    10 m counts as the road: the lampposts along a path through a park.
     """
     import shapely
 
-    from .surfaces import CLASS_CYCLE, CLASS_PARKING, CLASS_ROAD, CLASS_ROAD_BRICK, CLASS_TRANSIT
+    from .surfaces import (
+        CLASS_CYCLE, CLASS_FOOTPATH, CLASS_PARKING, CLASS_ROAD, CLASS_ROAD_BRICK, CLASS_TRANSIT,
+    )
 
     traffic = {CLASS_ROAD, CLASS_ROAD_BRICK, CLASS_CYCLE, CLASS_TRANSIT, CLASS_PARKING}
-    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
-    edges = np.asarray(
-        [shapely.linearrings(ring) for part in roads if part.surface_class in traffic
-         for ring in part.rings],
-        dtype=object,
-    )
-    bearings = np.zeros(len(xy))
-    if not len(xy) or not len(edges):
-        return bearings
-    points = shapely.points(xy)
-    found, nearest = shapely.STRtree(edges).query_nearest(points, all_matches=False)
-    ends = shapely.get_coordinates(shapely.shortest_line(points[found], edges[nearest]))
-    east, north = (ends[1::2] - ends[0::2]).T
-    bearings[found] = np.degrees(np.arctan2(east, north)) % 360.0
+    points = shapely.points(np.asarray(xy, dtype=np.float64).reshape(-1, 2))
+    bearings, gaps = np.zeros(len(points)), np.full(len(points), np.inf)
+    for classes in (traffic, {CLASS_FOOTPATH}):
+        areas = np.asarray(
+            [shapely.Polygon(p.rings[0], p.rings[1:]) for p in roads if p.surface_class in classes],
+            dtype=object,
+        )
+        open_ = np.flatnonzero(gaps > FACING_REACH_M)
+        if not len(areas) or not len(open_):
+            continue
+        found, nearest = shapely.STRtree(areas).query_nearest(points[open_], all_matches=False)
+        index, area = open_[found], areas[nearest]
+        gap = shapely.distance(points[index], area)
+        ends = shapely.get_coordinates(shapely.shortest_line(points[index], shapely.boundary(area)))
+        east, north = (ends[1::2] - ends[0::2]).T
+        bearing = np.degrees(np.arctan2(east, north)) + np.where(gap > 0, 0.0, 180.0)
+        take = np.isinf(gaps[index]) | (gap <= FACING_REACH_M)
+        bearings[index[take]] = bearing[take] % 360.0
+        gaps[index[take]] = gap[take]
     return bearings
 
 
