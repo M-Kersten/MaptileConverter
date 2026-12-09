@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from tests.helpers import (
+    HAVE_BPY,
     REPO_ROOT,
     SCENE,
     _layered_fixture,
@@ -420,3 +424,142 @@ class TestLayeredInBlender(unittest.TestCase):
             {"maptile_role": "road", "maptile_ground": True}.get(k, d)))
         bpy.data.objects.append(piece)
         self.assertEqual(namespace["_road_objects"](terrain), [applied])
+
+
+# The ground and the barriers built in Blender, the curb generator run, and
+# every face read back as Blender evaluates it: its material, and the UV span
+# and the size of the faces of each material.
+_BUILD = """
+import json
+import sys
+from pathlib import Path
+
+sys.path[:0] = sys.argv[1:3]
+import bpy
+import numpy as np
+from scene.ground import build_layered
+from scene.structures import build_barriers
+
+folder = Path(sys.argv[3])
+scene = json.loads((folder / "scene.json").read_text())
+bpy.ops.wm.read_factory_settings(use_empty=True)
+build_layered(scene, folder, folder)
+build_barriers(scene, folder, folder)
+depsgraph = bpy.context.evaluated_depsgraph_get()
+out = {}
+for obj in bpy.context.scene.objects:
+    if obj.type != "MESH":
+        continue
+    mesh = obj.evaluated_get(depsgraph).to_mesh()
+    uv = np.empty(len(mesh.loops) * 2)
+    mesh.uv_layers[0].data.foreach_get("uv", uv)
+    co = np.empty(len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    corner = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("vertex_index", corner)
+    total = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("loop_total", total)
+    slot = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("material_index", slot)
+    face = np.repeat(np.arange(len(total)), total)
+    found = {}
+    for index in np.unique(slot):
+        material = mesh.materials[index] if index < len(mesh.materials) else None
+        loops = slot[face] == index
+        xyz = co.reshape(-1, 3)[corner[loops]]
+        span = uv.reshape(-1, 2)[loops]
+        found[material.name if material else ""] = {
+            "faces": int((slot == index).sum()),
+            "uv_span": (span.max(axis=0) - span.min(axis=0)).tolist(),
+            "xy_span": (xyz[:, :2].max(axis=0) - xyz[:, :2].min(axis=0)).tolist(),
+            "z_span": float(np.ptp(xyz[:, 2])),
+        }
+    out[obj.name] = found
+    obj.evaluated_get(depsgraph).to_mesh_clear()
+print(json.dumps(out))
+"""
+
+
+@unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
+class TestGroundAndBarriersInBlender(unittest.TestCase):
+    """Done when (package A): every ground and barrier face has a material of
+    the table -- the terrain the photo only where the BGT says nothing -- and
+    UV spans match metres within 1 percent on a known square: the fixture's
+    40 m yard, the walkways after the curb generator, a 10 m square stoop."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PIL import Image
+
+        from src.barriers import (
+            AREA_STYLES, LINE_STYLES, BarrierSet, _extrude_rings, _sweep_line, save_barriers,
+        )
+        from src.layered import build_layered_ground
+
+        terrain, areas = _layered_fixture()
+        cls.folder = Path(tempfile.mkdtemp())
+        build_layered_ground(terrain, areas, prefix="T").save(cls.folder)
+        Image.new("RGB", (8, 8)).save(cls.folder / "aerial.png")
+        flat = lambda x, y: np.full(len(np.atleast_1d(x)), 3.0)  # noqa: E731
+        stoop = AREA_STYLES[("gebouwinstallatie", "bordes")]
+        fence = LINE_STYLES[("scheiding_lijn", "hek")]
+        square = np.array([[1100.0, 2010.0], [1110.0, 2010.0], [1110.0, 2020.0],
+                           [1100.0, 2020.0]])
+        parts = [
+            (*_extrude_rings([square], flat, stoop, step_m=0.0), stoop),
+            (*_sweep_line(np.array([[1000.0, 2050.0], [1060.0, 2050.0]]), flat, fence), fence),
+        ]
+        offsets = np.cumsum([0] + [len(v) for v, *_ in parts])
+        each = [np.full(len(t), i) for i, (_, t, *_) in enumerate(parts)]
+        save_barriers(BarrierSet(
+            vertices=np.vstack([v for v, *_ in parts]),
+            triangles=np.vstack([t + o for (_, t, *_), o in zip(parts, offsets)]),
+            uv=np.vstack([uv for _, _, uv, _ in parts]),
+            material=np.concatenate(each), kind=np.concatenate(each),
+            material_names=[style.material for *_, style in parts],
+            kind_names=[style.name for *_, style in parts],
+        ), cls.folder / "barriers.npz")
+        scene = {
+            "origin_rd": [1080.0, 2080.0], "ground_z_offset_nap": 0.0,
+            "aerial": {"bbox_local": [-80.0, -80.0, 80.0, 80.0]},
+            "export": {"aerial_name": "aerial.png"},
+            "barriers": {"file": "barriers.npz"},
+            "layered": {"file": "layered_ground.npz", "prefix": "T", "kerbs": True,
+                        "curb": {"Width": 0.3, "Height": 0.15}, "curb_material": "Beton"},
+        }
+        (cls.folder / "scene.json").write_text(json.dumps(scene))
+        result = subprocess.run(
+            [sys.executable, "-c", _BUILD, str(REPO_ROOT), str(REPO_ROOT / "blender"),
+             str(cls.folder)],
+            capture_output=True, text=True, timeout=600,
+        )
+        if result.returncode != 0:
+            raise AssertionError(result.stderr[-3000:])
+        cls.built = json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_every_face_wears_a_material_of_the_table(self):
+        from src.materials import ROWS
+
+        table = {row.name for row in ROWS}
+        self.assertIn("T_Voetpaden", self.built)
+        for name, materials in self.built.items():
+            with self.subTest(obj=name):
+                allowed = table | ({"M_aerial"} if name == "T_Terrein" else set())
+                self.assertLessEqual(set(materials), allowed)
+        self.assertEqual(set(self.built["Barriers_stoop"]), {"Hardsteen"})
+        self.assertEqual(set(self.built["Barriers_fence"]), {"Hek_Gaas"})
+        # The kerbs: the curb generator's, in Beton, with UVs that run.
+        kerb = self.built["T_Voetpaden"]["Beton"]
+        self.assertGreater(kerb["faces"], 0)
+        self.assertGreater(min(kerb["uv_span"]), 0.1)
+
+    def test_uv_spans_are_metres(self):
+        yard = self.built["T_Terrein"]["Klinkers_Grijs"]
+        np.testing.assert_allclose(yard["uv_span"], [40.0, 40.0], rtol=0.01)
+        walkway = self.built["T_Voetpaden"]["Beton_Geel"]
+        np.testing.assert_allclose(walkway["uv_span"], walkway["xy_span"], rtol=0.01)
+        # 40 m round the stoop's four sides, 10 m across its top.
+        stoop = self.built["Barriers_stoop"]["Hardsteen"]
+        np.testing.assert_allclose(stoop["uv_span"], [40.0, 10.0], rtol=0.01)
+        fence = self.built["Barriers_fence"]["Hek_Gaas"]
+        self.assertAlmostEqual(fence["uv_span"][0], 60.0, delta=0.6)
