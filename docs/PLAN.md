@@ -153,7 +153,8 @@ Found in the review, with pictures, at eye level (1.7 m):
   facade work starts from those rings.
 - `classify_archetype` (line 750) sends anything tall with an unknown storey
   count to `ARCH_APARTMENT`. That is the turbine bug.
-- `blender/process.py` `build_layered` (line 1245): the ground is one sheet in
+- `blender/scene/ground.py` `build_layered` (`blender/process.py` line 1245
+  before P0.5): the ground is one sheet in
   pieces. Every ground face is in exactly one object. The terrain object
   holds what no layer covers and wears `M_aerial`. The layer objects
   (`<Prefix>_Wegen`, `_Snelweg`, `_Voetpaden`, `_Gras`) wear flat materials.
@@ -350,7 +351,7 @@ Simplicity is a requirement here, with the same weight as the feature.
 7. **Tests check behaviour that can break.** One test file per module. A test that only repeats the code is not written.
 8. **Measure, then claim.** A report gives numbers from a run: tests passed, triangles, seconds, lines added and removed. "Should work" is not a result.
 9. **Look at the result.** A package that changes geometry or materials ends with pictures from the review spots, before and after. The worker looks at them and says what is still wrong.
-10. **Stay in your files.** Each package lists what it owns. `pipeline.py`, `src/config.py` and `blender/scene/main.py` are the orchestrator's. A worker that needs a change there describes it in its report.
+10. **Stay in your files.** Each package lists what it owns. `pipeline.py`, `src/config.py` and the scene files no package lists (`blender/scene/main.py`, `common.py`, `materials.py`, `collision.py`, `export.py`) are the orchestrator's. A worker that needs a change there describes it in its report.
 11. **Look things up.** For the Blender Python API and the Unity scripting API, read the documentation of the installed version before writing a call. Both changed often and training data is behind.
 12. **Do not touch** `blender/assets/curb_generator.blend` and the behaviour of `blender/maptile_tools.py` without asking. They belong to the modellers.
 
@@ -468,12 +469,14 @@ never reached, delete those, and move the helpers that
 `src/layered_mesh.py` imports from `src/terrain_mesh.py` to where they are
 used. Keys go into `RETIRED`. Candidates: `src/roads.py` (1,489 lines),
 `src/ribcage_mesh.py` (484), `blender/preview.py` (189), most of
-`src/terrain_mesh.py` (1,924), the survey branches of `blender/process.py`
-and their tests. The coverage run decides what goes whole and what in part.
+`src/terrain_mesh.py` (1,924), `blender/scene/survey.py` (405, the survey
+branches of the old `blender/process.py`), and their tests; `burn_triangles`,
+`road_top` and `road_underside` in `src/roads.py` serve only the survey style
+too. The coverage run decides what goes whole and what in part.
 
 Cars and boats go in the same step: `src/vehicles.py` (555 lines), its stage
-in `pipeline.py`, `build_vehicles` and the `Vehicles` layer in
-`blender/process.py`, `check_vehicles` in `src/validate.py`, the vehicle
+in `pipeline.py`, `blender/scene/vehicles.py` and the `Vehicles` layer in
+`blender/scene/main.py`, `src/checks/vehicles.py`, the vehicle
 atlas in `src/facade.py`, the `vehicles` section of the config (into
 `RETIRED`), its controls in `ui/server.py` and `ui/index.html`,
 `vehicles.json`, the test class `TestVehiclePlacement` and the README
@@ -489,9 +492,10 @@ module, with shared helpers in `tests/helpers.py`. The switch for the
 network tests becomes the environment variable `TERREINLAB_OFFLINE=1`, so
 plain `unittest` discovery works. `blender/process.py` becomes a package
 `blender/scene/`:
-`materials.py`, `ground.py`, `buildings.py`, `placed.py` (trees, furniture,
-barriers, vehicles), `structures.py` (rails, bridges, harbour), `collision.py`,
-`export.py`, `main.py`. `src/validate.py` (1,472 lines) is split the same
+`materials.py`, `ground.py`, `buildings.py`, `placed.py` (trees, furniture),
+`structures.py` (rails, bridges, harbour, barriers), `collision.py`,
+`export.py`, `common.py` (what every builder uses), `main.py`, and until P0.4
+`survey.py` and `vehicles.py`. `src/validate.py` (1,472 lines) is split the same
 way into `src/checks/`, one file per subject, so each Phase 2 package owns
 its checks. Pure moves, no behaviour change, one commit each.
 Done when: the same number of tests pass, and a golden build gives the same
@@ -849,7 +853,8 @@ and the list of assets still missing per area.
 ## 8. Orchestration
 
 **Roles.** One orchestrator, which owns this file, the shared files
-(`pipeline.py`, `src/config.py`, `blender/scene/main.py`) and every merge.
+(`pipeline.py`, `src/config.py`, and in `blender/scene/` `main.py`,
+`common.py`, `materials.py`, `collision.py` and `export.py`) and every merge.
 Workers own their package's files.
 
 **Sub-agents.** Start each Phase 2 worker with its own git worktree
@@ -956,6 +961,7 @@ Report at each gate with numbers and pictures. Keep going between gates.
 | 2026-12-08 | P0.2 builds without the network | cf1abd3 | `--offline` builds from `work/` and sends no request; a missing file stops the run at once with its name (0.2 s for `ahn_dtm.tif`). Tests: 599, OK, 4 skipped, 17.5 s. Golden builds with the new code, online then offline under `unshare -n`: centrum 72 then 36 s, woonwijk 71 then 27 s, bedrijven 27 then 18 s, nieuwbouw 56 then 24 s. Offline models equal the baseline in mesh objects, triangles, materials, buildings and layers. BAG functions, 3DBAG answers and the tile index are now kept in `work/<area>/_bgt` like the BGT answers, so an online rerun reuses them too; delete `_bgt` to refresh. Tile reader fixed. Known, not changed: the first build of an area reads the AHN surface model over a 2 m smaller extent than later builds, so the lowest point can differ by a few mm between a first and a second build |
 | 2026-12-08 | P0.3 shadow removal out | 2ce82ac | 2,540 lines removed, 207 added (`src/relight.py`, `bake_canopy_shade`, `blend_surface_detail`, the stage, three keys into `RETIRED`, two UI fields, metadata, README chapters, 55 tests). Tests: 544, OK, 4 skipped, 7.7 s. Offline golden builds: centrum 24 s, woonwijk 20 s, bedrijven 10 s, nieuwbouw 18 s; models equal the baseline in mesh objects, triangles, materials, buildings and layers. `aerial.png` is now the photo as served; roofs and the photo-covered ground show its shadows again. `ui/index.html` had no such controls. Not removed: `burn_triangles` moved from `relight.py` to `src/roads.py`, because `road_top` and `road_underside` there still serve the survey style; they belong to P0.4's list |
 | 2026-12-09 | P0.5 checks split | 7bc7647 | `src/validate.py` (1,472 lines) is `src/checks/`: `common.py` (report type and writer), ground checks for package A (`terrain`, `layered`, `surfaces`, `barriers`, `harbour`, `structures`, `rails`), `buildings.py` for B, `trees`, `furniture` and `export` for C, `vehicles.py` alone; largest file 289 lines. Tests: 544, OK, 4 skipped. Offline golden builds: `validation.json` byte for byte the same, models the same. P0.4 can delete `src/checks/vehicles.py` whole; `check_roads` (survey only) never runs in a golden build |
+| 2026-12-09 | P0.5 scene split | 67ad203 | `blender/process.py` (3,468 lines) is `blender/scene/`, eleven modules: `main.py` (357, the entry and the order of the build), `common.py` (150, what every builder uses), `materials.py` (126), `ground.py` (689), `buildings.py` (252), `placed.py` (574, trees and furniture), `structures.py` (377, harbour, rails, bridges and the walls, fences and hedges, which package A owns), `collision.py` (233), `export.py` (234), and for P0.4 to delete whole `survey.py` (405) and `vehicles.py` (177). Tests: 544, OK, 4 skipped, 6.6 s. Offline golden builds under `unshare -n`: centrum 22.4 s, woonwijk 19.7 s, bedrijven 8.4 s, nieuwbouw 16.9 s; `blender_summary.json` (all but the export time) and `validation.json` the same as before, models the same. The worker also ran each area through a `--blender` executable and `blender` on PATH (a stand-in over the pip module), and cars, boats and collision on two areas: the same. The survey style cannot be built offline from the golden caches (no NWB road file), so `survey.py` is checked by the tests only |
 
 ---
 
