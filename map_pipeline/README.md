@@ -719,7 +719,7 @@ src/tunnels.py     tunnel mouths read from the survey, the floor between them, t
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/addresses.py   BAG addresses per building, from the units in it
 src/export.py      metadata.json and the Blender scene description
-src/validate.py    the headless checks
+src/checks/        the headless checks, one module per subject
 blender/scene/     builds the scene, assigns materials, saves .blend, exports FBX;
                    main.py runs it, with a module per layer beside it
 blender/maptile_tools.py  the Blender add-on shipped beside the model

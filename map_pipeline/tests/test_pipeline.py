@@ -752,7 +752,7 @@ class TestTrees(unittest.TestCase):
         detector drawing one twice -- including a pair the old check, which
         only compared neighbours in order of x, could not see."""
         from src.geo import BBox
-        from src.validate import CheckReport, check_trees
+        from src.checks import CheckReport, check_trees
 
         class Trees:
             def __init__(self, points):
@@ -1946,7 +1946,7 @@ class TestRoofAtlas(unittest.TestCase):
         self.assertEqual(len(atlas.roof_page), 2 * (len(self._roofs()) - 1))
 
     def test_the_checks_pass_and_catch_a_stray_uv(self):
-        from src.validate import CheckReport, check_roof_atlas
+        from src.checks import CheckReport, check_roof_atlas
 
         with tempfile.TemporaryDirectory() as tmp:
             atlas, _ = self._atlas(tmp)
@@ -1981,7 +1981,7 @@ class TestRoofAtlas(unittest.TestCase):
 
     def test_the_cap_shows_as_a_warning(self):
         from src.roofs import plan_roof_atlas, roof_extents
-        from src.validate import CheckReport, check_roof_atlas
+        from src.checks import CheckReport, check_roof_atlas
 
         extents = roof_extents(self._roofs())
         full = plan_roof_atlas(extents, self.ORIGIN, metres_per_px=0.10,
@@ -2000,7 +2000,7 @@ class TestRoofAtlas(unittest.TestCase):
         from src.geo import BBox
         from src.http_util import ServiceError
         from src.roofs import build_roof_atlas
-        from src.validate import CheckReport, check_roof_atlas
+        from src.checks import CheckReport, check_roof_atlas
 
         def refuse(window, width, height):
             raise ServiceError("down")
@@ -3450,7 +3450,7 @@ class TestPassagesUnderBuildings(unittest.TestCase):
         """It passes on a cut building, and fails on one left standing."""
         import shapely
 
-        from src.validate import CheckReport, check_passages
+        from src.checks import CheckReport, check_passages
 
         _, _, buildings = _building_over([(shapely.box(8, -5, 14, 15), "road")])
         report = CheckReport()
@@ -3790,7 +3790,7 @@ class TestTunnels(unittest.TestCase):
         from types import SimpleNamespace
 
         from src.tunnels import mouth_holes
-        from src.validate import CheckReport, check_terrain_mesh
+        from src.checks import CheckReport, check_terrain_mesh
 
         ground, mouth, _ = self._wide_mouth_ground(mouth_holes)
         ground.mesh.mouths = [mouth.line]
@@ -4177,7 +4177,7 @@ class TestDeckSlab(unittest.TestCase):
 
     def test_the_check_reads_the_top_not_the_underside(self):
         """An abutment's underside is in the ground by design."""
-        from src.validate import CheckReport, check_structures
+        from src.checks import CheckReport, check_structures
 
         built = self._build([(0.0, 20.0, 0.2)], {"deck_thickness_m": 1.5})
         report = CheckReport()
@@ -4740,7 +4740,7 @@ class TestPlatforms(unittest.TestCase):
         import shapely
 
         from src.tunnels import OVER_CEILING_M, Tunnel, TunnelPlan
-        from src.validate import CheckReport, check_platforms
+        from src.checks import CheckReport, check_platforms
 
         bed_top = 10.0 + self.GRADE * 50.0 + 0.12
         clearance = 2.8
@@ -4777,7 +4777,7 @@ class TestPlatforms(unittest.TestCase):
         self.assertGreater(float(terrain.surface(np.array([50.0]), np.array([21.5]))[0]), 10.4)
 
     def test_the_checks_hold_the_top_to_the_rail_and_the_rail_to_the_survey(self):
-        from src.validate import CheckReport, check_platforms
+        from src.checks import CheckReport, check_platforms
 
         built, terrain = self._build()
         report = CheckReport()
@@ -4967,7 +4967,7 @@ class TestPlatforms(unittest.TestCase):
 
     def test_what_stands_on_a_platform_is_set_on_its_top(self):
         from src.furniture import FurnitureSet
-        from src.validate import CheckReport, check_platforms
+        from src.checks import CheckReport, check_platforms
 
         built, terrain = self._build()
         xy = np.array([[50.0, 26.0], [30.0, 25.0], [50.0, 40.0]])
@@ -5002,7 +5002,7 @@ class TestCentringCheck(unittest.TestCase):
         return 0.5 * (low + high), high - low
 
     def test_a_symmetric_overhang_is_centred(self):
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         centre, span = self._centre_of(40.0, 40.0)
         self.assertAlmostEqual(centre, 0.0)
@@ -5010,7 +5010,7 @@ class TestCentringCheck(unittest.TestCase):
 
     def test_all_the_overhang_on_one_side_still_passes(self):
         """One long warehouse near an edge is enough to do this."""
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         centre, span = self._centre_of(80.0, 0.0)
         self.assertAlmostEqual(centre, -40.0)
@@ -5018,7 +5018,7 @@ class TestCentringCheck(unittest.TestCase):
 
     def test_the_reported_failure_would_now_pass(self):
         """31 m off centre, which the old fixed 30 m limit rejected."""
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         centre, span = self._centre_of(70.0, 7.8)
         self.assertAlmostEqual(centre, -31.1)
@@ -5026,20 +5026,20 @@ class TestCentringCheck(unittest.TestCase):
 
     def test_a_wrong_origin_is_still_caught(self):
         """It shifts the model without changing its span, so it cannot hide."""
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         # Terrain displaced 200 m east: same span, badly off centre.
         span = 1000.0
         self.assertGreater(200.0, _centring_tolerance(span, 1000.0))
 
     def test_a_small_offset_is_caught_when_there_is_no_overhang_to_spend(self):
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         # Nothing hangs over, so almost nothing is allowed.
         self.assertLess(_centring_tolerance(1000.0, 1000.0), 1.5)
 
     def test_the_tolerance_never_exceeds_what_the_span_check_allows(self):
-        from src.validate import _centring_tolerance
+        from src.checks.export import _centring_tolerance
 
         # model_span caps the overhang at 120 m, so this caps out near 60.
         self.assertLess(_centring_tolerance(1120.0, 1000.0), 62.0)
@@ -6673,7 +6673,7 @@ class TestBarrierHeightCheck(unittest.TestCase):
         )
 
     def _verdict(self, barriers):
-        from src.validate import CheckReport, check_barriers
+        from src.checks import CheckReport, check_barriers
 
         report = CheckReport()
         check_barriers(report, barriers, lambda x, y: np.zeros(np.shape(x)))
@@ -6690,7 +6690,7 @@ class TestBarrierHeightCheck(unittest.TestCase):
         four metres up; a wall the BGT puts under the bridge stands in the
         water on the bed, and the deck over it is not its ground."""
         from src.barriers import BarrierSet
-        from src.validate import CheckReport, check_barriers
+        from src.checks import CheckReport, check_barriers
 
         bed, deck = -1.0, 3.8
         # The parapet from just under the deck to a metre above it, and the
@@ -7458,7 +7458,7 @@ class TestLayeredGround(unittest.TestCase):
                 self.assertEqual(classify(collection, properties), want)
 
     def test_the_terrain_is_one_closed_sheet(self):
-        from src.validate import CheckReport, check_terrain_mesh
+        from src.checks import CheckReport, check_terrain_mesh
 
         report = CheckReport()
         check_terrain_mesh(report, types_namespace(mesh=self.mesh))
@@ -8177,7 +8177,7 @@ class TestTerrainGrid(unittest.TestCase):
         rough = lambda x, y: 4.0 + 0.6 * np.sin(x * 2.1) * np.cos(y * 1.7)
         coarse = _build_fake_terrain(bbox, rough, grid_m=4.0)
         self.assertGreater(coarse.survey_error["over_25cm"], 0.05)
-        from src.validate import CheckReport, check_terrain
+        from src.checks import CheckReport, check_terrain
 
         report = CheckReport()
         check_terrain(report, coarse, bbox)
@@ -8263,7 +8263,7 @@ class TestTerrainGrid(unittest.TestCase):
             )
 
     def test_the_built_terrain_is_checked_against_the_grid(self):
-        from src.validate import CheckReport, check_built_terrain
+        from src.checks import CheckReport, check_built_terrain
 
         ground = types_namespace(mesh=types_namespace(
             vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
@@ -8287,7 +8287,7 @@ class TestTerrainGrid(unittest.TestCase):
     def test_the_exported_terrain_is_checked_for_whole_quads(self):
         """A quad the FBX leaves whole is cut by Unity, not along the
         diagonal everything was placed on."""
-        from src.validate import CheckReport, check_built_terrain
+        from src.checks import CheckReport, check_built_terrain
 
         ground = types_namespace(mesh=types_namespace(
             vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
@@ -8305,7 +8305,7 @@ class TestTerrainGrid(unittest.TestCase):
                 self.assertEqual(verdict.passed, ok, left)
 
     def test_a_coarse_terrain_is_held_to_its_own_tolerance(self):
-        from src.validate import CheckReport, check_terrain
+        from src.checks import CheckReport, check_terrain
 
         terrain = self._flat_terrain()
         for p95, ok in ((0.31, True), (0.62, False)):
@@ -8320,7 +8320,7 @@ class TestTerrainGrid(unittest.TestCase):
 
     def test_the_layered_ground_is_checked_as_blender_built_it(self):
         from src.layered import GRASS, MOTORWAY, ROAD, WALKWAY
-        from src.validate import CheckReport, check_layered
+        from src.checks import CheckReport, check_layered
 
         # The layers are the ground: built 0 above it, a walkway up to its kerb.
         ground = types_namespace(
@@ -8746,7 +8746,7 @@ class TestHarbour(unittest.TestCase):
         self.assertAlmostEqual(shores[0].length, 6.0 + 2 * surfaces.JETTY_SHORE_M, places=6)
 
     def test_the_checks_read_it(self):
-        from src.validate import CheckReport, check_harbour
+        from src.checks import CheckReport, check_harbour
 
         report = CheckReport()
         check_harbour(report, self._build())
@@ -9195,7 +9195,7 @@ class TestTerminal(unittest.TestCase):
             self.assertNotIn(name, built.counts)
 
     def test_the_checks_read_the_terminal(self):
-        from src.validate import CheckReport, check_harbour
+        from src.checks import CheckReport, check_harbour
 
         built, _ = self._terminal()
         report = CheckReport()
@@ -9504,7 +9504,7 @@ class TestGuardrails(unittest.TestCase):
     def test_the_checks_read_it(self):
         import copy
 
-        from src.validate import CheckReport, check_guardrails
+        from src.checks import CheckReport, check_guardrails
 
         report = CheckReport()
         check_guardrails(report, self.built, self.ground)
@@ -9541,7 +9541,7 @@ class TestGuardrails(unittest.TestCase):
         from src.geo import BBox
         from src.guardrails import build_guardrails
         from src.layered import GRASS, ROAD
-        from src.validate import CheckReport, check_guardrails
+        from src.checks import CheckReport, check_guardrails
 
         ground = _grid_ground(np.arange(0.0, 40.1, 2.0), _band_rows(0, 10, 20, 40),
                               lambda x, y: (ROAD, "Asfalt") if 10 < y < 20 else (GRASS, "Gras"))
@@ -12405,8 +12405,9 @@ class TestUIPage(unittest.TestCase):
         the measurement after it stays the pipeline's own."""
         from pathlib import Path
 
-        validate = (Path(__file__).resolve().parents[1] / "src" / "validate.py").read_text(encoding="utf-8")
-        names = set(re.findall(r'\.add\(\s*f?"([a-z_0-9{}]+)"', validate))
+        folder = Path(__file__).resolve().parents[1] / "src" / "checks"
+        checks = "".join(p.read_text(encoding="utf-8") for p in sorted(folder.glob("*.py")))
+        names = set(re.findall(r'\.add\(\s*f?"([a-z_0-9{}]+)"', checks))
         self.assertGreater(len(names), 80, "the check names are no longer found")
         # bbox_{label} is the width and the height; output_{filename} is read
         # by its own rule on the page.
@@ -12581,7 +12582,7 @@ class TestWebView(unittest.TestCase):
     def test_a_build_without_a_view_only_warns(self):
         """The model is whole without its view, and the page writes one
         when it finds none; the check is there to show the exporter broke."""
-        from src.validate import CheckReport, check_web_view
+        from src.checks import CheckReport, check_web_view
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -13954,7 +13955,7 @@ class TestTraffic(unittest.TestCase):
         from src import traffic as module
         from src.signs import Sign, SignSet
         from src.traffic import build_traffic, write_traffic_list
-        from src.validate import CheckReport, check_traffic
+        from src.checks import CheckReport, check_traffic
 
         bbox = BBox(0, -50, 200, 50)
         osm = self._osm({"highway": "tertiary", "lanes": "2"},
