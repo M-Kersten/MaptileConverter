@@ -271,7 +271,7 @@ Under the hood the Python stages write intermediates to `work/<area>/`, then
 Blender builds the scene:
 
 ```bash
-blender --background --python blender/process.py -- --work work/<area> --out output/<area>
+blender --background --python blender/scene/main.py -- --work work/<area> --out output/<area>
 ```
 
 Blender is located in this order: an explicit `--blender`, then `blender` on
@@ -502,8 +502,8 @@ src/rails.py       railway, tram and metro track from BGT spoor
 src/structures.py  bridge decks and piers, and tunnels below ground
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/export.py      metadata.json and the Blender scene description
-src/validate.py    the headless checks
-blender/process.py builds the scene, assigns materials, saves .blend, exports FBX
+src/checks/        the headless checks, one file per subject
+blender/scene/     builds the scene, assigns materials, saves .blend, exports FBX
 blender/maptile_tools.py  the Blender add-on shipped beside the model
 blender/preview.py renders preview images of an exported FBX
 blender/web_export.py  the scene as one binary glTF, for the 3D view
@@ -513,7 +513,7 @@ ui/viewer.js       the 3D view: WebGL2, reads what web_export.py writes
 ```
 
 The heavy CityJSON and raster work all happens on the Python side.
-`blender/process.py` only reads `scene.json`, the npz intermediates and the
+`blender/scene/` only reads `scene.json`, the npz intermediates and the
 textures, so nothing depends on a GUI add-on being present in headless mode.
 
 **The Blender scripts may only import what Blender itself bundles** — `bpy`,

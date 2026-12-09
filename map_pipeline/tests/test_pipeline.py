@@ -4343,11 +4343,11 @@ class TestBlenderStageIsolation(unittest.TestCase):
         return modules
 
     def test_blender_scripts_import_nothing_extra(self):
-        scripts = sorted((REPO_ROOT / "blender").glob("*.py"))
+        scripts = sorted((REPO_ROOT / "blender").glob("**/*.py"))
         self.assertTrue(scripts, "no Blender scripts found")
-        # A script may import another one beside it -- process.py writes the
-        # 3D view with web_export.py -- because that one is held to this
-        # same rule here.
+        # A script may import another Blender script -- scene/main.py builds
+        # from the modules beside it, scene/export.py writes the 3D view with
+        # web_export.py -- because that one is held to this same rule here.
         allowed = self.BUNDLED | set(sys.stdlib_module_names) | {s.stem for s in scripts}
 
         for script in scripts:
@@ -4362,13 +4362,26 @@ class TestBlenderStageIsolation(unittest.TestCase):
 
     def test_blender_scripts_do_not_import_the_pipeline(self):
         """They read intermediate files, so they never need src/."""
-        for script in sorted((REPO_ROOT / "blender").glob("*.py")):
+        for script in sorted((REPO_ROOT / "blender").glob("**/*.py")):
             modules = self._imported_modules(script)
             self.assertNotIn("src", modules, f"{script.name} imports src")
             self.assertFalse(
                 any(m.startswith("<relative:") for m in modules),
                 f"{script.name} uses a relative import",
             )
+
+
+def _scene_source() -> str:
+    """The Blender stage's scene build, blender/scene/, read as one text.
+
+    Each module is closed with a section rule, as each part of it was in the
+    one file the checks below were first written against, so a function found
+    by its text ends where its module does.
+    """
+    return "".join(
+        path.read_text(encoding="utf-8") + "\n# ---\n"
+        for path in sorted((REPO_ROOT / "blender" / "scene").glob("*.py"))
+    )
 
 
 def _blender_mesh_calls():
@@ -4388,7 +4401,7 @@ def _blender_mesh_calls():
     import re
     import tempfile
 
-    source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+    source = _scene_source()
     calls: list[dict] = []
 
     class FakeAttributes:
@@ -4559,7 +4572,7 @@ def _blender_mesh_calls():
     ):
         function = namespace.get(name)
         if function is None:
-            yield name, [], "not found in process.py"
+            yield name, [], "not found in blender/scene"
             continue
         calls.clear()
         try:
@@ -4587,7 +4600,7 @@ class TestTreeShape(unittest.TestCase):
     def _shapes():
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {"np": np}
         for constant in ("TREE_TRUNK_FRACTIONS", "TREE_SHAPES_PER_KIND"):
             line = re.search(rf"\n{constant} = .*\n", source)
@@ -5007,7 +5020,7 @@ class TestSurfaceRegions(unittest.TestCase):
         right and is still unworkable."""
         import ast
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         tree = ast.parse(source)
         build = next(
             node for node in tree.body
@@ -5137,11 +5150,11 @@ def _module_assignment(path: Path, name: str):
 class TestUnityExport(unittest.TestCase):
     """What the FBX promises Unity, pinned where it can be read."""
 
-    PROCESS = REPO_ROOT / "blender" / "process.py"
+    EXPORT = REPO_ROOT / "blender" / "scene" / "export.py"
     TOOLS = REPO_ROOT / "blender" / "maptile_tools.py"
 
     def test_the_settings_are_the_ones_measured_to_work(self):
-        settings = _module_assignment(self.PROCESS, "FBX_SETTINGS")
+        settings = _module_assignment(self.EXPORT, "FBX_SETTINGS")
         self.assertEqual(settings["axis_forward"], "-Z")
         self.assertEqual(settings["axis_up"], "Y")
         self.assertEqual(settings["apply_scale_options"], "FBX_SCALE_ALL")
@@ -5155,7 +5168,7 @@ class TestUnityExport(unittest.TestCase):
         self.assertTrue(settings["use_custom_props"])
 
     def test_a_re_export_from_the_tools_matches_the_pipeline(self):
-        settings = _module_assignment(self.PROCESS, "FBX_SETTINGS")
+        settings = _module_assignment(self.EXPORT, "FBX_SETTINGS")
         tools = _call_keywords(self.TOOLS, "export_unity_fbx", "export_scene.fbx")
         self.assertEqual(tools, settings)
 
@@ -5165,7 +5178,7 @@ class TestUnityExport(unittest.TestCase):
         third, and the terrain's squares are wound from the south-west."""
         import ast
 
-        source = self.PROCESS.read_text(encoding="utf-8")
+        source = _scene_source()
         self.assertIn('modifier.quad_method = quads', source)
         tree = ast.parse(source)
         for name in ("build_terrain", "build_roads"):
@@ -5182,7 +5195,7 @@ class TestUnityExport(unittest.TestCase):
         self.assertIn("bottom_left + 1,\n            bottom_left + n + 1,", source)
 
     def test_every_layer_is_gathered_under_a_parent(self):
-        source = self.PROCESS.read_text(encoding="utf-8")
+        source = _scene_source()
         for layer in ('_Layer("Roads", "Roads")', '_Layer("Buildings", "Buildings")',
                       '_Layer("Trees", "Trees")', '_Layer("Collision", "Collision")'):
             self.assertIn(layer, source)
@@ -5781,7 +5794,7 @@ class TestTerrainMesh(unittest.TestCase):
 
         from src.terrain_mesh import BUILDING_EDGE, WATERLINE
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         built = {}
 
         class Attribute:
@@ -7033,7 +7046,7 @@ class TestLayeredGround(unittest.TestCase):
 
 
 def _process_namespace(names, extra=None):
-    """Functions and constants from blender/process.py, without Blender.
+    """Functions and constants from blender/scene/, without Blender.
 
     Each is exec'd on its own into one namespace, with whatever stand-ins for
     bpy the caller passes in `extra`.
@@ -7041,7 +7054,7 @@ def _process_namespace(names, extra=None):
     import ast
     import contextlib
 
-    source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+    source = _scene_source()
     namespace = {"np": np, "Path": Path, "log": lambda *a: None, "contextlib": contextlib}
     namespace.update(extra or {})
     for node in ast.parse(source).body:
@@ -7055,7 +7068,7 @@ def _process_namespace(names, extra=None):
             )
         )
         if wanted:
-            exec(compile(ast.Module([node], []), "process.py", "exec"), namespace)  # noqa: S102
+            exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102
     return namespace
 
 
@@ -7138,7 +7151,7 @@ class _FakeMeshObject(dict):
 class TestLayeredInBlender(unittest.TestCase):
     """The Blender stage's half of the layered style, without Blender.
 
-    The functions are exec'd from blender/process.py against stand-ins that
+    The functions are exec'd from blender/scene/ against stand-ins that
     record what Blender would be asked to make: which objects, their
     vertices, and the modifiers stacked on each.
     """
@@ -7353,7 +7366,7 @@ class TestLayeredInBlender(unittest.TestCase):
         """Blender's FBX exporter applies the modifiers the viewport shows,
         whatever its render option says: measured on 4.2 and 5.2, a
         render-only triangulation never reached the file."""
-        for path in (REPO_ROOT / "blender" / "process.py",
+        for path in (REPO_ROOT / "blender" / "scene" / "export.py",
                      REPO_ROOT / "blender" / "maptile_tools.py"):
             with self.subTest(file=path.name):
                 import ast
@@ -7460,7 +7473,7 @@ class TestIntermediatesNeedNoPickle(unittest.TestCase):
     def test_blender_never_unpickles(self):
         self.assertNotIn(
             "allow_pickle=True",
-            (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8"),
+            _scene_source(),
         )
 
 
@@ -8250,7 +8263,7 @@ class TestCollisionLayer(unittest.TestCase):
     def _tree_ns():
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {"np": np}
         for constant in ("TREE_TRUNK_FRACTIONS", "TREE_SHAPES_PER_KIND"):
             line = re.search(rf"\n{constant} = .*\n", source)
@@ -8772,7 +8785,7 @@ class TestCollisionLayer(unittest.TestCase):
         """`build_collision` and its helpers, with Blender stubbed out."""
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         namespace = {
             "np": np, "Path": Path, "log": lambda *a: None,
             "build_mesh_object": on_build or (lambda name, *a, **k: name),
@@ -9042,7 +9055,7 @@ class TestCollisionLayer(unittest.TestCase):
         the other 23 are for."""
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         body = re.search(r"\ndef reused_colliders\(.*?\n(?=\ndef )", source, re.S)
         self.assertIsNotNone(body, "reused_colliders moved")
         namespace: dict = {}
@@ -9332,7 +9345,7 @@ class TestStreetDetail(unittest.TestCase):
 
         from src.furniture import KIND_NAMES, WANTED
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         namespace = {"np": np}
         for name in ("_box", "_furniture_pieces"):
             body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
@@ -9364,7 +9377,7 @@ class TestStreetDetail(unittest.TestCase):
         "unknown" is how a model ends up with seventy identical sheds."""
         import re
 
-        source = (REPO_ROOT / "blender" / "process.py").read_text()
+        source = _scene_source()
         namespace = {"np": np}
         for name in ("_box", "_furniture_pieces"):
             body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
@@ -9413,10 +9426,10 @@ class TestStreetDetail(unittest.TestCase):
             )
 
     def test_blenders_fallback_atlas_table_matches(self):
-        """process.py keeps its own copy of the table for an older scene file."""
+        """blender/scene/ keeps its own copy of the table for an older scene file."""
         from src.facade import FURNITURE_PATCHES, furniture_uv
 
-        source = (Path(__file__).resolve().parents[1] / "blender" / "process.py").read_text()
+        source = _scene_source()
         for name, *_rest in FURNITURE_PATCHES:
             u, v = furniture_uv(name)
             self.assertIn(f'("{name}", ({u:g}, {v:g}))', source, name)
@@ -10453,8 +10466,8 @@ class TestUIPage(unittest.TestCase):
 
     def test_every_layer_the_blender_stage_makes_has_a_name_on_the_page(self):
         """The layers list says "Bomen", not "Trees". A collection added in
-        process.py without a name here would show up in English."""
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        blender/scene/ without a name here would show up in English."""
+        source = _scene_source()
         exporter = (REPO_ROOT / "blender" / "web_export.py").read_text(encoding="utf-8")
         made = set(re.findall(r'_Layer\("([^"]+)"', source))
         prefixed = set(re.findall(r'_Layer\(f"\{prefix\}(_\w+)"', source))
@@ -10471,7 +10484,7 @@ class TestUIPage(unittest.TestCase):
     def test_every_property_a_model_carries_has_a_label(self):
         """What a click shows of a building or a tree. maptile_* are the
         pipeline's own bookkeeping and stay out of it."""
-        source = (REPO_ROOT / "blender" / "process.py").read_text(encoding="utf-8")
+        source = _scene_source()
         carried = {
             key for key in re.findall(r'\b(?:obj|tree|terrain|water)\["(\w+)"\]\s*=', source)
             if not key.startswith("maptile_")

@@ -189,7 +189,7 @@ def write_scene_description(
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
-    Keeping the heavy parsing on this side is what lets ``process.py`` stay a
+    Keeping the heavy parsing on this side is what lets ``blender/scene/`` stay a
     thin reader instead of depending on a CityJSON add-on inside Blender.
     """
     local = geo.local_bbox()

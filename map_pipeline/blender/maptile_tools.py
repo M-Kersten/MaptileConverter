@@ -77,7 +77,7 @@ HIDDEN_VERTEX_WEIGHT = 4.0
 ROAD_CELL_M = 0.25
 ROAD_COLLECTION = "Roads"
 TERRAIN_NAME = "Terrain"
-# What blender/process.py stores as `maptile_role` on the layered style's
+# What blender/scene/ground.py stores as `maptile_role` on the layered style's
 # objects: the terrain, and what lies on it.
 GROUND_ROLES = ("road", "walkway", "grass")
 
@@ -500,7 +500,7 @@ class MAPTILE_OT_drop_to_ground(bpy.types.Operator):
 def render_modifiers():
     """Every modifier as the render has it, for as long as an export runs.
 
-    As blender/process.py: the FBX exporter applies what the viewport shows,
+    As blender/scene/export.py: the FBX exporter applies what the viewport shows,
     so the triangulation that is on for render only is switched on for it.
     """
     switched = []
@@ -517,7 +517,7 @@ def render_modifiers():
 
 
 def export_unity_fbx(path):
-    """The pipeline's export settings: see blender/process.py export_fbx."""
+    """The pipeline's export settings: see blender/scene/export.py export_fbx."""
     with render_modifiers():
         bpy.ops.export_scene.fbx(
             filepath=str(path),
