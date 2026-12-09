@@ -733,7 +733,8 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
     """
     from collections import Counter
 
-    from .layered import LAYER_NAMES, GroundArea, classify
+    from .bgt_materials import classify
+    from .layered import LAYER_NAMES, GroundArea
 
     areas, unknown = [], Counter()
     for collection in AREA_COLLECTIONS:

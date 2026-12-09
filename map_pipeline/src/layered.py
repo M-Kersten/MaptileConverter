@@ -6,7 +6,7 @@ each a separate object a person can grab:
 * **Terrain**: yards, gravel, sand and bare earth in their own materials,
   and the photo only where the BGT says nothing (under the buildings).
 * **Roads, the motorway, walkways and grass**, each a separate set of faces,
-  each face in the material the BGT names for it (`classify`).
+  each face in the material the BGT names for it (`bgt_materials`).
 * **Kerbs** are not modelled at all: every walkway and traffic island is a flat
   outline carrying the modellers' curb generator, which raises the walkway and
   builds the kerb round it. Edit the outline and the kerb follows.
@@ -70,40 +70,6 @@ MATERIAL_NAMES = (
 # terrain wears where the BGT says nothing, and slot i + 1 MATERIAL_NAMES[i].
 SLOTS = 32
 
-# What the BGT's words for a surface are drawn in. The finest word decides:
-# plus_fysiek_voorkomen, then fysiek_voorkomen (a water part's type). Read
-# off the four golden areas and the BGT's lists.
-WORD_MATERIALS = {
-    "asfalt": "Asfalt", "cementbeton": "Beton", "kunststof": "Verharding",
-    "gebakken klinkers": "Bakstenen", "sierbestrating": "Bakstenen",
-    "betonstraatstenen": "Klinkers_Grijs", "tegels": "Beton_Geel",
-    "beton element": "Beton_Geel",
-    "half verhard": "Grind", "grasklinkers": "Grind", "grind": "Grind", "gravel": "Grind",
-    "puin": "Grind", "schelpen": "Grind",
-    "onverhard": "Aarde", "zand": "Zand", "boomschors": "Beplanting",
-    # A yard: on the photo, a tenth as green as the lawns beside it.
-    "erf": "Klinkers_Grijs",
-    "groenvoorziening": "Gras", "gras- en kruidachtigen": "Gras", "grasland overig": "Gras",
-    "grasland agrarisch": "Gras", "fruitteelt": "Gras", "moeras": "Gras",
-    "rietland": "Gras", "kwelder": "Gras", "oever, slootkant": "Gras",
-    "planten": "Beplanting", "heesters": "Beplanting", "bodembedekkers": "Beplanting",
-    "struikrozen": "Beplanting", "struiken": "Beplanting",
-    "bosplantsoen": "Bosgrond", "loofbos": "Bosgrond", "naaldbos": "Bosgrond",
-    "gemengd bos": "Bosgrond", "houtwal": "Bosgrond", "heide": "Bosgrond",
-    "bouwland": "Aarde", "boomteelt": "Aarde", "slik": "Aarde", "duin": "Zand",
-}
-# What each collection's paved polygons are drawn on, and the paving where
-# the BGT says only closed or open: a street asphalt or concrete pavers, a
-# forecourt or a hard verge other paving or pavers, a footpath or a traffic
-# island (`WALKWAY_WORDS`) asphalt or tiles.
-COLLECTIONS = {
-    "wegdeel": (ROAD, "Asfalt", "Klinkers_Grijs"),
-    "ondersteunendwegdeel": (ROAD, "Verharding", "Klinkers_Grijs"),
-    "onbegroeidterreindeel": (ROAD, "Verharding", "Klinkers_Grijs"),
-    "begroeidterreindeel": (GRASS, "Verharding", "Klinkers_Grijs"),
-    "ondersteunendwaterdeel": (GRASS, "Verharding", "Klinkers_Grijs"),
-}
-WALKWAY_WORDS = ("voetpad", "voetgangersgebied", "verkeerseiland")
 # The materials a road is laid out for: rungs straight across, kerb to kerb.
 ROADWAY = ("Asfalt", "Bakstenen", "Fietspad", "Klinkers_Grijs", "Beton")
 # What grows: drawn on the grass layer wherever the BGT puts it.
@@ -158,52 +124,8 @@ class GroundArea:
 
     rings: list[np.ndarray]  # RD; the first is the outline, the rest holes
     layer: int
-    material: str
+    material: str | None  # None: a yard, until the photo decides (`bgt_materials.yards`)
     level: int = 0  # BGT relatieve_hoogteligging
-
-
-def classify(collection: str, properties: dict, unknown=None) -> tuple[int, str] | None:
-    """``(layer, material)`` for one BGT polygon; None leaves it to the terrain.
-
-    The motorway is apart because the modellers keep it apart. Footpaths and
-    paved traffic islands are walkways: the curb generator raises them. Green
-    traffic islands start as grass and become islands when paving surrounds
-    them (`ISLAND_SHARE`). Paving that is no road -- a forecourt, a hard verge
-    -- is laid flat with the roads, without kerbs. What is not paved -- a
-    yard, gravel, sand, a track -- is the terrain's, in its own material.
-    The material is the finest word the BGT gives (`WORD_MATERIALS`); a word
-    it has not got is counted into `unknown` and drawn as the use's paving.
-    """
-    functie = str(properties.get("functie") or "").strip().lower()
-    physical = str(properties.get("fysiek_voorkomen") or properties.get("type") or "")
-    physical = physical.strip().lower()
-    plus = str(properties.get("plus_fysiek_voorkomen") or "").strip().lower()
-    if collection not in COLLECTIONS:
-        return None
-    layer, closed, open_ = COLLECTIONS[collection]
-    if any(word in functie for word in WALKWAY_WORDS):
-        layer, closed, open_ = WALKWAY, "Asfalt", "Beton_Geel"
-    elif "autosnelweg" in functie or "autoweg" in functie:
-        layer = MOTORWAY
-    if physical in ("gesloten verharding", "open verharding"):
-        default = closed if physical == "gesloten verharding" else open_
-    elif physical in WORD_MATERIALS:
-        default = WORD_MATERIALS[physical]
-        # Not paving: green is grass, anything else the terrain's own.
-        if collection != "wegdeel" and default in GREEN:
-            layer = GRASS
-        elif layer != GRASS:
-            layer = TERRAIN
-    else:
-        default = closed
-        if unknown is not None:
-            unknown[(collection, physical)] += 1
-    material = WORD_MATERIALS.get(plus, default) if plus else default
-    if plus and plus not in WORD_MATERIALS and unknown is not None:
-        unknown[(collection, plus)] += 1
-    if "fietspad" in functie and layer == ROAD:
-        material = "Fietspad"  # a cycle path is red, whatever it is made of
-    return layer, material
 
 
 # ---------------------------------------------------------------------------
@@ -692,10 +614,12 @@ def build_ground(
     saved. `layered_cfg` and `surfaces_cfg` are the config's sections,
     `level_dsm` the surface model the water levels were read from.
     """
+    from .bgt_materials import yards
+
     curb = layered_cfg["curb"]
     ground = build_layered_ground(
         terrain,
-        surfaces.areas,
+        yards(surfaces.areas, bbox, Path(work_dir) / "aerial.png"),
         prefix=str(layered_cfg["prefix"]),
         tolerance_m=float(layered_cfg["tolerance_m"]),
         outline_m=float(layered_cfg["outline_m"]),
@@ -789,7 +713,6 @@ __all__ = [
     "WALKWAY",
     "build_ground",
     "build_layered_ground",
-    "classify",
     "ground_scene",
     "object_name",
 ]
