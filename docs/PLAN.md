@@ -346,7 +346,10 @@ Flat fields only, so Unity's `JsonUtility` reads it without a library.
 - `contract`: 1
 - `review_spots`: six eye-level camera spots on roads, `{x, y, z, yaw}` in
   Unity coordinates. The same spots serve the Unity screenshots and the
-  development render, so pictures can be laid side by side.
+  development render, so pictures can be laid side by side. `y` is the eye,
+  1.7 m above the road. The camera looks along `yaw`, 1.7 degrees up (a rise
+  of 0.03 per metre), through a 24 mm lens on a 36 mm sensor: 73.7 degrees
+  across. A Unity capture uses the same.
 - `materials_used`: the material names in this model, read from the
   evaluated meshes (so the kerbs' `Beton`, which the curb generator assigns,
   is in it).
@@ -410,9 +413,17 @@ Two tracks. The first runs anywhere. The second needs Unity.
   mention it.
 
   ```
-  .venv/bin/python tools/review_render.py \
-      --blend output/<area>/model.blend --out work/_review/<label>/<area>
+  .venv/bin/python tools/review_render.py --library library \
+      --blend output/<area>/model.blend --out work/_review/<label>/<area> \
+      --board work/_review/<label>/board_<area>.jpg
   ```
+
+  `--library` dresses a flat material only on the objects whose UVs are one
+  scale in metres; it prints what it dressed and what it left. The street
+  views stand at the model's `review_spots` when it has them; `--at` stands
+  at the spots of an earlier set (`views.json`), and `--before` sets that
+  set's pictures beside the new ones on the board. Measured on 2026-12-09:
+  34 to 51 s a view at 1600 by 900 and 32 samples.
 
   Pictures go to `work/_review/`, which is not in git. The orchestrator sends
   the boards to the owner at each gate.
@@ -994,6 +1005,7 @@ Report at each gate with numbers and pictures. Keep going between gates.
 | 2026-12-09 | P0.6 CI | 3781d30 | `.github/workflows/tests.yml`, on every push and pull request: `TERREINLAB_OFFLINE=1 python -m unittest discover -s tests -t .` from `map_pipeline/` in two jobs. Python 3.13 with NumPy 2 (installs bpy 5.2.5 and the X and GL libraries it links to): 544, OK, 4 skipped, 69 s for the job. NumPy 1 has no wheels for Python 3.13, so its job runs Python 3.12 with NumPy 1.26.4, where bpy does not exist and the Blender tests skip themselves: 544, OK, 5 skipped, 35 s. First run green (run 48201301333). The push of the workflow file was accepted. Actions pinned to `actions/checkout@v7` and `actions/setup-python@v7` (Node 24) |
 | 2026-12-09 | P1.1 material table | 615211d | `src/materials.py`: 58 rows, Appendix A plus `Ponton`; 32 rows have a set. The new rows take flat colour and roughness from the means of their set's 1k albedo and `arm`; the modellers' seven keep theirs. The Blender stage makes every flat material through one function, `flat_material(name)`, and stops on a name outside the table; `make_plain_material`, the colours in `src/layered.py`, `HARBOUR_OBJECTS` and `RAILING_MATERIAL` are gone, and the survey kerb's own grey is `Beton`. Material names in the config are checked against the table. `metadata.json` has `contract: 1` and `materials_used` (centrum 30, woonwijk 25, bedrijven 16, nieuwbouw 24); the new check `materials_in_table` warns about the legacy names (18, 16, 7, 14). Tests: 562, OK, 4 skipped, 9.6 s. Offline golden builds under `unshare -n`: same objects, triangles and buildings, and every material's colour, roughness, metallic and alpha the same as before, dumped from both `.blend` files. Python outside tests +268 −79; `src/config.py` and `pipeline.py` grew by 5 and 1 lines. Found: some sets average far from their names (`leafy_grass` brown, `herringbone_brick_02` beige for a grey paver, `box_profile_metal_sheet` red); P1.2 looks at each |
 | 2026-12-09 | P1.2 library tool | 3a44859 | `tools/build_library.py` writes `map_pipeline/library/` (not in git) from the table: `materials.json` (contract 1, resolution, 58 rows with the paths of their files), per set an albedo, an OpenGL normal and a mask repacked from `arm`, and `ATTRIBUTION.txt`. At 1k: 35 sets (2 drawn), 107 files, 140.7 MB. First run 47.8 s, 63 files fetched (41 MB); rerun offline under `unshare -n` 24 s, the same 107 files byte for byte. The fetcher in `src/textures.py` takes any map at one resolution, with no other standing in, and checks the md5 Poly Haven lists. Picks: `Beplanting` and `Haag` `forest_leaves_03` tinted green, `Dak_Sedum` `aerial_grass_rock` tinted green, `Schutting` `wooden_planks`, `Geluidsscherm` `concrete_slab_wall_02`, `Hout` `old_wood_floor`; `Staal`, `Meerpaal`, `Ponton` plain. Replaced after flat test renders: `Gevel_Damwand` `corrugated_iron_03` and `Roldeur` `painted_metal_shutter` (the red `box_profile_metal_sheet` out), `Klinkers_Grijs` `herringbone_pavement_03` tinted grey (the beige `herringbone_brick_02` out), `Beton_Geel` `concrete_pavement_02` (30 cm tiles), `Dak_Leien` `grey_roof_tiles_02` (`roof_slates_03` has a flashing band every 3 m). The worker had given `Hout` the means of its set, which changed centrum's jetties; the orchestrator put the harbour's colour back. Tests: 583, OK, 4 skipped, 8.1 s. Offline golden builds equal P1.1 in validation, summary and the look of every material, with the same mesh objects and triangles: centrum 23 s, woonwijk 20 s, bedrijven 9 s, nieuwbouw 17 s |
+| 2026-12-09 | P1.3 review tool learns the library | e80ace5 | `tools/review_render.py --library` dresses the scene in memory: albedo times tint, OpenGL normal, metallic and roughness from the mask, alpha for cutouts, a repeat every `size_m` metres, and only on objects whose UVs are one scale on 90 percent of their area or more; plain rows get colour, metallic and smoothness. The street views stand at `review_spots` when the model has them (tested with six made-up spots, cameras within 0.4 mm); `--board` and `--before` tile the pictures. Tests: 601, OK, 4 skipped, 8.5 s. Golden builds unchanged. Rendered from the baseline's spots: centrum 371 s, woonwijk 303 s. Dressed: `Asfalt`, `Bakstenen`, `Fietspad`, `Verharding` on the roads (400 m per UV unit), `Beton_Geel` and `Gras` on the walkways (1,000 m), `Gras` on the grass; left: `Beton` on the kerbs (0.72 m, not one scale), the quay walls and `Hout` on the jetties. Walkway tiles measure 0.30 m. Seen on the boards: walkways turn from flat yellow to grey tiles and clinker roads from mauve to salmon-red, since the modellers' colours of `Beton_Geel` and `Bakstenen` do not match their sets; asphalt shows almost no grain at eye level; kerbs stay the brightest surface; roofs, facades and yards are unchanged, as they wait for packages A and B. The baseline pictures predate P0.3, so roofs differ for that reason |
 
 ---
 

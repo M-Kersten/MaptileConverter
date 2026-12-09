@@ -10,7 +10,7 @@ rasterio>=1.3
 numpy>=1.24
 pyproj>=3.5
 mapbox_earcut>=1.0
-pillow>=10.0
+pillow>=10.1
 # The road mesher splits the BGT road surfaces along cross-sections, which is
 # polygon overlay: noding, polygonize, coverage cleaning. 2.1 brings coverage
 # simplification; 2.2 adds coverage cleaning, used when present.
