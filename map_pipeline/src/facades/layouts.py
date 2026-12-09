@@ -5,19 +5,22 @@ era (`facade_layout.layout_from_data`), or as the street photos measured it.
 The rest have openings of their kind (Appendix B of the plan where the
 registers say nothing): a shed its roller doors and no windows, an office
 and a school their window bands on a 1.8 m module, a church its tall
-lancets, a glasshouse glass, a car park its open decks. A mast, a chimney or
-a wind turbine (`buildings.is_slender`), a tower with nothing in it, a barn and a shed
-get none: their door, where they have one, is geometry (`src/doors.py`).
+lancets, a glasshouse glass, a car park its open decks. A mast, a chimney
+or a wind turbine (`buildings.is_slender`), a tower with nothing in it, a
+barn and a shed get none: their door, where they have one, is geometry
+(`src/doors.py`).
 """
 
 from __future__ import annotations
 
-from ..buildings import is_slender
-from ..facade_layout import DOOR_H_M, DOOR_W_M, FacadeLayout, Opening, era_for, layout_from_data
-from .materials import (
-    APARTMENT, CHURCH, GARAGES, GLASSHOUSE, HALL, HOUSE, INDUSTRIAL, MONUMENTAL, MOSQUE,
-    OFFICE, PARKING, RETAIL, SCHOOL,
+from ..buildings import (
+    ARCH_APARTMENT as APARTMENT, ARCH_CHURCH as CHURCH, ARCH_GARAGES as GARAGES,
+    ARCH_GLASSHOUSE as GLASSHOUSE, ARCH_HALL as HALL, ARCH_HOUSE as HOUSE,
+    ARCH_INDUSTRIAL as INDUSTRIAL, ARCH_MONUMENTAL as MONUMENTAL, ARCH_MOSQUE as MOSQUE,
+    ARCH_OFFICE as OFFICE, ARCH_PARKING as PARKING, ARCH_RETAIL as RETAIL, ARCH_SCHOOL as SCHOOL,
+    is_slender,
 )
+from ..facade_layout import DOOR_H_M, DOOR_W_M, FacadeLayout, Opening, era_for, layout_from_data
 
 # A wall smaller than this holds no opening.
 MIN_WIDTH_M = 1.5
