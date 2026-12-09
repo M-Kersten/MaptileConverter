@@ -5,7 +5,7 @@ way the modellers' hand-made file does. From a street that reads as a board
 game: the Ganzenmarkt in Utrecht is red-brown brick in a herringbone from wall
 to wall, and flat mauve with yellow pavements is nothing like it.
 
-The BGT says what each surface is paved with (`layered.paving_material`), and
+The BGT says what each surface is paved with (`ground_words.paving_material`), and
 Poly Haven has each of those photographed, CC0, with the real size it covers:
 brick in a herringbone, setts, 30 cm concrete tiles, concrete pavers in half
 bond, asphalt, gravel, lawn. Each material gets its photograph at true size,

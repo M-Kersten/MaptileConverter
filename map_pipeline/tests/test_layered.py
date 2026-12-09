@@ -66,7 +66,8 @@ class TestLayeredGround(unittest.TestCase):
         self.assertEqual((stats["measured"], stats["flush"]), (2, 1))
 
     def test_the_bgt_is_read_the_way_the_modellers_draw_it(self):
-        from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY, classify
+        from src.ground_words import classify
+        from src.layered import GRASS, MOTORWAY, ROAD, TERRAIN, WALKWAY
 
         cases = [
             ("wegdeel", {"functie": "rijbaan autosnelweg", "fysiek_voorkomen": "gesloten verharding"},
@@ -150,7 +151,8 @@ class TestLayeredGround(unittest.TestCase):
     def test_every_word_for_the_ground_names_a_photographed_material(self):
         """What the BGT names is drawn at eye level in a photograph at its
         size, not the aerial and not a flat colour."""
-        from src.layered import GREEN_WORDS, MATERIAL_NAMES, PAVING_WORDS, UNPAVED_WORDS
+        from src.ground_words import GREEN_WORDS, PAVING_WORDS, UNPAVED_WORDS
+        from src.layered import MATERIAL_NAMES
         from src.paving import paving_row
 
         for _, name in GREEN_WORDS + UNPAVED_WORDS + PAVING_WORDS + (("", "Aarde"), ("", "Gras")):

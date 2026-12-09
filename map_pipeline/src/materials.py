@@ -123,7 +123,7 @@ ROWS: tuple[Material, ...] = (
          smoothness=0.15, hue=srgb(130, 126, 118)),
     _row("Grind", (0.3515, 0.2961, 0.2016), 0.9, "gravel_floor", 2.25,
          smoothness=0.05, hue=srgb(160, 148, 124)),
-    # The ground the BGT names but does not pave (`layered.GREEN_WORDS`,
+    # The ground the BGT names but does not pave (`ground_words.GREEN_WORDS`,
     # `UNPAVED_WORDS`). Flat colours, roughness and hues are the photographs'
     # means. Bare soil, sand and yards take much of the aerial's colour, which
     # tells pale construction sand from dark ploughed land and an industrial

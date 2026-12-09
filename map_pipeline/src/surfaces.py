@@ -794,7 +794,8 @@ def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
 
     The collections land cover already read come back from the run's cache.
     """
-    from .layered import LAYER_NAMES, GroundArea, classify
+    from .ground_words import classify
+    from .layered import LAYER_NAMES, GroundArea
 
     areas = []
     for collection in AREA_COLLECTIONS:
