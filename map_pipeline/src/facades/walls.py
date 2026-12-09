@@ -3,11 +3,9 @@
 `plan_walls` decides, per building, the material its walls wear (its kind's,
 or its era's brick, plaster or stone tinted to its colour), and per exposed
 wall the layout of its openings (`layouts.face_layout`). `cut_walls` then
-cuts each wall's triangles along the lines of its openings: the vertical
-lines of the wall's own openings and the horizontal lines of every opening of
-the building, so two walls meeting at a corner are cut at the same heights
-and no vertex lies on another wall's edge. What falls inside an opening is
-an opening cell; the rest is wall.
+cuts each opening out of its wall's triangles (`cut_openings`): what falls
+inside an opening is an opening cell, the rest is wall, triangulated round
+the openings' edges with nothing added to the wall's outline.
 
 The wall cells get UVs in metres along the wall, left to right seen from
 outside, and up from the building's ground, divided by the size of their
@@ -32,9 +30,6 @@ from .materials import WallMaterial, kind_material, layout_row, merge_tints, wal
 
 LOG = logging.getLogger(__name__)
 
-# Two lines nearer than this are one; a vertex nearer a line is on it.
-SNAP_M = 0.01
-EPS_M = 1e-4
 # Tints one wall row may come in, before the rarest share the nearest.
 MAX_TINTS_PER_ROW = 8
 # A wall leaning this far from vertical is mapped from above.
@@ -232,94 +227,78 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
 # --------------------------------------------------------------------------
 
 
-def _lines(values, low: float, high: float) -> list[float]:
-    """Sorted cut lines strictly inside (low, high), near ones merged."""
-    out: list[float] = []
-    for v in sorted(float(v) for v in values):
-        if v <= low + SNAP_M or v >= high - SNAP_M:
-            continue
-        if out and v - out[-1] < SNAP_M:
-            continue
-        out.append(v)
-    return out
+def _to_3d(tri3: np.ndarray, tri2: np.ndarray, points2: np.ndarray) -> np.ndarray:
+    """Points in a triangle's (s, z) plane back in 3D, barycentric: exact on
+    the triangle's own plane, so a wall that steps back stays stepped."""
+    a, b, c = tri2
+    m = np.array([[b[0] - a[0], c[0] - a[0]], [b[1] - a[1], c[1] - a[1]]])
+    uv = np.linalg.solve(m, (points2 - a).T).T
+    return tri3[0] + uv[:, :1] * (tri3[1] - tri3[0]) + uv[:, 1:] * (tri3[2] - tri3[0])
 
 
-def _split(poly: list, f: list):
-    """A convex polygon either side of a line, by the signed distance `f`
-    of each corner: ``(below, above)``, either None where empty. A corner
-    on the line goes to both."""
-    below, above = [], []
-    n = len(poly)
-    for i in range(n):
-        p, fp = poly[i], f[i]
-        q, fq = poly[(i + 1) % n], f[(i + 1) % n]
-        if fp <= EPS_M:
-            below.append(p)
-        if fp >= -EPS_M:
-            above.append(p)
-        if (fp < -EPS_M and fq > EPS_M) or (fp > EPS_M and fq < -EPS_M):
-            t = fp / (fp - fq)
-            x = (p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2]))
-            below.append(x)
-            above.append(x)
-    return (below if len(below) >= 3 else None), (above if len(above) >= 3 else None)
+def _triangles_of(geometry) -> np.ndarray:
+    """The triangles of a constrained triangulation of `geometry`, (k, 3, 2),
+    counter-clockwise."""
+    import shapely
+
+    if geometry is None or geometry.is_empty:
+        return np.zeros((0, 3, 2))
+    parts = [g for g in shapely.get_parts(shapely.constrained_delaunay_triangles(geometry))
+             if g.geom_type == "Polygon" and not g.is_empty]
+    if not parts:
+        return np.zeros((0, 3, 2))
+    out = np.array([np.asarray(g.exterior.coords)[:3] for g in parts], dtype=np.float64)
+    turn = ((out[:, 1, 0] - out[:, 0, 0]) * (out[:, 2, 1] - out[:, 0, 1])
+            - (out[:, 1, 1] - out[:, 0, 1]) * (out[:, 2, 0] - out[:, 0, 0]))
+    out[turn < 0] = out[turn < 0][:, ::-1]
+    return out[np.abs(turn) > 1e-9]
 
 
-def _peel(polys: list, lines: list[float], coord) -> list:
-    """Every polygon cut along every line it crosses."""
-    if not lines:
-        return polys
-    out = []
-    for poly in polys:
-        values = [coord(p) for p in poly]
-        lo, hi = min(values), max(values)
-        rest = poly
-        for line in lines:
-            if line <= lo + EPS_M:
-                continue
-            if line >= hi - EPS_M:
-                break
-            below, above = _split(rest, [coord(p) - line for p in rest])
-            if below is not None:
-                out.append(below)
-            if above is None:
-                rest = None
-                break
-            rest = above
-        if rest is not None:
-            out.append(rest)
-    return out
+def cut_openings(triangles: np.ndarray, tangent, rects) -> tuple[np.ndarray, np.ndarray]:
+    """Triangles of a wall with its openings cut out of them.
 
+    `rects` are ``(s0, s1, z0, z1)``: metres along `tangent` (left to right
+    seen from outside, from RD 0) and NAP. Each triangle an opening touches
+    is triangulated again round the opening's edges, the opening's part of
+    it apart, with no point added but where an opening's edge crosses one of
+    the triangle's: two triangles sharing an edge are cut at the same points
+    on it, and the wall's outline is left as it was, so nothing meeting it,
+    a roof or the next wall, gets a vertex in the middle of an edge.
 
-def cut_triangles(triangles: np.ndarray, tangent, s_lines, z_lines) -> np.ndarray:
-    """Triangles in a wall, cut along vertical lines at `s_lines` (metres
-    along `tangent`, a horizontal unit vector, from RD 0) and horizontal
-    lines at `z_lines`. Returns the pieces as triangles, wound as their
-    triangle was, none of zero area."""
+    Returns the pieces, wound as the wall, and per piece the opening it lies
+    in, -1 for wall.
+    """
+    import shapely
+
+    triangles = np.asarray(triangles, dtype=np.float64).reshape(-1, 3, 3)
     tx, ty = float(tangent[0]), float(tangent[1])
-
-    def s_of(p):
-        return p[0] * tx + p[1] * ty
-
-    def z_of(p):
-        return p[2]
-
-    polys = [[tuple(map(float, c)) for c in tri] for tri in np.asarray(triangles, dtype=np.float64)]
-    if len(polys):
-        all_s = [s_of(p) for poly in polys for p in poly]
-        all_z = [p[2] for poly in polys for p in poly]
-        s_lines = _lines(s_lines, min(all_s), max(all_s))
-        z_lines = _lines(z_lines, min(all_z), max(all_z))
-    polys = _peel(_peel(polys, s_lines, s_of), z_lines, z_of)
-    out = []
-    for poly in polys:
-        for k in range(1, len(poly) - 1):
-            out.append((poly[0], poly[k], poly[k + 1]))
-    if not out:
-        return np.zeros((0, 3, 3))
-    pieces = np.asarray(out, dtype=np.float64)
-    area = np.linalg.norm(np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0]), axis=1)
-    return pieces[area > 1e-9]
+    flat = np.stack([triangles[:, :, 0] * tx + triangles[:, :, 1] * ty, triangles[:, :, 2]], axis=-1)
+    boxes = [shapely.box(r[0], r[2], r[1], r[3]) for r in rects]
+    if not boxes:
+        return triangles, np.full(len(triangles), -1, dtype=np.int32)
+    holes = shapely.union_all(boxes)
+    polys = shapely.polygons(np.concatenate([flat, flat[:, :1]], axis=1))
+    touched = shapely.intersects(polys, holes) & ~shapely.touches(polys, holes)
+    pieces, which = [triangles[~touched]], [np.full(int((~touched).sum()), -1, dtype=np.int32)]
+    for i in np.flatnonzero(touched):
+        tri2 = flat[i]
+        turn = ((tri2[1, 0] - tri2[0, 0]) * (tri2[2, 1] - tri2[0, 1])
+                - (tri2[1, 1] - tri2[0, 1]) * (tri2[2, 0] - tri2[0, 0]))
+        if abs(turn) < 1e-9:
+            pieces.append(triangles[i:i + 1])  # seen edge-on: nothing to cut
+            which.append(np.full(1, -1, dtype=np.int32))
+            continue
+        parts = [(shapely.difference(polys[i], holes), -1)]
+        parts += [(shapely.intersection(polys[i], box), k) for k, box in enumerate(boxes)]
+        for geometry, k in parts:
+            flat_tris = _triangles_of(geometry)
+            if not len(flat_tris):
+                continue
+            if turn < 0:
+                flat_tris = flat_tris[:, ::-1]  # wound as the triangle it was cut from
+            pieces.append(_to_3d(triangles[i], tri2, flat_tris.reshape(-1, 2)).reshape(-1, 3, 3))
+            which.append(np.full(len(flat_tris), k, dtype=np.int32))
+    return np.concatenate(pieces), np.concatenate(which)
 
 
 @dataclass
@@ -369,13 +348,6 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
     face_of, keys = wall_face_keys(tris, owner)
     key_rows = [tuple(int(v) for v in row) for row in keys]
 
-    # The heights every wall of a building is cut at: its openings' heads
-    # and sills, so the corners match.
-    z_cuts: dict[int, list[float]] = {}
-    for key, (face, layout, _era) in plan.layouts.items():
-        z_cuts.setdefault(int(face.building), []).extend(
-            v for o in layout.openings for v in (o.z0, o.z1))
-
     materials: list[WallMaterial] = []
     slot: dict[WallMaterial, int] = {}
     out_tris, out_owner, out_mat, out_uv, out_cell, out_id = [], [], [], [], [], []
@@ -405,37 +377,34 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
             length = float(np.hypot(normal[0], normal[1]))
             tangent = np.array([-normal[1], normal[0]]) / length if length > 1e-9 else np.array([1.0, 0.0])
             s0 = 0.0
-        z_lines = z_cuts.get(building, [])
+        cell = np.full(len(mine), -1, dtype=np.int32)
+        which = np.full(len(mine), -1, dtype=np.int32)
         if found is not None:
-            s_lines = [s0 + v for o in layout.openings for v in (o.x0, o.x1)]
-            pieces = cut_triangles(mine, tangent, s_lines, z_lines)
-        elif z_lines:
-            pieces = cut_triangles(mine, tangent, [], z_lines)
+            pieces, inside = cut_openings(
+                mine, tangent, [(s0 + o.x0, s0 + o.x1, o.z0, o.z1) for o in layout.openings])
+            cell = np.full(len(pieces), -1, dtype=np.int32)
+            which = np.full(len(pieces), -1, dtype=np.int32)
         else:
-            pieces = mine
+            pieces, inside = mine, np.full(len(mine), -1, dtype=np.int32)
         if not len(pieces):
             continue
         corners = pieces.reshape(-1, 3)
         s = corners[:, 0] * tangent[0] + corners[:, 1] * tangent[1]
-        cell = np.full(len(pieces), -1, dtype=np.int32)
-        which = np.full(len(pieces), -1, dtype=np.int32)
         uv = np.zeros((len(pieces), 3, 2), dtype=np.float64)
         if found is not None:
-            cs = s.reshape(-1, 3).mean(axis=1) - s0
-            cz = pieces[:, :, 2].mean(axis=1)
-            for o in layout.openings:
-                inside = (cs > o.x0) & (cs < o.x1) & (cz > o.z0) & (cz < o.z1) & (cell < 0)
-                if not inside.any():
+            for k, o in enumerate(layout.openings):
+                here = inside == k
+                if not here.any():
                     continue
                 c = atlas.cell_for(o, layout, era)
-                cell[inside] = c
-                which[inside] = len(openings)
+                cell[here] = c
+                which[here] = len(openings)
                 openings.append((key, o, face))
                 u0, v0, u1, v1 = atlas.cell_uv(c)
-                ps = s.reshape(-1, 3)[inside] - s0
-                pz = pieces[inside][:, :, 2]
-                uv[inside, :, 0] = u0 + (ps - o.x0) / max(o.x1 - o.x0, 1e-6) * (u1 - u0)
-                uv[inside, :, 1] = v0 + (pz - o.z0) / max(o.z1 - o.z0, 1e-6) * (v1 - v0)
+                ps = s.reshape(-1, 3)[here] - s0
+                pz = pieces[here][:, :, 2]
+                uv[here, :, 0] = u0 + (ps - o.x0) / max(o.x1 - o.x0, 1e-6) * (u1 - u0)
+                uv[here, :, 1] = v0 + (pz - o.z0) / max(o.z1 - o.z0, 1e-6) * (v1 - v0)
         on_wall = cell < 0
         # Along the wall from the model's origin, up from the building's ground.
         origin_s = ox * tangent[0] + oy * tangent[1]
@@ -468,6 +437,6 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
 
 
 __all__ = [
-    "WallMesh", "WallPlan", "building_colours", "building_storeys", "cut_triangles",
+    "WallMesh", "WallPlan", "building_colours", "building_storeys", "cut_openings",
     "cut_walls", "era_colour", "plan_walls",
 ]

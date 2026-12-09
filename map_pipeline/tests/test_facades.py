@@ -11,7 +11,7 @@ from src.buildings import (
 )
 from src.facades.materials import WallMaterial, merge_tints, roof_row, row_of, wall_material
 from src.facades.openings import layout_atlas
-from src.facades.walls import WallPlan, cut_triangles, cut_walls, plan_walls
+from src.facades.walls import WallPlan, cut_openings, cut_walls, plan_walls
 from src.materials import material
 
 
@@ -48,23 +48,30 @@ def _faces(buildings):
 
 
 class TestCut(unittest.TestCase):
-    def test_a_wall_cut_along_its_openings_stays_whole_and_closed(self):
-        """Every piece wound as its wall, the area kept, and every edge inside
-        the wall shared by exactly two pieces: no hole, no T-junction."""
+    def test_a_wall_with_its_openings_cut_out_stays_whole_and_closed(self):
+        """Every piece wound as its wall, the area kept, each opening exactly
+        its rectangle, and every edge inside the wall shared by exactly two
+        pieces: no hole, no T-junction, and nothing added to the outline."""
         wall = _wall(0.0, 6.0, 9.0)
-        pieces = cut_triangles(wall, (1.0, 0.0), [1.0, 2.2, 3.8, 5.0], [0.9, 2.5, 3.9, 5.5])
+        rects = [(1.0, 2.2, 3.9, 5.5), (3.8, 5.0, 3.9, 5.5), (2.5, 3.5, 0.0, 2.3)]
+        pieces, inside = cut_openings(wall, (1.0, 0.0), rects)
         self.assertAlmostEqual(float(_area(pieces).sum()), 54.0, places=9)
+        for k, (s0, s1, z0, z1) in enumerate(rects):
+            self.assertAlmostEqual(float(_area(pieces[inside == k]).sum()), (s1 - s0) * (z1 - z0), places=9)
         normal = np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0])
         self.assertTrue((normal[:, 1] < 0).all(), "a piece turned round")
         edges = Counter()
         for tri in np.round(pieces, 6):
             for i in range(3):
                 edges[tuple(sorted((tuple(tri[i]), tuple(tri[(i + 1) % 3]))))] += 1
-        on_rim = lambda p, q: all(  # noqa: E731
-            (a[0] in (0.0, 6.0) and a[0] == b[0]) or (a[2] in (0.0, 9.0) and a[2] == b[2])
-            for a, b in [(p, q)])
+        corners = {(0.0, 0.0), (6.0, 0.0), (6.0, 9.0), (0.0, 9.0), (2.5, 0.0), (3.5, 0.0)}
         for (p, q), n in edges.items():
-            self.assertEqual(n, 1 if on_rim(p, q) else 2, f"edge {p} {q}")
+            rim = (p[0] == q[0] and p[0] in (0.0, 6.0)) or (p[2] == q[2] and p[2] in (0.0, 9.0))
+            self.assertEqual(n, 1 if rim else 2, f"edge {p} {q}")
+        # The outline keeps its corners; only the door, which stands on it, adds two.
+        rim_points = {(p[0], p[2]) for tri in np.round(pieces, 6) for p in tri
+                      if p[0] in (0.0, 6.0) or p[2] in (0.0, 9.0)}
+        self.assertEqual(rim_points, corners)
 
     def test_the_wall_wears_its_material_at_true_size(self):
         """UVs in metres along the wall and up, over the photograph's size."""
