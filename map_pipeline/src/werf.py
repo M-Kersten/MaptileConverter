@@ -250,6 +250,7 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
         # its coping is level where the street is.
         top = tops + TOP_LIFT_M
         foot = feet - FOOT_SINK_M
+        base = float(np.median(feet))
         n = len(points)
         along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
         closing = float(np.hypot(*(points[0] - points[-1])))
@@ -261,12 +262,12 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
             b_lo = [*points[j], foot[j]]
             b_hi = [*points[j], top[j]]
             a_hi = [*points[i], top[i]]
-            # Metres up from the wharf, where the wall is seen from.
-            base_i, base_j = feet[i], feet[j]
+            # Metres up from the wharf, one level along the wall, so the
+            # courses run level wherever the wharf slopes.
             tris.append(np.array([a_lo, b_lo, b_hi]))
-            uvs.append(np.array([[u0, foot[i] - base_i], [u1, foot[j] - base_j], [u1, top[j] - base_j]]))
+            uvs.append(np.array([[u0, foot[i] - base], [u1, foot[j] - base], [u1, top[j] - base]]))
             tris.append(np.array([a_lo, b_hi, a_hi]))
-            uvs.append(np.array([[u0, foot[i] - base_i], [u1, top[j] - base_j], [u0, top[i] - base_i]]))
+            uvs.append(np.array([[u0, foot[i] - base], [u1, top[j] - base], [u0, top[i] - base]]))
             kinds.extend((WALL, WALL))
         # The top, the coping, flush with the street.
         try:
