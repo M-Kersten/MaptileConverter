@@ -2,16 +2,18 @@
 
 `plan_walls` decides, per building, the material its walls wear (its kind's,
 or its era's brick, plaster or stone tinted to its colour), and per exposed
-wall the layout of its openings (`layouts.face_layout`). `cut_walls` then
-cuts each opening out of its wall's triangles (`cut_openings`): what falls
-inside an opening is an opening cell, the rest is wall, triangulated round
-the openings' edges with nothing added to the wall's outline.
+wall the layout of its openings (`layouts.face_layout`): its doors on the
+walls that face a street (`street_sides`), its ground storey at the street
+in front of it where that is higher (`ground_in_front`), and none where
+another building stands in front of it (`blind_openings`). `cut_walls` then
+cuts each opening that fits the wall (`reveals.within`) out of its
+triangles (`cut_openings`), with nothing added to the wall's outline, and
+sets it back by its reveal (`reveals.set_back`).
 
-The wall cells get UVs in metres along the wall, left to right seen from
-outside, and up from the building's ground, divided by the size of their
-row's photograph (contract 4.2); the opening cells are stretched over the
-painted opening their layout names (`openings`). Package B2 sets the
-opening cells back by a reveal and builds what is in them.
+The wall and the reveals get UVs in metres along the wall, left to right
+seen from outside, and up from the building's ground, divided by the size of
+their row's photograph (contract 4.2); a panel is stretched over the painted
+opening its layout names (`openings`), or wears a row of its own.
 """
 
 from __future__ import annotations
@@ -24,9 +26,16 @@ import numpy as np
 from ..facade_layout import FacadeLayout, era_for
 from ..facade_uv import wall_face_keys
 from ..materials import material as table_row
-from ..buildings import is_slender
+from ..buildings import (
+    ARCH_APARTMENT as APARTMENT, ARCH_CHURCH as CHURCH, ARCH_HOUSE as HOUSE,
+    ARCH_MONUMENTAL as MONUMENTAL, ARCH_OFFICE as OFFICE, ARCH_RETAIL as RETAIL,
+    ARCH_SCHOOL as SCHOOL, is_slender,
+)
 from .layouts import MIN_HEIGHT_M, MIN_WIDTH_M, face_layout
-from .materials import WallMaterial, kind_material, layout_row, merge_tints, wall_material
+from .materials import (
+    WallMaterial, fascia_material, kind_material, layout_row, merge_tints, wall_material,
+)
+from .reveals import Recess, fit, outline, reveal_depth, rim, set_back, within
 
 LOG = logging.getLogger(__name__)
 
@@ -47,6 +56,10 @@ class WallPlan:
     # Face key -> (WallFace, FacadeLayout, era name), the walls with openings.
     layouts: dict = field(default_factory=dict)
     counts: dict = field(default_factory=dict)
+    # The keys of the walls laid out, with openings or without, and of the
+    # walls that face a street.
+    chosen: set = field(default_factory=set)
+    street: set = field(default_factory=set)
 
     def material_of(self, key: tuple, building: int) -> WallMaterial:
         return self.face_material.get(key, self.building_material[building])
@@ -116,8 +129,110 @@ def era_material(era: str) -> str:
     return "plaster" if era == "postwar" else "brick"
 
 
+# How far out from a wall a street may run and still be the one it faces,
+# and the spread of the looks cast for it either side of square on.
+STREET_REACH_M = 30.0
+STREET_FAN_DEG = (0.0, -35.0, 35.0)
+# A wall of a house this wide on its street has a door of its own.
+HOUSE_DOOR_MIN_M = 3.5
+# An opening with another building this close in front of it is on a wall
+# against a neighbour: it goes.
+BLIND_REACH_M = 1.0
+# The ground in front of a wall counts where it stands this much above the
+# building's own.
+RAISED_GROUND_M = 0.3
+# The kinds of building whose walls are meant to have openings: a blank wall
+# of one of these is counted.
+OPEN_KINDS = frozenset({HOUSE, APARTMENT, RETAIL, OFFICE, SCHOOL, MONUMENTAL, CHURCH})
+
+
+def is_house(building) -> bool:
+    """A house, for the door count: a building laid out storey by storey
+    that people live in, by its kind or by the BAG's use; not a mast."""
+    return not is_slender(building) and (building.archetype in (HOUSE, APARTMENT) or (
+        building.function == 0 and building.archetype in (RETAIL, MONUMENTAL)))
+
+
+def _segments(faces):
+    from ..photo_coverage import _SegmentIndex
+
+    return _SegmentIndex(faces)
+
+
+def street_sides(faces, roads, segments=None) -> np.ndarray:
+    """Per face, whether it faces a street: 2 where a look out of it square
+    on, at eye height, reaches one of `roads` (`doors.road_index`) within
+    `STREET_REACH_M` before any other wall, 1 where only a look 35 degrees
+    to either side does, 0 where none does."""
+    import shapely
+
+    out = np.zeros(len(faces), dtype=np.int8)
+    if roads is None or not len(faces):
+        return out
+    segments = segments or _segments(faces)
+    lines = roads["lines"]
+    for i, face in enumerate(faces):
+        if not face.exposed:
+            continue
+        mid = 0.5 * (np.asarray(face.start) + np.asarray(face.end))
+        z = face.z_min + 1.5
+        for turn in STREET_FAN_DEG:
+            c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+            n = np.array([c * face.normal[0] - s * face.normal[1], s * face.normal[0] + c * face.normal[1]])
+            ray = shapely.LineString([mid + n * 0.3, mid + n * STREET_REACH_M])
+            hits = roads["tree"].query(ray, predicate="intersects")
+            if not len(hits):
+                continue
+            reach = min(float(shapely.Point(mid).distance(shapely.intersection(ray, lines[int(h)])))
+                        for h in hits)
+            target = np.array([[*(mid + n * reach), z]])
+            near = segments.near(mid[0], mid[1], reach + 1.0)
+            if not segments.blocked(np.array([*(mid - n * 0.2), z]), target, near, np.array([i]))[0]:
+                out[i] = 2 if turn == 0.0 else 1
+                break
+    return out
+
+
+def blind_openings(face, index: int, layout, segments) -> list:
+    """The openings of a wall that another building stands against: a look
+    out of the opening, at its middle or just over its sill, meets a wall
+    within `BLIND_REACH_M`."""
+    if not layout.openings:
+        return []
+    tangent = np.array([-face.normal[1], face.normal[0]])
+    start, normal = np.asarray(face.start, dtype=np.float64), np.asarray(face.normal, dtype=np.float64)
+    near = segments.near(*(0.5 * (start + np.asarray(face.end))), 0.5 * face.width_m + BLIND_REACH_M + 1.0)
+    out = []
+    for o in layout.openings:
+        xy = start + tangent * (0.5 * (o.x0 + o.x1))
+        # Looked out of at its middle and just over its sill.
+        for z in (0.5 * (o.z0 + o.z1), min(o.z0 + 0.25, 0.5 * (o.z0 + o.z1))):
+            if segments.blocked(np.array([*(xy - normal * 0.2), z]),
+                                np.array([[*(xy + normal * BLIND_REACH_M), z]]), near, np.array([index]))[0]:
+                out.append(o)
+                break
+    return out
+
+
+def ground_in_front(face, building, ground_at) -> float | None:
+    """The ground in front of a wall that reaches down to its building's
+    ground, where it stands higher than the building's own: a street along
+    a block built over its car park. None where it does not."""
+    if ground_at is None or face.z_min > building.ground_z_nap + 1.0:
+        return None
+    start, end = np.asarray(face.start, dtype=np.float64), np.asarray(face.end, dtype=np.float64)
+    points = np.array([start + (end - start) * t for t in (0.25, 0.5, 0.75)]) + np.asarray(face.normal) * 1.5
+    try:
+        z = float(np.median(np.asarray(ground_at(points[:, 0], points[:, 1]), dtype=np.float64)))
+    except Exception:  # noqa: BLE001 - a sampler outside its grid
+        return None
+    if not np.isfinite(z) or z < building.ground_z_nap + RAISED_GROUND_M or z > face.z_max - MIN_HEIGHT_M:
+        return None
+    return z
+
+
 def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict | None = None,
-               min_quality: float = 0.5, skip_keys=()) -> WallPlan:
+               min_quality: float = 0.5, skip_keys=(), roads=None, ground_at=None) -> WallPlan:
     """The material of every building's walls and the layout of every exposed
     wall big enough to hold an opening.
 
@@ -126,7 +241,10 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
     (`facade_layout.measure_layout`); `facades` the street photos' wall
     readings by building id (`facade_measure`), whose colour, read from the
     sunlit half of each wall, is preferred; `skip_keys` the faces that wear
-    their own photo, which keep it.
+    their own photo, which keep it; `roads` the streets
+    (`doors.road_index`), which decide which walls face one and so where
+    the doors go; `ground_at(x, y)` the terrain's height, for the walls
+    whose street runs higher than their building's ground.
     """
     layouts = layouts or {}
     plan = WallPlan()
@@ -156,26 +274,35 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
             rgb = sunlit[index]
         plan.building_material.append(wall_material(layout_row(era, built_of, rgb), rgb))
 
-    # Where the doors go. 3DBAG cuts a long front into a face at every
-    # change of roof, and a door on each made a row of front doors along a
-    # public building: a building that is not housing has one entrance, on
-    # its widest wall to the street; a house front has its own.
+    # Where the doors go: on the walls that face a street. 3DBAG cuts a long
+    # front into a face at every change of roof, and a door on each made a
+    # row of front doors along a public building: a building that is not
+    # housing has one entrance, on its widest wall to the street, square on
+    # before at an angle; housing has one there and on every other wall of a
+    # house's width square on to its street. A building with no wall to a
+    # street has its entrance on its widest wall.
     skip = {tuple(k) for k in skip_keys}
     chosen = [
         i for i, face in enumerate(faces)
         if face.exposed and face.width_m >= MIN_WIDTH_M and face.height_m >= MIN_HEIGHT_M
         and tuple(face.key) not in skip
     ]
+    segments = _segments(faces) if len(faces) else None
+    street = street_sides(faces, roads, segments)
+    plan.street = {tuple(faces[i].key) for i in np.flatnonzero(street)}
     widest: dict[int, int] = {}
     for index in chosen:
         face = faces[index]
         building = buildings.buildings[face.building]
         if face.z_min > building.ground_z_nap + 1.0:
             continue
-        if face.building not in widest or face.width_m > faces[widest[face.building]].width_m:
+        rank = (int(street[index]), face.width_m)
+        best = widest.get(face.building)
+        if best is None or rank > (int(street[best]), faces[best].width_m):
             widest[face.building] = index
 
-    counts = {"walls": 0, "measured": 0, "data+colour": 0, "data": 0, "kind": 0, "openings": 0}
+    counts = {"walls": 0, "measured": 0, "data+colour": 0, "data": 0, "kind": 0, "openings": 0,
+              "blind_dropped": 0, "raised_ground": 0}
     for index in chosen:
         face = faces[index]
         building = buildings.buildings[face.building]
@@ -188,13 +315,21 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
             measured = replace(measured, wall_rgb=sunlit[face.building])
         own = plan.building_material[face.building]
         rgb = own.tint or era_colour(building, face.building)
+        housing = building.function == 0 or building.archetype in (HOUSE, APARTMENT)
+        entrance = widest.get(face.building) == index or (
+            housing and street[index] == 2 and face.width_m >= HOUSE_DOOR_MIN_M)
+        ground = ground_in_front(face, building, ground_at)
+        counts["raised_ground"] += ground is not None
         layout = face_layout(
-            index, face, building, archetype=building.archetype,
-            entrance=widest.get(face.building) == index
-            or (building.function == 0 and face.width_m >= 3.5),
+            index, face, building, archetype=building.archetype, entrance=entrance,
             wall_rgb=rgb, measured=None if face.building in kinds else measured,
             storeys=storeys.get(face.building, (None, None)), min_quality=min_quality,
+            ground_z=ground,
         )
+        blind = blind_openings(face, index, layout, segments)
+        if blind:
+            layout.openings = [o for o in layout.openings if o not in blind]
+            counts["blind_dropped"] += len(blind)
         source = "kind" if layout.notes and layout.notes[0].startswith(("kind", "slender")) else (
             "measured" if layout.source == "photo" else layout.source)
         counts[source] = counts.get(source, 0) + 1
@@ -204,6 +339,7 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
         if layout.source in ("photo", "data+colour") and face.building not in kinds:
             plan.face_material[tuple(face.key)] = wall_material(
                 layout_row(era, layout.material, layout.wall_rgb), layout.wall_rgb)
+        plan.chosen.add(tuple(face.key))
         if layout.openings:
             plan.layouts[tuple(face.key)] = (face, layout, era)
 
@@ -215,9 +351,11 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
     plan.counts = counts
     LOG.info(
         "walls: %d exposed walls laid out (%d by kind, %d from the registers, %d measured, "
-        "%d in measured colours), %d openings",
+        "%d in measured colours), %d openings; %d facing a street, %d on raised ground; "
+        "%d openings against a neighbour left out",
         counts["walls"], counts["kind"], counts["data"], counts["measured"],
-        counts["data+colour"], counts["openings"],
+        counts["data+colour"], counts["openings"], len(plan.street), counts["raised_ground"],
+        counts["blind_dropped"],
     )
     return plan
 
@@ -301,25 +439,38 @@ def cut_openings(triangles: np.ndarray, tangent, rects) -> tuple[np.ndarray, np.
     return np.concatenate(pieces), np.concatenate(which)
 
 
+# What each triangle of the walls is.
+ROLE_WALL, ROLE_REVEAL, ROLE_PANEL = 0, 1, 2
+# Openings whose foot may stand on the wall's foot, cut short where the
+# ground in front is higher than the building's.
+AT_FOOT = frozenset({"door", "roller"})
+
+
 @dataclass
 class WallMesh:
     """The walls as the buildings file stores them."""
 
     tris: np.ndarray
     building: np.ndarray
-    # Per triangle: an index into `materials`, the wall materials, or
-    # `len(materials)` for an opening cell.
+    # Per triangle: an index into `materials` (the walls' rows, and the
+    # panels' that are rows of their own), or `len(materials)` for a panel
+    # wearing its painted opening.
     material: np.ndarray
     uv: np.ndarray
     materials: list
-    # Per triangle: the painted opening's cell, -1 for wall.
+    # Per triangle: the painted opening's cell, -1 for the rest.
     opening: np.ndarray
     area_m2: dict = field(default_factory=dict)
-    # Per triangle: which opening it fills, -1 for wall; `openings[i]` is
-    # ``(face key, Opening, WallFace)``, the rectangle whose edges the wall
-    # was cut along, for B2 to set back and build in.
+    # Per triangle: wall, reveal or panel (`ROLE_*`), and the opening a
+    # reveal or a panel belongs to, -1 for wall: `openings[i]` is its
+    # `reveals.Recess`, what package B3 hangs its parts on.
+    role: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int8))
     opening_id: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int32))
     openings: list = field(default_factory=list)
+    # The walls laid out, by face key: how many openings were built on each.
+    built: dict = field(default_factory=dict)
+    # Openings the wall could not hold whole (`reveals.fit`), by kind.
+    dropped: dict = field(default_factory=dict)
 
 
 def _face_frame(face):
@@ -329,11 +480,48 @@ def _face_frame(face):
     return tangent, float(np.dot(face.start, tangent))
 
 
+def panel_material(opening, layout, wall: WallMaterial) -> WallMaterial | None:
+    """What the panel at the back of an opening wears, when it is not its
+    painted opening (None): the sign board over a shop front its colour,
+    a car park's open deck the wall's own concrete, deep in its shadow."""
+    if opening.kind == "fascia":
+        return fascia_material(layout.fascia[2] if layout.fascia else None)
+    if opening.kind == "deck":
+        return wall
+    return None
+
+
+def _on_rim(edges: np.ndarray, tangent, rect) -> bool:
+    """Every rim edge runs along the rectangle's outline: no crack in the
+    wall inside the opening reads as its edge."""
+    s = edges[:, :, :2] @ tangent
+    z = edges[:, :, 2]
+    s0, s1, z0, z1 = rect
+    tol = 1e-4
+    along_s = ((np.abs(s - s0) < tol) | (np.abs(s - s1) < tol)).all(axis=1)
+    along_z = ((np.abs(z - z0) < tol) | (np.abs(z - z1) < tol)).all(axis=1)
+    return bool((along_s | along_z).all())
+
+
+def _metre_uv(tris, tangent, inward, origin, ground: float, size: float, side=None) -> np.ndarray:
+    """UVs in metres over the photograph's size, from the model's origin:
+    along the wall and up; a reveal's side (`side`) into the wall and up, so
+    its courses run on from the wall's; a sill or a head along the wall and
+    into it."""
+    xy = tris[:, :, :2] - np.asarray(origin, dtype=np.float64)
+    s, d, z = xy @ tangent, xy @ inward, tris[:, :, 2] - ground
+    if side is None:
+        return np.stack([s, z], axis=-1) / size
+    level = ~np.asarray(side, dtype=bool)[:, None]
+    return np.stack([np.where(level, s, d), np.where(level, d, z)], axis=-1) / size
+
+
 def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMesh:
-    """Every wall triangle of every building, cut along its openings, with
-    its material and UVs. `atlas` (`openings.OpeningAtlas`) places each
-    opening on the painted openings; `origin` is the model's, RD, so the
-    UVs stay small numbers."""
+    """Every wall triangle of every building, cut along its openings, each
+    opening set back by its reveal (`reveals`), with its material and UVs.
+    `atlas` (`openings.OpeningAtlas`) places each painted panel on the
+    painted openings; `origin` is the model's, RD, so the UVs stay small
+    numbers."""
     chunks, owners = [], []
     for index, building in enumerate(buildings.buildings):
         tris = building.all_wall_tris
@@ -350,13 +538,36 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
 
     materials: list[WallMaterial] = []
     slot: dict[WallMaterial, int] = {}
-    out_tris, out_owner, out_mat, out_uv, out_cell, out_id = [], [], [], [], [], []
-    openings: list = []
+
+    def slot_of(m: WallMaterial) -> int:
+        if m not in slot:
+            slot[m] = len(materials)
+            materials.append(m)
+        return slot[m]
+
+    out: dict[str, list] = {k: [] for k in ("tris", "owner", "mat", "uv", "cell", "role", "id")}
+    openings: list[Recess] = []
+    built: dict = {}
+    dropped: dict[str, int] = {}
     area: dict[str, float] = {}
     order = np.argsort(face_of, kind="stable")
     bounds = np.searchsorted(face_of[order], np.arange(len(keys) + 1))
     ox, oy = float(origin[0]), float(origin[1])
     ground = np.array([b.ground_z_nap for b in buildings.buildings], dtype=np.float64)
+
+    def emit(pieces, building, mat, uv, cell=-1, role=ROLE_WALL, ident=-1):
+        n = len(pieces)
+        out["tris"].append(pieces)
+        out["owner"].append(np.full(n, building, dtype=np.int32))
+        out["mat"].append(np.full(n, mat, dtype=np.int16))
+        out["uv"].append(uv)
+        out["cell"].append(np.full(n, cell, dtype=np.int32))
+        out["role"].append(np.full(n, role, dtype=np.int8))
+        out["id"].append(np.full(n, ident, dtype=np.int32))
+        piece_area = 0.5 * np.linalg.norm(np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0]), axis=1)
+        name = "openings" if role == ROLE_PANEL else (materials[mat].name if mat >= 0 else "openings")
+        area[name] = area.get(name, 0.0) + float(piece_area.sum())
+
     for f, key in enumerate(key_rows):
         members = order[bounds[f]:bounds[f + 1]]
         if not len(members):
@@ -364,9 +575,7 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
         building = int(key[0])
         mine = tris[members]
         wall = plan.material_of(key, building)
-        if wall not in slot:
-            slot[wall] = len(materials)
-            materials.append(wall)
+        wall_slot = slot_of(wall)
         size = max(float(table_row(wall.row).size_m), 0.1)
         normal = np.cross(mine[:, 1] - mine[:, 0], mine[:, 2] - mine[:, 0]).sum(axis=0)
         found = plan.layouts.get(key)
@@ -377,66 +586,93 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
             length = float(np.hypot(normal[0], normal[1]))
             tangent = np.array([-normal[1], normal[0]]) / length if length > 1e-9 else np.array([1.0, 0.0])
             s0 = 0.0
-        cell = np.full(len(mine), -1, dtype=np.int32)
-        which = np.full(len(mine), -1, dtype=np.int32)
-        if found is not None:
-            pieces, inside = cut_openings(
-                mine, tangent, [(s0 + o.x0, s0 + o.x1, o.z0, o.z1) for o in layout.openings])
-            cell = np.full(len(pieces), -1, dtype=np.int32)
-            which = np.full(len(pieces), -1, dtype=np.int32)
-        else:
-            pieces, inside = mine, np.full(len(mine), -1, dtype=np.int32)
-        if not len(pieces):
-            continue
-        corners = pieces.reshape(-1, 3)
-        s = corners[:, 0] * tangent[0] + corners[:, 1] * tangent[1]
-        uv = np.zeros((len(pieces), 3, 2), dtype=np.float64)
-        if found is not None:
-            for k, o in enumerate(layout.openings):
-                here = inside == k
-                if not here.any():
-                    continue
-                c = atlas.cell_for(o, layout, era)
-                cell[here] = c
-                which[here] = len(openings)
-                openings.append((key, o, face))
-                u0, v0, u1, v1 = atlas.cell_uv(c)
-                ps = s.reshape(-1, 3)[here] - s0
-                pz = pieces[here][:, :, 2]
-                uv[here, :, 0] = u0 + (ps - o.x0) / max(o.x1 - o.x0, 1e-6) * (u1 - u0)
-                uv[here, :, 1] = v0 + (pz - o.z0) / max(o.z1 - o.z0, 1e-6) * (v1 - v0)
-        on_wall = cell < 0
-        # Along the wall from the model's origin, up from the building's ground.
-        origin_s = ox * tangent[0] + oy * tangent[1]
         level = np.abs(normal[2]) / max(float(np.linalg.norm(normal)), 1e-9) > LEVEL_NZ
-        if level:
-            uv[on_wall, :, 0] = (pieces[on_wall][:, :, 0] - ox) / size
-            uv[on_wall, :, 1] = (pieces[on_wall][:, :, 1] - oy) / size
+        recessed = []
+        if found is None:
+            pieces, inside = mine, np.full(len(mine), -1, dtype=np.int32)
         else:
-            uv[on_wall, :, 0] = (s.reshape(-1, 3)[on_wall] - origin_s) / size
-            uv[on_wall, :, 1] = (pieces[on_wall][:, :, 2] - ground[building]) / size
-        piece_area = 0.5 * np.linalg.norm(
-            np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0]), axis=1)
-        area[wall.name] = area.get(wall.name, 0.0) + float(piece_area[on_wall].sum())
-        if (~on_wall).any():
-            area["openings"] = area.get("openings", 0.0) + float(piece_area[~on_wall].sum())
-        out_tris.append(pieces)
-        out_owner.append(np.full(len(pieces), building, dtype=np.int32))
-        out_mat.append(np.where(on_wall, slot[wall], -1).astype(np.int16))
-        out_uv.append(uv)
-        out_cell.append(cell)
-        out_id.append(which)
-    material = np.concatenate(out_mat)
+            import shapely
+
+            out_n = np.array([face.normal[0], face.normal[1]], dtype=np.float64)
+            inward2 = -out_n
+            inward = np.array([inward2[0], inward2[1], 0.0])
+            shapes = outline(mine, tangent)
+            wanted = []
+            for o in layout.openings:
+                planned = shapely.box(s0 + o.x0, o.z0, s0 + o.x1, o.z1)
+                if shapely.area(shapely.intersection(shapes[0], planned)) < 0.05 * shapely.area(planned):
+                    continue  # a storey this part of the wall does not reach
+                rect = within(shapes, mine, tangent, out_n, (s0 + o.x0, s0 + o.x1, o.z0, o.z1),
+                              at_foot=o.kind in AT_FOOT and o.z0 <= layout.ground_z + 0.05)
+                if rect is None:
+                    dropped[o.kind] = dropped.get(o.kind, 0) + 1
+                else:
+                    wanted.append((o, rect))
+            # Cut along the openings that fit; one whose cells still do not
+            # fill it (a crack in the wall) is left out and the wall cut again.
+            while True:
+                pieces, inside = cut_openings(mine, tangent, [r for _o, r in wanted])
+                bad = [k for k, (_o, r) in enumerate(wanted)
+                       if not (inside == k).any() or not fit(pieces[inside == k], tangent, out_n, r)
+                       or not _on_rim(rim(pieces[inside == k]), tangent, r)]
+                if not bad:
+                    break
+                for k in bad:
+                    dropped[wanted[k][0].kind] = dropped.get(wanted[k][0].kind, 0) + 1
+                wanted = [w for k, w in enumerate(wanted) if k not in bad]
+            built[key] = 0
+            recessed = [(k, o, pieces[inside == k], r) for k, (o, r) in enumerate(wanted)]
+        on_wall = inside < 0
+        wall_pieces = pieces[on_wall]
+        if len(wall_pieces):
+            if level:
+                uv = np.stack([wall_pieces[:, :, 0] - ox, wall_pieces[:, :, 1] - oy], axis=-1) / size
+            else:
+                uv = _metre_uv(wall_pieces, tangent, tangent, (ox, oy), ground[building], size)
+            emit(wall_pieces, building, wall_slot, uv)
+        for k, o, cells, rect in recessed:
+            depth = reveal_depth(o.kind, era)
+            panel, reveal = set_back(cells, inward, depth)
+            ident = len(openings)
+            offset = float(np.mean(cells.reshape(-1, 3)[:, :2] @ out_n))
+            a, b, z0, z1 = rect
+            openings.append(Recess(
+                key=key, opening=o, face=face, layout=layout, era=era, building=building, depth=depth,
+                origin=np.array([*(tangent * a + out_n * offset), z0]),
+                along=np.array([tangent[0], tangent[1], 0.0]), inward=inward,
+                width=b - a, height=z1 - z0,
+            ))
+            built[key] += 1
+            rn = np.cross(reveal[:, 1] - reveal[:, 0], reveal[:, 2] - reveal[:, 0])
+            side = np.abs(rn[:, 2]) <= LEVEL_NZ * np.maximum(np.linalg.norm(rn, axis=1), 1e-12)
+            emit(reveal, building, wall_slot,
+                 _metre_uv(reveal, tangent, inward2, (ox, oy), ground[building], size, side),
+                 role=ROLE_REVEAL, ident=ident)
+            own = panel_material(o, layout, wall)
+            if own is not None:
+                own_size = max(float(table_row(own.row).size_m), 0.1)
+                emit(panel, building, slot_of(own),
+                     _metre_uv(panel, tangent, inward2, (ox, oy), ground[building], own_size),
+                     role=ROLE_PANEL, ident=ident)
+                continue
+            c = atlas.cell_for(o, layout, era)
+            u0, v0, u1, v1 = atlas.cell_uv(c)
+            ps = panel[:, :, :2] @ tangent
+            uv = np.stack([u0 + (ps - a) / max(b - a, 1e-6) * (u1 - u0),
+                           v0 + (panel[:, :, 2] - z0) / max(z1 - z0, 1e-6) * (v1 - v0)], axis=-1)
+            emit(panel, building, -1, uv, cell=c, role=ROLE_PANEL, ident=ident)
+    material = np.concatenate(out["mat"])
     material[material < 0] = len(materials)
     return WallMesh(
-        tris=np.concatenate(out_tris), building=np.concatenate(out_owner), material=material,
-        uv=np.concatenate(out_uv).astype(np.float32), materials=materials,
-        opening=np.concatenate(out_cell), area_m2=area,
-        opening_id=np.concatenate(out_id), openings=openings,
+        tris=np.concatenate(out["tris"]), building=np.concatenate(out["owner"]), material=material,
+        uv=np.concatenate(out["uv"]).astype(np.float32), materials=materials,
+        opening=np.concatenate(out["cell"]), area_m2=area, role=np.concatenate(out["role"]),
+        opening_id=np.concatenate(out["id"]), openings=openings, built=built, dropped=dropped,
     )
 
 
 __all__ = [
-    "WallMesh", "WallPlan", "building_colours", "building_storeys", "cut_openings",
-    "cut_walls", "era_colour", "plan_walls",
+    "ROLE_PANEL", "ROLE_REVEAL", "ROLE_WALL", "WallMesh", "WallPlan", "blind_openings",
+    "building_colours", "building_storeys", "cut_openings", "cut_walls", "era_colour",
+    "ground_in_front", "is_house", "panel_material", "plan_walls", "street_sides",
 ]
