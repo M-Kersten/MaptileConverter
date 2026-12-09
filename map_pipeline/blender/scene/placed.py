@@ -7,11 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import bpy
 import numpy as np
 
 from scene.common import _weld_corners, build_mesh_object, log
-from scene.materials import make_plain_material
+from scene.materials import table_material
 
 
 def build_signs(scene: dict, work_dir: Path, material):
@@ -110,33 +109,39 @@ def build_traffic(scene: dict, work_dir: Path, material, cutout_material=None) -
     return objects
 
 
+# By npz key, the object each becomes and its material. The solar panels
+# (src/solar.py) are dark glass on galvanised posts.
 LANDMARK_OBJECTS = {
-    # npz key: object name, plain material
-    "sails": ("WindmillSails", ("Wieken", (0.12, 0.09, 0.07), 0.8)),
-    "turbines": ("WindTurbines", ("Windturbine", (0.86, 0.87, 0.88), 0.4)),
-    # Solar panels (src/solar.py): dark glass, and galvanised posts.
-    "solar_panels": ("SolarPanels", ("Zonnepaneel", (0.025, 0.035, 0.07), 0.15)),
-    "solar_posts": ("SolarPosts", ("Zonnepaneelpaal", (0.55, 0.57, 0.58), 0.5)),
+    "sails": "WindmillSails", "turbines": "WindTurbines",
+    "solar_panels": "SolarPanels", "solar_posts": "SolarPosts",
+}
+LANDMARK_MATERIALS = {
+    "sails": "Wieken", "turbines": "Windturbine",
+    "solar_panels": "Zonnepaneel", "solar_posts": "Zonnepaneelpaal",
 }
 
 
-def build_landmarks(scene: dict, work_dir: Path, objects_by_key: dict | None = None) -> list:
+def build_landmarks(
+    scene: dict, work_dir: Path, parts: dict | None = None, materials: dict | None = None
+) -> list:
     """Windmill sails and wind turbines, built in RD by `src/landmarks.py`;
-    with `objects_by_key`, the other meshes the same file carries."""
+    with `parts` and their `materials`, the other meshes the same file
+    carries."""
     landmark_file = scene.get("landmarks", {}).get("file")
     if not landmark_file or not (work_dir / landmark_file).is_file():
         return []
     data = np.load(work_dir / landmark_file)
     origin_x, origin_y = scene["origin_rd"]
     shift = np.array([origin_x, origin_y, float(scene["ground_z_offset_nap"])])
+    parts, materials = parts or LANDMARK_OBJECTS, materials or LANDMARK_MATERIALS
     objects = []
-    for key, (name, plain) in (objects_by_key or LANDMARK_OBJECTS).items():
+    for key, name in parts.items():
         if key not in data.files or not len(data[key]):
             continue
         triangles = np.asarray(data[key], dtype=np.float64) - shift
         corners, indices = _weld_corners(triangles.reshape(-1, 3))
         n_triangles = len(triangles)
-        material = bpy.data.materials.get(plain[0]) or make_plain_material(*plain)
+        material = table_material(materials[key])
         objects.append(build_mesh_object(
             name, corners, indices, np.arange(0, n_triangles * 3, 3),
             np.full(n_triangles, 3), _box_uvs(triangles, 4.0),

@@ -124,7 +124,7 @@ POST_ABOVE_M = 2.5
 class HarbourSet:
     tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))  # RD + NAP
     tri_kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))
-    # Per triangle, which of `harbour_kit.PAINTS` it is painted, or -1 for
+    # Per triangle, which of `harbour_kit.PAINT_MATERIALS` it is painted, or -1 for
     # the material of its kind.
     tri_paint: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))
     counts: dict = field(default_factory=dict)
@@ -154,9 +154,7 @@ class HarbourSet:
             tris=self.tris.astype(np.float64),
             tri_kind=self.tri_kind.astype(np.int8),
             tri_paint=self.tri_paint.astype(np.int8),
-            paint_names=np.array(kit.PAINT_NAMES, dtype=str),
-            paint_rgb=np.array([kit.PAINTS[n][0] for n in kit.PAINT_NAMES], dtype=np.float64),
-            paint_rough=np.array([kit.PAINTS[n][1] for n in kit.PAINT_NAMES], dtype=np.float64),
+            paint_names=np.array(kit.PAINT_MATERIALS, dtype=str),
             kind_names=np.array([KIND_NAMES[k] for k in sorted(KIND_NAMES)], dtype=str),
         )
         return path
@@ -539,7 +537,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
                     np.r_[crane.tip, ground + crane.tip_m],
                 )
             for tris, paint in parts:
-                chunks.append((tris, CRANE, kit.PAINT_NAMES.index(paint)))
+                chunks.append((tris, CRANE, kit.PAINT_MATERIALS.index(paint)))
             plan = np.concatenate([tris.reshape(-1, 3)[:, :2] for tris, _ in parts])
             result.crane_footprints.append(
                 shapely.MultiPoint(plan).convex_hull.buffer(CRANE_CLEAR_M)
@@ -578,7 +576,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
             return
         centres = np.array([s.centre for s in stacks])
         grounds = np.asarray(surface_at(centres[:, 0], centres[:, 1]), dtype=np.float64)
-        colours = [kit.PAINT_NAMES.index(n) for n in kit.CONTAINER_PAINTS]
+        colours = [kit.PAINT_MATERIALS.index(n) for n in kit.CONTAINER_MATERIALS]
         built = 0
         tiers = []
         by_paint: dict[int, list] = {}

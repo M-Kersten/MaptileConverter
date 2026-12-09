@@ -136,14 +136,14 @@ def _stubbed_process(record):
         "build_mesh_object": stub,
         "make_material": lambda *a, **k: "M",
         "make_textured_material": lambda *a, **k: "M",
-        "make_plain_material": lambda *a, **k: "M",
+        "table_material": lambda *a, **k: "M",
     }
     # Pull in every helper and table the builders lean on, module by module.
     for node in ast.parse(_scene_source()).body:
         if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)):
             continue
         # Stubbed above, and the real ones need bpy.
-        if getattr(node, "name", None) in ("build_mesh_object", "make_plain_material"):
+        if getattr(node, "name", None) in ("build_mesh_object", "table_material"):
             continue
         try:
             exec(compile(ast.Module([node], []), "blender/scene", "exec"), namespace)  # noqa: S102 - our own source

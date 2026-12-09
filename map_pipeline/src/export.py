@@ -421,8 +421,8 @@ def write_scene_description(
                 export_cfg.get("collision_tree_crowns", True)
             ),
         },
-        # The furniture's physical materials: texture sets, surfaces and
-        # which atlas patch becomes which (src/kit_materials.py).
+        # The furniture's physical materials: texture sets by texture, and
+        # where each atlas patch is (src/kit_materials.py).
         # Empty keeps the flat atlases.
         "kit": dict(kit or {}),
     }

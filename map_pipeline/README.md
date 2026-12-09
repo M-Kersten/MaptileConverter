@@ -699,7 +699,9 @@ src/imagery.py     PDOK WMS/WMTS -> aerial.png + georeference
 src/roofs.py       the roofs at a finer resolution: rectangles, packing, roofs_00.png
 src/facade.py      generated facade, tree and furniture textures
 src/facade_uv.py   fitting whole window bays across each wall face
-src/textures.py    photographed CC0 wall surfaces, fetched once and cached
+src/materials.py   the material table: every material by name, its look and its texture
+src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's Lit shader takes
+src/textures.py    the photographed walls under the painted era tiles
 src/sources.py     the registry of datasets a model can be built from
 src/bgt.py         shared BGT client: paging, version filter, rasterising
 src/trees.py       BGT tree points, heights from AHN DSM minus DTM
@@ -1124,8 +1126,8 @@ How it is built (`src/layered.py`):
   round the Ganzenmarkt one 0.6 m wide ended in a 7° tip, off which the kerb
   flew 4.5 m. Wherever the walkway's faces meet in less than 20° all told,
   the faces at that tip go to the ground beside them.
-* **Photographed paving** (`src/paving.py`). Each material wears a Poly Haven
-  photograph (CC0) at the size it covers: brick in a herringbone for
+* **Photographed paving** (`src/paving.py`). Each material wears the Poly Haven
+  photograph (CC0) its row in `src/materials.py` names, at the size it covers: brick in a herringbone for
   `Bakstenen`, setts for `Sierbestrating`, 30 cm tiles for `Tegels` and
   `Beton_Geel`, pavers in half bond, asphalt, red asphalt, gravel, lawn,
   with its normal map, on UVs in metres over the photograph's size so a brick
@@ -3382,7 +3384,9 @@ noise, and at street level value noise reads as noise rather than as brick. One
 CC0 texture per style — from [Poly Haven](https://polyhaven.com) — is downloaded
 once, cached under `work/_textures/`, tiled to the real size the asset publishes
 so the bricks come out at 210 mm rather than at whatever fills the tile, and
-tinted towards the style's colour so the era palette survives. The windows,
+tinted towards the style's colour so the era palette survives. Which wall
+material each style paints over is `STYLE_MATERIALS`, rows of the material
+table. The windows,
 frames, sills and storey bands are still drawn on top, because those are the
 parts a photograph of a blank wall cannot supply. CC0 means no attribution
 obligation travels into whatever the model ends up in. A run with no network
@@ -3409,25 +3413,26 @@ A galvanised lamp post and a wooden bench differed in colour and nothing
 else, and what tells steel from wood on screen is mostly how rough a surface
 is, whether it is metal, and the relief a normal map gives it.
 
-So the patch a face points at now picks a **surface**, and the face gets that
-surface's material (`M_kit_metal`, `M_kit_wood`, `M_kit_red` ...) and UVs boxed out of its own position in metres, so a texture is sampled
+So the patch a face points at now picks its row of the material table,
+`src/materials.py`, and the face gets that material (`M_kit_metal`,
+`M_kit_wood`, `M_kit_red` ...) and UVs boxed out of its own position in metres, so a texture is sampled
 at its real size: a 3.6 m bench on a 1.8 m plank photo shows two lengths of
 plank. The builders do not know: anything drawn with the atlases is converted
 after it is built (`apply_kit_materials` in `blender/scene/materials.py`).
 
-| Surface | Texture set | Poly Haven asset |
-| --- | --- | --- |
-| metal, bronze | steel | `blue_metal_plate` |
-| paint, red, white, black, green, blue, yellow, grey, orange | paint | `green_metal_rust` |
-| wood | wood | `weathered_brown_planks` |
-| brick | brick | `brick_wall_10` |
-| concrete | concrete | `brushed_concrete` |
-| stone | stone | `granite_tile` |
-| canvas | linen | `rough_linen` |
-| rattan | weave | `hessian_230` |
-| terracotta | clay | `clay_plaster` |
-| hedge | leaf | drawn |
-| glass, water | none | smooth, no texture |
+| Surface | Poly Haven asset |
+| --- | --- |
+| metal, bronze | `blue_metal_plate` |
+| paint, red, white, black, green, blue, yellow, grey, orange | `green_metal_rust` |
+| wood | `weathered_brown_planks` |
+| brick | `brick_wall_10` |
+| concrete | `brushed_concrete` |
+| stone | `granite_tile` |
+| canvas | `rough_linen` |
+| rattan | `hessian_230` |
+| terracotta | `clay_plaster` |
+| hedge | drawn (`drawn:leaf`) |
+| glass, water | none: smooth, no texture |
 
 **Surfaces that differ only in colour share one set.** The paint photograph
 is reduced to a light grey grain and the colour goes on the material, so nine
@@ -3435,9 +3440,9 @@ paint colours cost one download and one set of maps. Wood, brick and stone
 keep the photograph's own colour, which is half of what makes them read as
 what they are.
 
-Each set is a colour map, a `*_normal.png` (OpenGL convention, as Unity's) and
-a `*_ms.png` laid out as URP's Lit shader reads it: metal in R, smoothness in
-A. Poly Haven publishes AO, roughness and metal packed in one `arm` file,
+Each set is `kit_<asset>.png`, a `*_normal.png` (OpenGL convention, as
+Unity's) and a `*_ms.png` laid out as URP's Lit shader reads it: metal in R,
+smoothness in A, made by `src/polyhaven.py`. Poly Haven publishes AO, roughness and metal packed in one `arm` file,
 which is one download for both. Assets were picked by looking at them: the
 obvious `metal_plate_02` has panel seams every half metre, which on a bollard
 look like a fault.
@@ -3454,7 +3459,8 @@ and smoothness where there is no map, and whether it is clipped and
 two-sided. The FBX carries a colour map, a normal map and a diffuse colour and
 loses the rest, so the Unity importer reads this file and applies it (see
 [Importing into Unity](#importing-into-unity)). Materials made without a
-description of their own are read off their node trees.
+description of their own are read off their node trees, the kerb's too, which
+the curb generator puts on in geometry nodes.
 
 ## Collision shapes
 

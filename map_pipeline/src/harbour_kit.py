@@ -4,7 +4,7 @@ Plain geometry, each part a few boxes and beams: stand-ins with the right
 size in the right place, cheap enough to stand by the hundred, for the
 modellers to replace where a place deserves better. Every function returns
 triangles in RD and NAP; the cranes return a list of ``(triangles, paint)``,
-`paint` a name out of `PAINTS`, because a crane is more than one colour.
+`paint` a name out of `PAINT_MATERIALS`, because a crane is more than one colour.
 
 `harbour` decides where they stand and how large they are.
 """
@@ -13,29 +13,16 @@ from __future__ import annotations
 
 import numpy as np
 
-# The harbour's paints: name -> (rgb, roughness). A container and a crane
-# take one each; the rest of a kind keeps the kind's own material.
-PAINTS = {
-    "Container_Rood": ((0.42, 0.06, 0.04), 0.6),
-    "Container_Blauw": ((0.04, 0.12, 0.3), 0.6),
-    "Container_Groen": ((0.05, 0.22, 0.12), 0.6),
-    "Container_Oranje": ((0.65, 0.2, 0.03), 0.6),
-    "Container_Grijs": ((0.35, 0.36, 0.37), 0.6),
-    "Container_Wit": ((0.75, 0.75, 0.72), 0.6),
-    "Container_Geel": ((0.7, 0.5, 0.05), 0.6),
-    "Container_Bruin": ((0.2, 0.08, 0.05), 0.6),
-    "Kraan_Blauw": ((0.03, 0.1, 0.32), 0.5),
-    "Kraan_Oranje": ((0.75, 0.22, 0.03), 0.5),
-    "Kraan_Groen": ((0.06, 0.28, 0.14), 0.5),
-    "Kraan_Geel": ((0.8, 0.58, 0.04), 0.5),
-    "Kraan_Rood": ((0.5, 0.05, 0.04), 0.5),
-    "Kraan_Huis": ((0.72, 0.73, 0.74), 0.5),
-    "Kraan_Kabel": ((0.05, 0.05, 0.06), 0.5),
-}
-PAINT_NAMES = list(PAINTS)
-CONTAINER_PAINTS = [n for n in PAINT_NAMES if n.startswith("Container_")]
-CRANE_PAINTS = ["Kraan_Blauw", "Kraan_Oranje", "Kraan_Groen", "Kraan_Geel", "Kraan_Rood"]
-# How often each container colour turns up, in the order of CONTAINER_PAINTS.
+# The harbour's paints, rows of the material table (`src/materials.py`). A
+# container and a crane take one each; the rest of a kind keeps the kind's own
+# material.
+CONTAINER_MATERIALS = (
+    "Container_Rood", "Container_Blauw", "Container_Groen", "Container_Oranje",
+    "Container_Grijs", "Container_Wit", "Container_Geel", "Container_Bruin",
+)
+CRANE_MATERIALS = ("Kraan_Blauw", "Kraan_Oranje", "Kraan_Groen", "Kraan_Geel", "Kraan_Rood")
+PAINT_MATERIALS = CONTAINER_MATERIALS + CRANE_MATERIALS + ("Kraan_Huis", "Kraan_Kabel")
+# How often each container colour turns up, in the order of CONTAINER_MATERIALS.
 CONTAINER_WEIGHTS = np.array([5, 5, 2, 3, 3, 2, 1, 4], dtype=np.float64)
 
 # An ISO container: 8 ft wide, 8 ft 6 in high, 20 or 40 ft long.
@@ -191,7 +178,7 @@ def gantry_crane(centre, along, gauge: float, ground: float, height: float,
     centre = np.asarray(centre, dtype=np.float64)[:2]
     along = np.asarray(along, dtype=np.float64)[:2]
     across = np.array([-along[1], along[0]])
-    paint = CRANE_PAINTS[pick(centre[0], centre[1], len(CRANE_PAINTS))]
+    paint = CRANE_MATERIALS[pick(centre[0], centre[1], len(CRANE_MATERIALS))]
     wheelbase = float(np.clip(gauge * 0.45, 5.0, 14.0))
     depth = float(np.clip((height - ground) * 0.08, 1.0, 2.5))
     girder_top = height - 2.0
@@ -219,7 +206,7 @@ def jib_crane(centre, along, gauge: float, ground: float, height: float, tip) ->
     along = np.asarray(along, dtype=np.float64)[:2]
     across = np.array([-along[1], along[0]])
     tip = np.asarray(tip, dtype=np.float64)
-    paint = CRANE_PAINTS[pick(centre[0], centre[1], len(CRANE_PAINTS))]
+    paint = CRANE_MATERIALS[pick(centre[0], centre[1], len(CRANE_MATERIALS))]
     rise = height - ground
     wheelbase = float(np.clip(gauge, 5.0, 10.0))
     portal = ground + float(np.clip(0.25 * rise, 4.5, 10.0))
@@ -266,7 +253,7 @@ def quay_crane(centre, along, water, gauge: float, ground: float, height: float,
     centre = np.asarray(centre, dtype=np.float64)[:2]
     along = np.asarray(along, dtype=np.float64)[:2]
     water = np.asarray(water, dtype=np.float64)[:2]
-    paint = CRANE_PAINTS[pick(centre[0], centre[1], len(CRANE_PAINTS))]
+    paint = CRANE_MATERIALS[pick(centre[0], centre[1], len(CRANE_MATERIALS))]
     wheelbase = float(np.clip(gauge * 0.6, 14.0, 20.0))
     leg = 1.3
     girder = 2.2
@@ -315,7 +302,8 @@ def quay_crane(centre, along, water, gauge: float, ground: float, height: float,
 
 __all__ = [
     "BOLLARD_HEIGHT_M", "CONTAINER_20_M", "CONTAINER_40_M", "CONTAINER_HEIGHT_M",
-    "CONTAINER_PAINTS", "CONTAINER_WEIGHTS", "CONTAINER_WIDTH_M", "PAINTS", "PAINT_NAMES",
+    "CONTAINER_MATERIALS", "CONTAINER_WEIGHTS", "CONTAINER_WIDTH_M", "CRANE_MATERIALS",
+    "PAINT_MATERIALS",
     "beam", "bollard", "box", "container", "gantry_crane", "jib_crane", "ladder", "pick",
     "prism", "quay_crane", "rail",
 ]

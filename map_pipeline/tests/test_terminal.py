@@ -321,7 +321,6 @@ class TestTerminal(unittest.TestCase):
         self.assertTrue((built.tri_paint[painted] >= 0).all())
         self.assertTrue((built.tri_paint[~painted] == -1).all())
         names = [str(n) for n in saved["paint_names"]]
-        self.assertEqual(saved["paint_rgb"].shape, (len(names), 3))
         used = {names[i] for i in np.unique(built.tri_paint[built.tri_kind == CONTAINER])}
         self.assertTrue(all(name.startswith("Container_") for name in used))
         # More than one colour in sixteen containers.

@@ -79,9 +79,10 @@ ROAD_FUNCTIONS: tuple[tuple[str, int], ...] = (
     ("inrit", CLASS_ROAD),
 )
 
-# Materials that make a carriageway brick rather than asphalt. Only these two
-# classes change with the material; a cycle path is red whatever it is made of.
-BRICK_MATERIALS = ("klinker", "sierbestrating", "betonstraatstenen", "tegels")
+# The BGT's words for a carriageway in brick rather than asphalt. Only these
+# two classes change with the material; a cycle path is red whatever it is
+# made of.
+BRICK_WORDS = ("klinker", "sierbestrating", "betonstraatstenen", "tegels")
 
 
 # Broad surfaces first, the things that sit on top of them last. A parking bay
@@ -115,7 +116,7 @@ def road_class(functie: str, material: str) -> int:
     # A brick carriageway is the default residential street here, not an
     # exception, so it is worth telling apart from asphalt.
     if code in (CLASS_ROAD, CLASS_PARKING) and any(
-        token in material for token in BRICK_MATERIALS
+        token in material for token in BRICK_WORDS
     ):
         return CLASS_ROAD_BRICK
     return code

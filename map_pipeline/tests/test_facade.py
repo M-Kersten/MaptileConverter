@@ -277,13 +277,13 @@ class TestFacadeLooks(unittest.TestCase):
         photograph and fell back to drawn brick -- so one house in three had
         real grain and its neighbours did not."""
         from src.facade import GROUND_STYLES, wall_styles
-        from src.textures import DRAWN_STYLES, WALL_TEXTURES
+        from src.textures import DRAWN_STYLES, STYLE_MATERIALS
 
         for style in list(wall_styles(5, 4)) + list(GROUND_STYLES):
             if style.family in DRAWN_STYLES:
                 continue  # planks and glass are drawn, not photographed
             self.assertIn(
-                style.family, WALL_TEXTURES,
+                style.family, STYLE_MATERIALS,
                 f"{style.name} resolves to {style.family!r}, which has no "
                 f"photographed wall",
             )
@@ -295,18 +295,20 @@ class TestFacadeLooks(unittest.TestCase):
         import tempfile
 
         from src.facade import STYLES, looks_for_style
-        from src.textures import WALL_TEXTURES, TextureUnavailable, wall_base
+        from src.materials import material
+        from src.polyhaven import TextureUnavailable
+        from src.textures import STYLE_MATERIALS, wall_base
 
         reached = []
 
-        def fake_fetch(slug, work_dir, *, timeout_s=60.0):
+        def fake_photograph(slug, work_dir, *, timeout_s=60.0):
             reached.append(slug)
             raise TextureUnavailable("stopped before the network")
 
         import src.textures as textures_module
 
-        real = textures_module.fetch_texture
-        textures_module.fetch_texture = fake_fetch
+        real = textures_module.photograph
+        textures_module.photograph = fake_photograph
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 for look in looks_for_style(STYLES[0], 4):
@@ -319,12 +321,12 @@ class TestFacadeLooks(unittest.TestCase):
                     # It got as far as asking for the era's photograph, rather
                     # than giving up because "historic_1" is not in the map.
                     self.assertEqual(
-                        reached, [WALL_TEXTURES["historic"]],
+                        reached, [material(STYLE_MATERIALS["historic"]).texture],
                         f"{look.name} asked for {reached} instead of its "
                         f"era's brick",
                     )
         finally:
-            textures_module.fetch_texture = real
+            textures_module.photograph = real
 
     def test_a_look_borrows_its_era_brick(self):
         from src.facade import STYLES, looks_for_style

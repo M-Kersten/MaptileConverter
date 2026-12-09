@@ -1,6 +1,7 @@
-"""Materials: the node materials the builders draw with, and the physical
-materials the furniture atlas becomes, with the list beside the FBX that
-Unity reads them from.
+"""Materials: the node materials the builders draw with, the rows of the
+material table (`src/materials.py`) as materials, and the physical materials
+the furniture atlas becomes, with the list beside the FBX that Unity reads
+them from.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import bpy
 import numpy as np
 
 from scene.common import log
+from src.materials import linear_to_srgb, material as table_row, srgb8, srgb_to_linear
 
 
 def new_node_material(name: str):
@@ -118,21 +120,25 @@ def make_cutout_material(name: str, image_path: Path, roughness: float):
     return material
 
 
-def srgb_to_linear(value: float) -> float:
-    """One sRGB channel, 0 to 1, as the linear value Blender's colours take."""
-    value = float(value)
-    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+def table_material(name: str):
+    """The material of a row of the material table, in its flat look, made once.
 
-
-def make_plain_material(name: str, colour, roughness: float):
-    """An untextured Principled BSDF: a kerb is grey concrete, not photo."""
+    An untextured Principled BSDF: a kerb is grey concrete, not photo. A
+    material of that name made already -- the ground's photographed paving,
+    which a tunnel's road and a platform share -- is that one. A name that is
+    not a row is an error.
+    """
+    existing = bpy.data.materials.get(name)
+    if existing is not None:
+        return existing
+    row = table_row(name)
     material = new_node_material(name)
     bsdf = material.node_tree.nodes.get("Principled BSDF")
     if bsdf is not None:
-        bsdf.inputs["Base Color"].default_value = (*colour, 1.0)
+        bsdf.inputs["Base Color"].default_value = (*row.rgb, 1.0)
         if "Roughness" in bsdf.inputs:
-            bsdf.inputs["Roughness"].default_value = roughness
-    material.diffuse_color = (*colour, 1.0)
+            bsdf.inputs["Roughness"].default_value = row.roughness
+    material.diffuse_color = (*row.rgb, 1.0)
     return material
 
 
@@ -148,15 +154,6 @@ MATERIALS_FILE = "materials.json"
 # by the other helpers are described from their node trees instead, in
 # `_describe_material`.
 MATERIAL_SPECS: dict[str, dict] = {}
-
-
-def _srgb_to_linear(value: float) -> float:
-    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-
-
-def _linear_to_srgb(value: float) -> float:
-    value = max(0.0, float(value))
-    return value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
 
 
 def _socket(node, identifier: str, outputs: bool = False):
@@ -204,7 +201,7 @@ def make_pbr_material(
         links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
 
     srgb = [max(0.0, min(1.0, float(c) / 255.0)) for c in colour_srgb]
-    tint = tuple(_srgb_to_linear(c) for c in srgb)
+    tint = tuple(srgb_to_linear(c) for c in srgb)
     bsdf.inputs["Base Color"].default_value = (*tint, 1.0)
     bsdf.inputs["Metallic"].default_value = float(metallic)
     bsdf.inputs["Roughness"].default_value = 1.0 - float(smoothness)
@@ -275,46 +272,50 @@ def apply_kit_materials(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     along. Kit pieces are boxes and bars, so that is a face's own plane.
     """
     kit = scene.get("kit") or {}
-    surfaces = kit.get("surfaces") or {}
     sets = kit.get("sets") or {}
     atlases = {
         name: table
         for name, table in (kit.get("atlases") or {}).items()
         if table and bpy.data.materials.get(name) is not None
     }
-    if not surfaces or not atlases:
+    if not atlases:
         return {}
     prefix = str(kit.get("material_prefix") or "M_kit_")
 
+    def row_of(surface: str):
+        try:
+            return table_row(f"{prefix}{surface}")
+        except KeyError:
+            return None
+
+    rows = {surface: row_of(surface) for table in atlases.values() for surface in table}
+    surfaces = {surface: row for surface, row in rows.items() if row is not None}
     made: dict[str, object] = {}
 
     def material_for(surface: str):
         if surface not in made:
-            entry = surfaces[surface]
-            set_name = entry.get("set")
+            row = surfaces[surface]
             maps = None
-            if set_name in sets:
+            if row.texture in sets:
                 maps = {}
                 for key in ("colour", "normal", "mask"):
-                    file = sets[set_name][key]
+                    file = sets[row.texture][key]
                     source, target = work_dir / file, out_dir / file
                     if source.is_file() and source.resolve() != target.resolve():
                         shutil.copyfile(source, target)
                     maps[key] = target
                 if not all(path.is_file() for path in maps.values()):
                     maps = None
+            # A photograph keeps its own colour unless it is a neutral grain.
+            colour = srgb8(row.rgb) if row.texture is None or row.neutral else (255, 255, 255)
             made[surface] = make_pbr_material(
-                f"{prefix}{surface}",
-                entry["colour"],
-                float(entry["metallic"]),
-                float(entry["smoothness"]),
-                maps,
+                row.name, colour, float(row.metallic), float(row.smoothness), maps,
             )
         return made[surface]
 
     def tile_of(surface: str) -> float:
-        set_name = surfaces[surface].get("set")
-        return float(sets[set_name]["tile_m"]) if set_name in sets else 1.0
+        texture = surfaces[surface].texture
+        return float(sets[texture]["tile_m"]) if texture in sets else 1.0
 
     faces: dict[str, int] = {}
     done: set[str] = set()
@@ -379,7 +380,7 @@ def apply_kit_materials(scene: dict, work_dir: Path, out_dir: Path) -> dict:
                 these = polys[nearest == k]
                 surface = patch_names[int(k)]
                 if surface not in surfaces:
-                    # A patch with no surface keeps its flat atlas colour.
+                    # A patch with no row keeps its flat atlas colour.
                     new_index[these] = slot_of(slots[old])
                     continue
                 new_index[these] = slot_of(material_for(surface))
@@ -423,7 +424,7 @@ def _describe_material(material) -> dict:
     bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
     if bsdf is None:
         colour = list(material.diffuse_color)[:3]
-        return {"base_color": [round(_linear_to_srgb(c), 4) for c in colour],
+        return {"base_color": [round(linear_to_srgb(c), 4) for c in colour],
                 "metallic": 0.0, "smoothness": 0.2}
 
     def linked_image(socket):
@@ -442,7 +443,7 @@ def _describe_material(material) -> dict:
         spec["base_color"] = [1.0, 1.0, 1.0]
     else:
         colour = list(bsdf.inputs["Base Color"].default_value)[:3]
-        spec["base_color"] = [round(_linear_to_srgb(c), 4) for c in colour]
+        spec["base_color"] = [round(linear_to_srgb(c), 4) for c in colour]
     normal = linked_image(bsdf.inputs.get("Normal"))
     if normal is not None:
         spec["normal_map"] = Path(bpy.path.abspath(normal.image.filepath)).name or normal.image.name
@@ -460,7 +461,7 @@ def _describe_material(material) -> dict:
     if strength is not None and emission is not None and float(strength.default_value) > 0:
         rgb = list(emission.default_value)[:3]
         if max(rgb) > 0:
-            spec["emission"] = [round(_linear_to_srgb(c) * float(strength.default_value), 4) for c in rgb]
+            spec["emission"] = [round(linear_to_srgb(c) * float(strength.default_value), 4) for c in rgb]
     return spec
 
 
@@ -473,12 +474,16 @@ def write_material_list(out_dir: Path) -> Path:
     (TerreinLabMaterials.cs) reads this file and sets them.
     """
     used: dict[str, object] = {}
+    # Evaluated as well: the curb generator puts the kerb's material on the
+    # faces it builds, and no slot of the outline it builds them from has it.
+    depsgraph = bpy.context.evaluated_depsgraph_get()
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH":
             continue
-        for slot in obj.material_slots:
-            if slot.material is not None:
-                used[slot.material.name] = slot.material
+        for owner in (obj, obj.evaluated_get(depsgraph)):
+            for slot in owner.material_slots:
+                if slot.material is not None:
+                    used[slot.material.name] = slot.material.original
     entries = {}
     for name in sorted(used):
         entries[name] = dict(MATERIAL_SPECS.get(name) or _describe_material(used[name]))

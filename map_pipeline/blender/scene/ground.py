@@ -17,7 +17,8 @@ from scene.common import (
     log,
     planar_uv,
 )
-from scene.materials import make_plain_material, make_textured_material, srgb_to_linear
+from scene.materials import make_textured_material, srgb_to_linear, table_material
+from src.materials import material as table_row
 from scene.structures import _guardrail_summary
 
 
@@ -65,10 +66,6 @@ def build_water(scene: dict, work_dir: Path, material, name: str, file: str,
     bodies = len(data["water_levels"]) if "water_levels" in data.files else 0
     log(f"water: {bodies} bodies, {n_triangles} triangles")
     return obj
-
-
-# The water: a dark, slightly green harbour blue.
-WATER_RGB = (0.018, 0.045, 0.05)
 
 
 # How many of the lowest and the highest layer vertices the summary lists.
@@ -461,15 +458,13 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
     materials = {
         name: (
             make_textured_material(
-                name, paving[name]["colour_path"], float(paving[name]["roughness"]),
+                name, paving[name]["colour_path"], 1.0 - table_row(name).smoothness,
                 paving[name]["normal_path"],
             )
             if name in paving
-            else make_plain_material(name, tuple(rgb), float(rough))
+            else table_material(name)
         )
-        for name, rgb, rough in zip(
-            material_names, data["material_rgb"], data["material_roughness"]
-        )
+        for name in material_names
     }
     curb_rgb = cfg.get("curb_rgb")
     curb_name = str(cfg.get("curb_material") or "Beton")
@@ -625,9 +620,8 @@ def _layer_objects(
     made = []
     bbox_local = scene["aerial"]["bbox_local"]
     curb_settings = dict(cfg.get("curb") or {})
-    curb_material = materials.get(str(cfg.get("curb_material") or "Beton"))
-    if curb_material is None:
-        curb_material = make_plain_material(str(cfg.get("curb_material")), (0.8, 0.8, 0.8), 0.5)
+    curb_name = str(cfg.get("curb_material") or "Beton")
+    curb_material = materials.get(curb_name) or table_material(curb_name)
     walkway_name = str(cfg.get("walkway_material") or "")
     walkway_material = materials.get(walkway_name) if walkway_name else None
     for index, name in enumerate(names):
