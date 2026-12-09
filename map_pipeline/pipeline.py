@@ -136,7 +136,7 @@ from src.trees import (  # noqa: E402
 )
 from src.usage import UsageSet, fetch_usage  # noqa: E402
 from src.street_photos import StreetPhotoResult, build_street_photos  # noqa: E402
-from src.validate import (  # noqa: E402
+from src.checks import (  # noqa: E402
     check_photo_textures,
     check_street_photos,
     CheckReport,

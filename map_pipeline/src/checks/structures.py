@@ -1,0 +1,115 @@
+"""Checks on the bridges and tunnels."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .report import CheckReport
+
+
+def check_structures(report: CheckReport, structures, terrain) -> None:
+    """Bridges are above what they cross; tunnels are below it."""
+    from ..structures import (
+        KIND_DECK, KIND_PIER, KIND_TUNNEL_ROAD, KIND_TUNNEL_WALL,
+    )
+
+    if structures is None or not len(structures):
+        report.add(
+            "structures_present", True, "no bridges or tunnels here",
+            severity="warning",
+        )
+        return
+
+    report.add(
+        "structures_present",
+        True,
+        f"{structures.count_of(KIND_DECK)} decks, "
+        f"{structures.count_of(KIND_PIER)} piers, "
+        f"{structures.count_of(KIND_TUNNEL_ROAD)} tunnel parts",
+    )
+
+    measured = int(structures.counts.get("decks_measured_from_dsm", 0))
+    guessed = int(structures.counts.get("decks_without_a_reading", 0))
+    if measured or guessed:
+        report.add(
+            "deck_heights_measured",
+            guessed == 0,
+            f"{measured} decks took their height from the surface model, "
+            f"{guessed} fell back to the ordinal level",
+            severity="warning",
+        )
+
+    if not len(structures.tris):
+        return
+
+    decks = structures.tri_kind == KIND_DECK
+    # The top of each deck only: its underside sits a deck's depth lower and
+    # is meant to be in the ground where the ground rises to an abutment.
+    tris = structures.tris
+    normal_z = (
+        (tris[:, 1, 0] - tris[:, 0, 0]) * (tris[:, 2, 1] - tris[:, 0, 1])
+        - (tris[:, 1, 1] - tris[:, 0, 1]) * (tris[:, 2, 0] - tris[:, 0, 0])
+    )
+    decks &= normal_z > 1e-9
+    if decks.any():
+        z = structures.tris[decks][:, :, 2]
+        centre = structures.tris[decks].reshape(-1, 3)
+        ground = terrain.sample(centre[:, 0], centre[:, 1])
+        # The reason this exists: draping a deck on the terrain sank the
+        # Erasmusbrug into the Maas.
+        above = float((centre[:, 2] >= ground - 0.5).mean())
+        report.add(
+            "decks_above_the_ground_they_cross",
+            above > 0.98,
+            f"{100 * above:.1f}% of deck geometry sits at or above the terrain "
+            f"under it, spanning {z.min():.2f} to {z.max():.2f} m NAP",
+        )
+
+    tunnels = (structures.tri_kind == KIND_TUNNEL_ROAD)
+    if tunnels.any():
+        corners = structures.tris[tunnels].reshape(-1, 3)
+        ground = terrain.sample(corners[:, 0], corners[:, 1])
+        below = ground - corners[:, 2]
+        report.add(
+            "tunnel_runs_below_the_ground",
+            bool((below >= -0.5).all()),
+            f"tunnel road runs {below.min():.2f} to {below.max():.2f} m below "
+            f"the surface (a drawn profile, not a survey)",
+        )
+
+    plan = getattr(structures, "tunnels", None)
+    if plan is not None and len(plan):
+        mouths = [(t, p) for t in plan.tunnels for p in t.portals]
+        report.add(
+            "tunnel_mouths_read",
+            bool(mouths),
+            f"{len(plan)} tunnels, {len(mouths)} mouths read from the survey "
+            "(a tunnel cut by the edge of the area has none there)",
+            severity="warning",
+        )
+        if mouths:
+            # The reason this exists: the first tunnels started at ground
+            # level, eight metres above the measured ramp running into them.
+            worst = 0.0
+            for tunnel, portal in mouths:
+                z = tunnel.floor_at(portal.points[:, 0], portal.points[:, 1])
+                z = z[np.isfinite(z)]
+                if len(z):
+                    worst = max(worst, float(np.abs(z - portal.floor_nap).max()))
+            report.add(
+                "tunnel_floor_meets_its_mouths",
+                worst < 0.5,
+                f"the floor at every mouth is within {worst:.2f} m of the cutting "
+                "floor the survey read in front of it",
+            )
+
+    walls = structures.tri_kind == KIND_TUNNEL_WALL
+    if walls.any() and tunnels.any():
+        report.add(
+            "tunnel_walls_reach_the_road",
+            bool(
+                structures.tris[walls][:, :, 2].min()
+                <= structures.tris[tunnels][:, :, 2].min() + 0.5
+            ),
+            "tunnel walls run down to the road they enclose",
+        )
