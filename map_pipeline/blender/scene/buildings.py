@@ -18,11 +18,12 @@ from scene.export import place_texture
 from scene.materials import (
     aerial_material, make_pbr_material, make_textured_material, table_material,
 )
-from scene.structures import concrete_material
+from scene.structures import concrete_material, set_tile
 
 
-def concrete_uvs(triangles: np.ndarray, tile_m: float = 6.0) -> np.ndarray:
-    """Metre UVs for a tiling concrete, one pair per corner.
+def concrete_uvs(triangles: np.ndarray, tile_m: float) -> np.ndarray:
+    """Metre UVs for a tiling concrete, one pair per corner, over the metres
+    one repeat of its photograph covers (`tile_m`).
 
     A ceiling is mapped from above; a wall along itself and up, so the
     shuttering lines of the texture run level along it rather than smeared
@@ -204,7 +205,9 @@ def build_buildings(
     if n_roofs:
         uv_chunks.append(roof_uv)
     if n_passages:
-        uv_chunks.append(concrete_uvs(passages).reshape(-1, 3, 2))
+        # At the size of the photograph M_structure wears: a 6 m guess
+        # showed it 2.8 times too large.
+        uv_chunks.append(concrete_uvs(passages, set_tile(scene, "M_structure")).reshape(-1, 3, 2))
     if n_parts:
         uv_chunks.append(np.asarray(data["part_uv"], dtype=np.float64).reshape(-1, 3, 2))
     corner_uv = np.concatenate(uv_chunks, axis=0)
