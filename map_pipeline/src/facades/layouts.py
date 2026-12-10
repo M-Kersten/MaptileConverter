@@ -7,9 +7,10 @@ it is a tower. The rest have openings of their kind (Appendix B of the plan
 where the registers say nothing): a shed its roller doors and no windows, an
 office and a school their window bands on a 1.8 m module, a church its tall
 lancets, a tower a door, slits up its stair and its belfry openings near
-the top, a glasshouse glass, a car park its open decks. A mast, a chimney
-or a wind turbine (`buildings.is_slender`), a barn and a shed get none:
-their door, where they have one, is geometry (`src/doors.py`).
+the top, a glasshouse glass, a car park its open decks. A barn, a garden
+shed, a transformer house or a closed building gets its one door
+(`doors.DOORS`) in its entrance wall and no windows; a mast, a chimney or a
+wind turbine (`buildings.is_slender`) gets nothing.
 
 `tidy` keeps every layout buildable: no two openings overlap or touch, so
 each is a hole of its own with wall round it (`reveals`).
@@ -24,6 +25,7 @@ from ..buildings import (
     ARCH_OFFICE as OFFICE, ARCH_PARKING as PARKING, ARCH_RETAIL as RETAIL, ARCH_SCHOOL as SCHOOL,
     is_slender,
 )
+from ..doors import NO_DOOR_KINDS, closed_door
 from ..facade_layout import DOOR_H_M, DOOR_W_M, FacadeLayout, Opening, era_for, layout_from_data
 
 # A wall smaller than this holds no opening: narrower is a pier or the
@@ -42,8 +44,10 @@ GARAGE_W_M, GARAGE_H_M, GARAGE_BAY_M = 2.4, 2.1, 2.8
 BAND_H_M, BAND_MODULE_M, BAND_SILL_M = 1.6, 1.8, 0.9
 OFFICE_STOREY_M = 3.3
 BANDS_FROM_YEAR = 1960
-# A church: one lancet per bay of this width. A mosque: arched windows.
+# A church: one lancet per bay of this width, one on a narrower face it
+# fits, smaller ones on its low walls. A mosque: arched windows.
 CHURCH_BAY_M, LANCET_W_M = 6.0, 1.6
+LOW_LANCET_W_M, LOW_CHURCH_M = 1.0, 6.0
 MOSQUE_BAY_M, MOSQUE_W_M, MOSQUE_ROW_M = 4.0, 1.4, 7.0
 # A tower: taller than this many times the side of its footprint, with no
 # storeys to count. Its door, slits up the stair every few metres, and the
@@ -125,7 +129,9 @@ def kind_layout(archetype: int, *, face: int, width_m: float, z_min: float, z_ma
     if archetype in (CHURCH, MOSQUE):
         if archetype == CHURCH:
             bay, w, kind = CHURCH_BAY_M, LANCET_W_M, "lancet"
-            rows = [(g0 + 2.5, eave - 1.5)] if height > 6.0 else []
+            rows = [(g0 + 2.5, eave - 1.5)] if height > LOW_CHURCH_M else [(g0 + 1.0, eave - 0.6)]
+            if height <= LOW_CHURCH_M:
+                w = LOW_LANCET_W_M
         else:
             bay, w, kind = MOSQUE_BAY_M, MOSQUE_W_M, "arched"
             rows = []
@@ -133,7 +139,7 @@ def kind_layout(archetype: int, *, face: int, width_m: float, z_min: float, z_ma
             while z + 2.5 < eave - 0.8:
                 rows.append((z, min(z + 3.5, eave - 0.8)))
                 z += MOSQUE_ROW_M
-        n = int(width_m // bay)
+        n = max(int(width_m // bay), 1 if width_m >= w + 1.0 else 0)
         for a, b in (_centred(width_m, n, w) if n else []):
             for z0, z1 in rows:
                 if z1 - z0 >= 2.0:
@@ -168,7 +174,11 @@ def kind_layout(archetype: int, *, face: int, width_m: float, z_min: float, z_ma
         return out
     if archetype in STOREYED or archetype in (OFFICE, SCHOOL):
         return None
-    # Closed, technical, barns, sheds: no openings; a door is geometry.
+    # Closed, technical, barns, sheds: one door on the way in, no windows.
+    door = closed_door(archetype, width_m, height) if entrance and at_ground else None
+    if door is not None:
+        c, (w, h) = width_m / 2.0, door
+        out.openings.append(Opening("door", c - w / 2, c + w / 2, g0, g0 + h))
     return out
 
 
@@ -292,6 +302,7 @@ def face_layout(face_index: int, face, building, *, archetype: int, entrance: bo
                       eave, "slender: no openings")
     if archetype == MONUMENTAL and not tower:
         archetype = HOUSE  # a monument with storeys is laid out by them
+    entrance = entrance and getattr(building, "kind", "") not in NO_DOOR_KINDS
     special = kind_layout(
         archetype, face=face_index, width_m=face.width_m, z_min=face.z_min, z_max=face.z_max,
         ground_z=ground, eave_z=eave, year=building.build_year,

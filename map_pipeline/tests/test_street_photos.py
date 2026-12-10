@@ -1232,8 +1232,7 @@ class ObservedStyleTests(unittest.TestCase):
 
     def test_a_measured_wall_wears_its_own_colour_and_openings(self) -> None:
         from src.facade_layout import FacadeLayout, Opening
-        from src.facades.openings import layout_atlas
-        from src.facades.walls import cut_walls, plan_walls
+        from src.facades.walls import ROLE_PANEL, cut_walls, plan_walls
         from src.photo_coverage import _SegmentIndex, mark_exposed
 
         buildings = BuildingSet(buildings=[box_building("a", 0, 0, 10, 8)])
@@ -1252,15 +1251,14 @@ class ObservedStyleTests(unittest.TestCase):
         self.assertEqual(own.tint, (208, 192, 152))
         # The walls the photos did not read take the colours of the one they did.
         self.assertEqual(plan.building_material[0], own)
-        mesh = cut_walls(buildings, plan, layout_atlas())
+        mesh = cut_walls(buildings, plan)
         normal = np.cross(mesh.tris[:, 1] - mesh.tris[:, 0], mesh.tris[:, 2] - mesh.tris[:, 0])
-        on_front = (mesh.opening >= 0) & (normal[:, 1] < 0)
+        on_front = (mesh.role == ROLE_PANEL) & (normal[:, 1] < 0)
         area = 0.5 * np.linalg.norm(normal, axis=1)
         # The front has the one window the photos measured, and nothing else.
         self.assertAlmostEqual(float(area[on_front].sum()), 1.2 * 1.6, places=6)
 
     def test_wall_u_runs_left_to_right_from_outside(self) -> None:
-        from src.facades.openings import layout_atlas
         from src.facades.walls import WallPlan, cut_walls
         from src.facades.materials import WallMaterial
 
@@ -1269,7 +1267,7 @@ class ObservedStyleTests(unittest.TestCase):
         house.wall_tris = house.wall_tris[:2]
         buildings = BuildingSet(buildings=[house])
         plan = WallPlan(building_material=[WallMaterial("Gevel_Baksteen_Rood", None)])
-        mesh = cut_walls(buildings, plan, layout_atlas())
+        mesh = cut_walls(buildings, plan)
         x = mesh.tris.reshape(-1, 3)[:, 0]
         u = mesh.uv.reshape(-1, 2)[:, 0]
         self.assertGreater(np.corrcoef(x, u)[0, 1], 0.99)

@@ -327,8 +327,6 @@ ATLASES: dict[str, str] = {
     "M_traffic_symbols": "road symbols are artwork, cut out",
     "M_rail": "ballast with the sleepers drawn in, and rail steel: 63,000 sleepers cost nothing",
     "M_tree": "stand-in crowns and trunks: Unity places the owner's trees",
-    "M_facade_openings": "what fills the openings, painted on the panel at the back of each: "
-                         "package B3 builds frames, glass and door leaves in front of it",
 }
 
 

@@ -20,9 +20,11 @@ import numpy as np
 from ..materials import material as table_row
 from .materials import PITCHED_DEG, lab, roof_row
 
-# A building's pitched roof smaller than this is a crease in a flat one, as
-# 3DBAG reconstructs it: it keeps the photo.
+# A building's pitched roof smaller than this and shallower than
+# `CREASE_DEG` is a crease in a flat one, as 3DBAG reconstructs it: it keeps
+# the photo. A steeper one is a small roof, a dormer's or a turret's.
 MIN_PITCHED_M2 = 8.0
+CREASE_DEG = 25.0
 # Samples per square metre of roof, and at most per building.
 SAMPLES_PER_M2 = 25.0
 MAX_SAMPLES = 4000
@@ -171,7 +173,7 @@ def plan_roofs(buildings, colours: list, *, origin=(0.0, 0.0)):
         uv = np.zeros((len(tris), 3, 2), dtype=np.float32)
         area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
         if float(area[on].sum()) < MIN_PITCHED_M2:
-            on[:] = False
+            on &= slopes_deg(tris) >= CREASE_DEG
         if on.any():
             slope = float(np.average(slopes_deg(tris[on]), weights=area[on]))
             colour = colours[index] if index < len(colours) else None
