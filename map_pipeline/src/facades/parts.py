@@ -467,7 +467,7 @@ def build_parts(buildings, plan, walls, faces, *, origin=(0.0, 0.0), ground_at=N
 
     boxes = Boxes()
     opening_parts(boxes, walls, plan, buildings, front_grounds(walls, ground_at))
-    edge_parts(boxes, buildings, faces, walls)
+    edge_parts(boxes, buildings, faces, walls, ground_at)
     # The commonest tints of a row kept, as for the walls.
     uses = np.bincount(np.asarray([row[8] for row in boxes.rows], dtype=np.int64),
                        minlength=len(boxes.materials)) if boxes.rows else []

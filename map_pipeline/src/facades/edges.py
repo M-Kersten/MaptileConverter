@@ -41,8 +41,12 @@ GUTTER_OUT_M, GUTTER_H_M, GUTTER_PAST_M = 0.14, 0.13, 0.05
 # A roof trim: out of the wall, back over the roof, down the wall, up over
 # the roof, past the edge's ends.
 TRIM_OUT_M, TRIM_IN_M, TRIM_DOWN_M, TRIM_UP_M, TRIM_PAST_M = 0.03, 0.05, 0.15, 0.05, 0.03
-# A plinth stands this far out of the wall and reaches this far into the ground.
-PLINTH_OUT_M, PLINTH_DOWN_M = 0.025, 0.1
+# A plinth stands this far out of the wall and reaches this far into the
+# ground; it stands its height over the ground in front, up to this much
+# over the wall's foot.
+PLINTH_OUT_M, PLINTH_DOWN_M, RAISED_MAX_M = 0.025, 0.1, 1.0
+# An opening this little over the plinth breaks it: its sill would meet it.
+SILL_ROOM_M = 0.15
 PLINTH_KINDS = frozenset({ARCH_HOUSE, ARCH_APARTMENT, ARCH_RETAIL, ARCH_OFFICE, ARCH_SCHOOL,
                           ARCH_MONUMENTAL, ARCH_CHURCH, ARCH_MOSQUE})
 # A roof edge counts as level within this rise, and as an edge from this length.
@@ -164,9 +168,11 @@ def _subtract(runs: list, cuts: list) -> list:
     return runs
 
 
-def plinth_parts(boxes: Boxes, building, index: int, face, recesses: list) -> None:
+def plinth_parts(boxes: Boxes, building, index: int, face, recesses: list, ground_at=None) -> None:
     """The plinth along one exposed wall's foot, broken where an opening or
-    a shop front comes down to it."""
+    a shop front comes down to it; its height over the ground in front of
+    it where `ground_at(x, y)` says that stands higher than the foot, as a
+    street does along a building's raised side, which buried it."""
     height = ERA_PARTS[era_for(building.build_year).name].plinth_m
     tris = np.asarray(face.triangles, dtype=np.float64).reshape(-1, 3, 3)
     start = np.asarray(face.start, dtype=np.float64)
@@ -184,12 +190,14 @@ def plinth_parts(boxes: Boxes, building, index: int, face, recesses: list) -> No
             joined[-1] = (joined[-1][0], max(joined[-1][1], b))
         elif b - a > 1e-3:
             joined.append((a, b))
+    if joined:
+        height += _raised(start, tangent, face, joined[0][0], joined[-1][1], ground_at)
     cuts, shop = [], []
     for r in recesses:
         x0 = float(np.dot(r.origin[:2] - start, tangent))
         if r.layout.ground == "shop" and r.kind in ("shop", "door"):
             shop += [x0, x0 + r.width]
-        elif float(r.origin[2]) < face.z_min + height + 0.05:
+        elif float(r.origin[2]) - SILL_ROOM_M < face.z_min + height:
             cuts.append((x0, x0 + r.width))
     if shop:
         cuts.append((min(shop) - PIER_END_M, max(shop) + PIER_END_M))
@@ -202,10 +210,26 @@ def plinth_parts(boxes: Boxes, building, index: int, face, recesses: list) -> No
                   WallMaterial(PLINTH_MATERIAL, None), "plinth", index, float(building.ground_z_nap))
 
 
-def edge_parts(boxes: Boxes, buildings, faces, walls) -> None:
+def _raised(start, tangent, face, a: float, b: float, ground_at) -> float:
+    """How far the ground in front of a wall between `a` and `b` along it
+    stands over its foot, at most `RAISED_MAX_M`; 0 where it is lower or
+    nothing says."""
+    if ground_at is None:
+        return 0.0
+    points = np.array([start + tangent * x + np.asarray(face.normal) * 0.3 for x in (a, 0.5 * (a + b), b)])
+    try:
+        z = np.asarray(ground_at(points[:, 0], points[:, 1]), dtype=np.float64)
+    except Exception:  # noqa: BLE001 - a sampler outside its grid
+        return 0.0
+    z = z[np.isfinite(z)]
+    return float(np.clip(z.max() - face.z_min, 0.0, RAISED_MAX_M)) if len(z) else 0.0
+
+
+def edge_parts(boxes: Boxes, buildings, faces, walls, ground_at=None) -> None:
     """Every building's gutters, roof trims and plinths, on `boxes`; `faces`
     are its walls (`photo_coverage.WallFace`, exposure marked), `walls` the
-    walls as cut, whose openings break the plinths."""
+    walls as cut, whose openings break the plinths; `ground_at(x, y)` the
+    ground in front of them."""
     by_building = defaultdict(list)
     for face in faces or ():
         by_building[face.building].append(face)
@@ -222,7 +246,7 @@ def edge_parts(boxes: Boxes, buildings, faces, walls) -> None:
             continue
         for face in mine:
             if face.exposed and face.z_min <= building.ground_z_nap + 0.3:
-                plinth_parts(boxes, building, index, face, recesses.get(tuple(face.key), []))
+                plinth_parts(boxes, building, index, face, recesses.get(tuple(face.key), []), ground_at)
 
 
 __all__ = ["GUTTER_MATERIAL", "PLINTH_KINDS", "PLINTH_MATERIAL", "TRIM_MATERIAL", "edge_parts",

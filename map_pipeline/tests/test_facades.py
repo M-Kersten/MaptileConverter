@@ -518,6 +518,15 @@ class TestParts(unittest.TestCase):
             s, e, z = self._local(door, plinth)
             near = (np.abs(e) < 0.03)
             self.assertFalse(((s > 0.01) & (s < door.width - 0.01) & near).any(), "a plinth across a door")
+        # Where the street in front stands higher than the wall's foot, the
+        # plinth stands its height over the street, and gives way to the
+        # windows its top would reach.
+        _b, walls, parts = self._built(ground_at=lambda x, y: np.full(len(x), 0.3))
+        plinth = parts.tris[parts.kind == PART_KINDS.index("plinth")]
+        self.assertAlmostEqual(float(plinth[:, :, 2].max()), 0.8, places=6)
+        for window in (r for r in walls.openings if r.kind == "window" and r.origin[2] < 1.0):
+            s, e, z = self._local(window, plinth)
+            self.assertFalse(((s > 0.0) & (s < window.width) & (np.abs(e) < 0.03)).any(), "a sill on the plinth")
 
 
 class TestMaterials(unittest.TestCase):
