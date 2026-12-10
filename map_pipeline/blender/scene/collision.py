@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from scene.common import build_mesh_object, log
+from scene.common import _weld_corners, build_mesh_object, log
 from scene.furniture import _box
 from scene.trees import TREE_TRUNK_FRACTIONS, _shape_lean, _tree_instance
 
@@ -26,8 +26,6 @@ def reused_colliders() -> dict:
             "copy would not be the ground a drone flies over, and a car wants "
             "the real kerb"
         ),
-        "Pand_*": "walls are a prism per footprint edge and the roof is a "
-                   "few triangles, so there is nothing to take out",
         "*_Water": "flat, one level per body",
         "Structures_*": "bridge decks and piers, already low-poly prisms; a tunnel's "
                         "floor, walls and ceiling, already the surfaces a car meets",
@@ -152,11 +150,31 @@ def _collision_tree_mesh(members, fields, origin, crowns: bool):
     return np.vstack(all_verts), np.vstack(all_faces)
 
 
+def _building_shell(scene: dict, work_dir: Path):
+    """The buildings' plain shell as (vertices, faces): their walls as 3DBAG
+    gave them, before any opening was cut and set back, their roofs and the
+    passages under them, and nothing that stands on them. The drawn
+    `Pand_*` carries every reveal, frame and sill, which a body would catch
+    on and a physics engine pays for."""
+    name = (scene.get("buildings") or {}).get("file")
+    if not name or not (work_dir / name).is_file():
+        return None
+    data = np.load(work_dir / name)
+    if "shell_tris" not in data.files:
+        return None
+    tris = np.concatenate([data[k] for k in ("shell_tris", "roof_tris", "passage_tris") if k in data.files])
+    if not len(tris):
+        return None
+    origin_x, origin_y = scene["origin_rd"]
+    shift = np.array([origin_x, origin_y, float(scene["ground_z_offset_nap"])])
+    return _weld_corners((np.asarray(tris, dtype=np.float64) - shift).reshape(-1, 3))
+
+
 def build_collision(scene: dict, work_dir: Path):
     """Physics proxies, named so a designer can set them up in one pass.
 
-    Two objects, and a third for the motorway's guardrails, because only
-    those earn their place. Everything
+    The barriers, the motorway's guardrails, the trees and the buildings'
+    plain shell, because only those earn their place. Everything
     else in the scene is already the right shape to collide with, and
     `reused_colliders` records which object to use instead -- a copy of a
     mesh that is already minimal is only a bigger file.
@@ -223,6 +241,12 @@ def build_collision(scene: dict, work_dir: Path):
                 data["collision_vertices"] - np.array([origin_x, origin_y, z_offset]),
                 data["collision_triangles"],
             )
+
+    # Buildings: the shell the walls were cut from, without the openings'
+    # reveals and the parts in front of them.
+    shell = _building_shell(scene, work_dir)
+    if shell is not None:
+        add("Collision_Buildings", shell[0], np.asarray(shell[1]).reshape(-1, 3))
 
     # Trees. The drawn crown is two overlapping lobes on purpose, which is
     # concave and self-intersecting; the proxy is the ellipsoid they fill.
