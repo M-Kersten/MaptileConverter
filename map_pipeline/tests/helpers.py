@@ -322,8 +322,8 @@ def _collision_ns(on_build=None):
         exec(line.group(0), namespace)  # noqa: S102 - our own source
     for name in ("_octahedron_canopy", "_box", "_tree_dice", "_lobed_crown",
                  "_tree_instance", "_shape_lean",
-                 "_collision_tree_mesh", "reused_colliders",
-                 "build_collision"):
+                 "_collision_tree_mesh", "reused_colliders", "_weld_corners",
+                 "_building_shell", "build_collision"):
         body = re.search(
             rf"\ndef {name}\(.*?\n(?=\ndef |\n# ---)", source, re.S
         )

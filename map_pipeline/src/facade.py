@@ -47,9 +47,6 @@ class FacadeStyle:
     # Metres of wall one tile covers. Wide for industrial bays, narrow for a
     # house front.
     tile_width_m: float = 4.0
-    # Metres of wall one tile covers vertically. Only used where the facade is
-    # not divided into storeys.
-    tile_height_m: float = 0.0
     # Other wall and trim colours the same era genuinely comes in. One colour
     # per era is what makes a street of twelve houses read as one house drawn
     # twelve times: they are the same age, so they all picked the same style,
@@ -69,14 +66,6 @@ class FacadeStyle:
     # this style wants other than the run's setting. A style measured from
     # street photos wants its colour to show.
     tint: float | None = None
-    # One window across the whole tile, edge to edge, so the windows of one
-    # tile run into the next: a school's or a hospital's ribbon of glass, a
-    # glasshouse's wall, a car park's open deck.
-    band: bool = False
-    # Glazing bars across a band, per tile.
-    mullions: int = 2
-    # "roller": a roller door filling the tile, ribbed; one per garage.
-    door: str = ""
 
     @property
     def family(self) -> str:
@@ -203,68 +192,7 @@ GROUND_STYLES: tuple[FacadeStyle, ...] = (
         sill_frac=0.05,
         grain=0.05,
     ),
-    # A cafe or restaurant: dark timber frames, glass nearly to the pavement.
-    FacadeStyle(
-        name="ground_horeca",
-        label="ground floor, cafe and restaurant fronts",
-        wall_rgb=(96, 62, 46),
-        trim_rgb=(52, 40, 32),
-        glass_rgb=(70, 66, 58),
-        windows_across=2,
-        window_width_frac=0.42,
-        window_height_frac=0.70,
-        sill_frac=0.04,
-        grain=0.06,
-    ),
-    # A hotel: a lobby glazed floor to ceiling.
-    FacadeStyle(
-        name="ground_lobby",
-        label="ground floor, glazed lobby",
-        wall_rgb=(120, 118, 114),
-        trim_rgb=(70, 72, 74),
-        glass_rgb=(66, 84, 96),
-        windows_across=1,
-        window_width_frac=1.0,
-        window_height_frac=0.86,
-        sill_frac=0.02,
-        grain=0.03,
-        band=True,
-        mullions=3,
-    ),
-    # A supermarket: blank wall, a band of glass along the top.
-    FacadeStyle(
-        name="ground_closed",
-        label="ground floor, closed with a high band of glass",
-        wall_rgb=(156, 150, 140),
-        trim_rgb=(196, 196, 192),
-        glass_rgb=(70, 86, 98),
-        windows_across=1,
-        window_width_frac=1.0,
-        window_height_frac=0.2,
-        sill_frac=0.66,
-        grain=0.05,
-        band=True,
-        mullions=2,
-    ),
-    # A fire station or a workshop: roller doors.
-    FacadeStyle(
-        name="ground_doors",
-        label="ground floor, roller doors",
-        wall_rgb=(150, 104, 84),
-        trim_rgb=(186, 34, 30),
-        glass_rgb=(44, 48, 52),
-        windows_across=0,
-        window_width_frac=0.0,
-        window_height_frac=0.0,
-        sill_frac=0.0,
-        grain=0.08,
-        door="roller",
-        tile_width_m=4.0,
-    ),
 )
-
-# The ground storey each street use gets, by index into GROUND_STYLES.
-GROUND_HOME, GROUND_RETAIL, GROUND_HORECA, GROUND_LOBBY, GROUND_CLOSED, GROUND_DOORS = range(6)
 
 
 def _shade(rgb: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
@@ -326,29 +254,14 @@ def render_facade_layers(
         canvas[band_px:lip, :] = np.clip(canvas[band_px:lip, :] * 1.10, 0, 255)
         relief[:band_px, :] = RELIEF_BAND
 
-    if style.door == "roller":
-        # A roller door across most of the tile, ribbed, under a lintel.
-        x0, x1 = int(round(width * 0.08)), int(round(width * 0.92))
-        y0, y1 = 0, int(round(height * 0.82))
-        canvas[y0:y1, x0:x1] = style.trim_rgb
-        relief[y0:y1, x0:x1] = RELIEF_FRAME
-        rib = max(2, int(round(height * 0.035)))
-        for y in range(y0, y1, rib * 2):
-            canvas[y : y + rib, x0:x1] = _shade(style.trim_rgb, 0.86)
-            relief[y : y + rib, x0:x1] = RELIEF_GLASS
-        lintel = max(2, int(round(height * 0.04)))
-        canvas[y1 : y1 + lintel, x0 - 2 : x1 + 2] = _shade(style.wall_rgb, 0.75)
-        relief[y1 : y1 + lintel, x0 - 2 : x1 + 2] = RELIEF_SILL
-
     if style.windows_across <= 0:
         return np.clip(canvas, 0, 255).astype(np.uint8), relief
 
     # Windows.
     cell_width = width / style.windows_across
     # Capped against the cell so windows always keep a wall margin, which is
-    # what makes the tile wrap seamlessly. A band runs to the tile's edges on
-    # purpose: the next tile carries it on.
-    win_w = width if style.band else min(style.window_width_frac * width, cell_width * 0.8)
+    # what makes the tile wrap seamlessly.
+    win_w = min(style.window_width_frac * width, cell_width * 0.8)
     win_h = style.window_height_frac * height
     sill = style.sill_frac * height
     frame_px = max(1, int(round(0.012 * size_px)))
@@ -382,17 +295,6 @@ def render_facade_layers(
         canvas[gy0:gy1, gx0:gx1] = glass
         relief[gy0:gy1, gx0:gx1] = RELIEF_GLASS
 
-        if style.band:
-            # Glazing bars across the ribbon, and none at the seam: the frame
-            # at the tile's edge is the bar between this tile and the next.
-            for k in range(1, max(1, style.mullions)):
-                bar = x0 + int(round(k * (x1 - x0) / style.mullions))
-                canvas[gy0:gy1, bar : bar + frame_px] = style.trim_rgb
-                relief[gy0:gy1, bar : bar + frame_px] = RELIEF_FRAME
-            sill_y0 = max(0, y0 - max(1, frame_px))
-            canvas[sill_y0:y0, x0:x1] = _shade(style.trim_rgb, 0.88)
-            relief[sill_y0:y0, x0:x1] = RELIEF_SILL
-            continue
         # Mullion splitting the pane, skipped when the window is small.
         if gx1 - gx0 > 8 * frame_px:
             mid = (gx0 + gx1) // 2
@@ -436,12 +338,6 @@ def style_for_building(
 
 __all__ = [
     "FacadeStyle",
-    "GROUND_CLOSED",
-    "GROUND_DOORS",
-    "GROUND_HOME",
-    "GROUND_HORECA",
-    "GROUND_LOBBY",
-    "GROUND_RETAIL",
     "GROUND_STYLES",
     "STYLES",
     "render_facade_layers",

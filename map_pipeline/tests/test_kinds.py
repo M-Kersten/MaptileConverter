@@ -279,46 +279,84 @@ class TestBuildingKinds(unittest.TestCase):
         normals = np.cross(flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0])
         self.assertTrue(len(flat) and (normals[:, 2] < 0).all())
 
-    def test_a_shed_gets_one_door_facing_the_road(self):
-        from src.buildings import ARCH_OUTBUILDING, BuildingSet
-        from src.doors import LEAF_DEPTH_M, door_meshes
+    @staticmethod
+    def _built(buildings, roads=None):
+        """The walls as cut and the parts standing on them."""
+        from src.facades.parts import build_parts
+        from src.facades.walls import cut_walls, plan_walls
+        from src.photo_coverage import _SegmentIndex, mark_exposed, wall_faces
+
+        faces = wall_faces(buildings)
+        mark_exposed(faces, _SegmentIndex(faces))
+        plan = plan_walls(buildings, faces, roads=roads)
+        walls = cut_walls(buildings, plan)
+        return walls, build_parts(buildings, plan, walls, faces)
+
+    def test_a_shed_gets_one_boarded_door_facing_the_road(self):
+        """A garden shed's door is an opening like every door, in the wall
+        that looks at the road, its leaf boarded in the shed's own cladding:
+        not a house door, and no windows."""
+        from src.buildings import ARCH_HOUSE, ARCH_OUTBUILDING, BuildingSet
+        from src.doors import road_index
+        from src.facades.parts import PART_KINDS
         from src.osm_ways import OsmData, OsmWay
 
         shed = self._box_building("shed", 0, 0, 4, 3, 2.5)
         shed.archetype = ARCH_OUTBUILDING
         road = OsmWay(1, np.array([[-50.0, -10.0], [50.0, -10.0]]), (1, 2), {"highway": "residential"})
-        meshes = door_meshes(BuildingSet(buildings=[shed]), osm=OsmData(ways=[road]))
-        leaf, frame = meshes["doors"], meshes["door_frames"]
-        self.assertEqual(len(leaf), 10, "one leaf, its back against the wall")
-        self.assertEqual(len(frame), 30)
-        # On the south wall, the one that looks at the road, in its middle.
-        self.assertAlmostEqual(float(leaf[:, :, 1].max()), 0.0, places=9)
-        self.assertAlmostEqual(float(leaf[:, :, 1].min()), -LEAF_DEPTH_M, places=9)
-        self.assertAlmostEqual(float(leaf[:, :, 0].mean()), 2.0, places=6)
-        self.assertAlmostEqual(float(leaf[:, :, 2].max()), 2.0, places=6)
-        normals = np.cross(leaf[:, 1] - leaf[:, 0], leaf[:, 2] - leaf[:, 0])
-        front = (np.abs(leaf[:, :, 1] + LEAF_DEPTH_M) < 1e-9).all(axis=1)
-        self.assertTrue((normals[front, 1] < 0).all(), "the door faces out")
+        roads = road_index(OsmData(ways=[road]))
+        walls, parts = self._built(BuildingSet(buildings=[shed]), roads)
+        self.assertEqual([r.kind for r in walls.openings], ["door"])
+        door = walls.openings[0]
+        np.testing.assert_allclose(door.inward, [0.0, 1.0, 0.0])  # the south wall
+        self.assertAlmostEqual(float(door.origin[0] + door.width / 2), 2.0, places=6)
+        self.assertAlmostEqual(door.width, 0.9, places=6)
+        self.assertAlmostEqual(door.height, 2.0, places=6)
+        leaf = parts.kind == PART_KINDS.index("leaf")
+        self.assertTrue(leaf.any())
+        self.assertEqual({walls.materials[m].row for m in parts.material[leaf]}, {"Gevel_Hout"})
 
         # A house against the south wall: the door goes on another one.
         house = self._box_building("house", 0, -8, 4, 0, 8.0)
-        meshes = door_meshes(BuildingSet(buildings=[shed, house]), osm=OsmData(ways=[road]))
-        self.assertGreater(float(meshes["doors"][:, :, 1].min()), 0.0)
+        house.archetype = ARCH_HOUSE
+        walls, _parts = self._built(BuildingSet(buildings=[shed, house]), roads)
+        doors = [r for r in walls.openings if r.building == 0]
+        self.assertEqual([r.kind for r in doors], ["door"])
+        self.assertFalse(np.allclose(doors[0].inward, [0.0, 1.0, 0.0]))
 
     def test_a_barn_door_is_two_leaves_in_a_gable(self):
-        from src.buildings import ARCH_BARN, ARCH_HOUSE, BuildingSet
-        from src.doors import door_meshes
+        from src.buildings import ARCH_BARN, Building, BuildingSet
+        from src.facades.parts import PART_KINDS
 
-        barn = self._box_building("barn", 0, 0, 30, 12, 4.5)
+        # A barn 30 by 12 m, its eaves at 4.5 m, its ridge along x at 8 m.
+        ring, eave, ridge = [(0, 0), (30, 0), (30, 12), (0, 12)], 4.5, 8.0
+        walls = []
+        for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1]):
+            a, b, up = np.array([ax, ay, 0.0]), np.array([bx, by, 0.0]), np.array([0, 0, eave])
+            walls += [[a, b, b + up], [a, b + up, a + up]]
+            if ax == bx:  # a gable end
+                walls.append([a + up, b + up, [ax, 6.0, ridge]])
+        roof = [[[0, 0, eave], [30, 0, eave], [30, 6, ridge]], [[0, 0, eave], [30, 6, ridge], [0, 6, ridge]],
+                [[0, 6, ridge], [30, 6, ridge], [30, 12, eave]], [[0, 6, ridge], [30, 12, eave], [0, 12, eave]]]
+        barn = Building("barn", np.array(walls, dtype=float), np.array(roof, dtype=float), 0.0, ridge, 1,
+                        wall_top_nap=eave, build_year=1930, footprint_m2=360.0)
         barn.archetype = ARCH_BARN
-        house = self._box_building("house", 50, 0, 60, 10, 6.0)
-        house.archetype = ARCH_HOUSE
-        meshes = door_meshes(BuildingSet(buildings=[barn, house]))
-        leaves = meshes["doors"]
-        self.assertEqual(len(leaves), 20)
-        x = leaves[:, :, 0]
-        self.assertTrue((x <= 1e-9).all() or (x >= 30 - 1e-9).all(), "not in a gable end")
-        self.assertAlmostEqual(float(np.ptp(leaves[:, :, 1])), 3.2, places=6)
+        cut, parts = self._built(BuildingSet(buildings=[barn]))
+        doors = [r for r in cut.openings if r.kind == "door"]
+        self.assertEqual(len(doors), 1)
+        door = doors[0]
+        self.assertAlmostEqual(abs(float(door.inward[0])), 1.0, msg="not in a gable end")
+        self.assertAlmostEqual(door.width, 3.2, places=6)
+        self.assertAlmostEqual(door.height, 3.6, places=6)
+        # Two leaves: a meeting stile down the door's middle.
+        leaf = parts.tris[parts.kind == PART_KINDS.index("leaf")]
+        middle = door.origin + door.along * door.width / 2
+        along = (leaf.reshape(-1, 3) - middle) @ door.along
+        self.assertTrue((np.abs(along) < 0.031).any())
+        # A gutter along each eave, none on the gables.
+        gutter = parts.tris[parts.kind == PART_KINDS.index("gutter")]
+        self.assertEqual(len(gutter), 20)
+        self.assertTrue((np.abs(gutter[:, :, 2] - eave) < 0.2).all())
 
     def test_a_cafe_with_seats_outside_gets_a_terrace(self):
         import shapely

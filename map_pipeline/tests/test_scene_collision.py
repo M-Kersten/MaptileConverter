@@ -888,6 +888,54 @@ class TestCollisionLayer(unittest.TestCase):
             trunks = namespace["build_collision"](scene, folder)
             self.assertEqual(trunks["Collision_Trees"], 16 * 2)
 
+    def test_the_buildings_collide_with_their_plain_shell(self):
+        """Collision_Buildings is the walls as 3DBAG gave them, before any
+        opening was cut, with the roofs and passages: no reveal, panel or
+        part of the drawn walls, welded, in local coordinates."""
+        import tempfile
+
+        from src.buildings import ARCH_HOUSE, Building, BuildingSet, save_buildings
+        from src.facades.parts import build_parts
+        from src.facades.walls import cut_walls, plan_walls
+        from src.photo_coverage import _SegmentIndex, mark_exposed, wall_faces
+
+        x0, y0, x1, y1, h = 100000.0, 450000.0, 100010.2, 450008.0, 9.0
+        ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        walls = []
+        for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1]):
+            a, b = np.array([ax, ay, 0.0]), np.array([bx, by, 0.0])
+            walls += [[a, b, b + [0, 0, h]], [a, b + [0, 0, h], a + [0, 0, h]]]
+        roof = [[[x0, y0, h], [x1, y0, h], [x1, y1, h]], [[x0, y0, h], [x1, y1, h], [x0, y1, h]]]
+        house = Building("NL.IMBAG.Pand.1", np.array(walls), np.array(roof), 0.0, h, 3,
+                         wall_top_nap=h, footprint_m2=81.6, build_year=1930, function=0)
+        house.archetype = ARCH_HOUSE
+        buildings = BuildingSet([house])
+        faces = wall_faces(buildings)
+        mark_exposed(faces, _SegmentIndex(faces))
+        plan = plan_walls(buildings, faces)
+        cut = cut_walls(buildings, plan)
+        parts = build_parts(buildings, plan, cut, faces)
+        self.assertGreater(len(cut.openings), 10)
+        self.assertGreater(len(parts.tris), 100)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            save_buildings(buildings, folder / "buildings.npz", walls=cut, parts=parts)
+            scene = {"origin_rd": [100000.0, 450000.0], "ground_z_offset_nap": 0.0,
+                     "buildings": {"file": "buildings.npz"}, "export": {"collision": True}}
+            seen = {}
+            namespace = self._collision_ns(on_build=lambda name, vertices, faces, *a, **k: seen.setdefault(
+                name, (np.asarray(vertices), np.asarray(faces).reshape(-1, 3))))
+            built = namespace["build_collision"](scene, folder)
+        self.assertEqual(built, {"Collision_Buildings": 10})
+        vertices, triangles = seen["Collision_Buildings"]
+        # Eight corners, welded: a box of walls and a flat roof, nothing set back.
+        self.assertEqual(len(vertices), 8)
+        self.assertLess(float(np.abs(vertices[:, :2]).max()), 20.0)
+        tris = vertices[triangles]
+        on_outline = (np.isclose(tris[:, :, 0], 0.0) | np.isclose(tris[:, :, 0], 10.2)
+                      | np.isclose(tris[:, :, 1], 0.0) | np.isclose(tris[:, :, 1], 8.0))
+        self.assertTrue(on_outline.all(), "a vertex off the shell")
+
     def test_the_barrier_collider_lands_in_local_coordinates(self):
         """Everything in the FBX is relative to the bbox centre. A collider
         left in six-figure RD would sit 100 km from the fence it is for."""
@@ -1064,7 +1112,7 @@ class TestCollisionLayer(unittest.TestCase):
         exec(body.group(0), namespace)  # noqa: S102 - our own source
         reused = namespace["reused_colliders"]()
         self.assertIn("*_Terrein, *_Wegen, *_Snelweg, *_Voetpaden, *_Gras", reused)
-        # One object per building now, named after its BAG pand.
-        self.assertIn("Pand_*", reused)
+        # A building's drawn walls carry reveals and parts: it has a proxy.
+        self.assertNotIn("Pand_*", reused)
         for name, why in reused.items():
             self.assertGreater(len(why), 20, f"{name} has no reason given")

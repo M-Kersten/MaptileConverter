@@ -738,8 +738,8 @@ RETIRED: dict[str, str] = {
     "facade.photo_tint": "walls are tinted to their layout's colour (src/facades/materials.py)",
     "facade.drawn_walls": "every exposed wall is cut along its openings on a table material",
     "facade.drawn_walls_max": "every exposed wall is cut along its openings on a table material",
-    "facade.drawn_px_per_m": "the openings are painted on one small atlas (src/facades/openings.py)",
-    "facade.drawn_page_px": "the openings are painted on one small atlas (src/facades/openings.py)",
+    "facade.drawn_px_per_m": "openings are geometry with frames, glass and leaves (src/facades/parts.py)",
+    "facade.drawn_page_px": "openings are geometry with frames, glass and leaves (src/facades/parts.py)",
 }
 
 

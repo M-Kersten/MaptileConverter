@@ -788,7 +788,7 @@ outliner and an empty that everything in it hangs from:
 | `Terrain Cutout` | the grass object |
 | `<Prefix>_Water` | the water surface, one level per water |
 | `<Prefix>_Haven`, `<Prefix>_Werven` | quays, jetties and the harbour's kit; the walls between canal streets and their wharves |
-| `Buildings` | one object per building, `Pand_<BAG id>`, with `bag_id`, `address`, `building_name`, `occupants`, `build_year`, `height_m` and `kind` as custom properties (see [Addresses](#building-function) and [Names](#what-a-building-is)); `Doors`, `SteelDoors` and `DoorFrames` |
+| `Buildings` | one object per building, `Pand_<BAG id>`, its walls, roofs, openings and parts, with `bag_id`, `address`, `building_name`, `occupants`, `build_year`, `height_m` and `kind` as custom properties (see [Addresses](#building-function) and [Names](#what-a-building-is)) |
 | `Trees` | `Trees_registered` and `Trees_detected`, one object per tree |
 | `Street furniture`, `Barriers`, `Rail`, `Structures` | as named; `Barriers` also holds the motorway's guardrails, `<Prefix>_Geleiderail` |
 | `Perrons` | one object per station platform, `Perron_01` onwards from west to east, `maptile_role` `platform` (see [Station platforms](#station-platforms)) |
@@ -2555,7 +2555,7 @@ round-headed windows; a tower a door, slits up its stair and its belfry
 openings near the top; a school or an office from 1960 window bands; a hall,
 a shed or a depot steel with a roller door to the street; a greenhouse glass;
 a car park open decks, set back a metre under each floor; a water tower,
-chimney, mast or wind turbine, a silo or a transformer house closed. A
+chimney, mast or wind turbine or a silo closed. A
 monument with storeys, a canal house or a town hall, is laid out by them as
 any building of its age.
 
@@ -2564,17 +2564,12 @@ pumps as a building, and 3DBAG extrudes it from the ground into a closed box.
 Its walls are cut back to a fascia, a soffit closes it underneath, and posts
 hold it up.
 
-**Doors.** A closed wall reads as a block, and one door says what it is:
-every shed, barn, kiosk and closed tower without a door in its walls gets
-one of geometry (`src/doors.py`), on the wall that looks at the nearest
-road, on a barn's gable, never on a wall another building stands against. A
-wooden door has a pale frame, a barn's is two leaves, a kiosk's is flush
-steel. They are part of `Buildings`, as `Doors`, `SteelDoors` and
-`DoorFrames`.
+**Doors.** A barn, a garden shed, a transformer house or a closed building
+gets its one door in the wall facing the road (a barn's in a gable end):
+boarded in its own cladding, or steel (`src/doors.py`).
 
-**Ground floors follow what is inside.** A cafe or restaurant gets an open
-front, a hotel a lobby band of glass, a supermarket a closed front with its
-entrance, a fire station red roller doors. A cafe OpenStreetMap seats outside
+**Ground floors follow what is inside.** A cafe, a restaurant, a hotel or a
+supermarket gets a shop front, as a shop does. A cafe OpenStreetMap seats outside
 (`outdoor_seating`) gets a terrace in front of it from the street objects:
 tables, chairs and a parasol each, in `Street furniture`.
 
@@ -3232,37 +3227,33 @@ photograph's size, so a brick is a brick's size.
 
 **Openings are geometry.** Every exposed wall of at least 1.5 by 2.2 m gets
 the openings of its layout (`src/facade_layout.py`, by kind in
-`src/facades/layouts.py`): storeys to the eaves, windows in bays of its
-era's width, a door to every house along its street, a shop front where the
-BAG or OpenStreetMap says shop (glass in bays over a low stall riser, a door
-up to the glass's head, the sign board `Pui_Bord` across the front in a
-shop's colour), roller doors on a shed, window bands on an office, lancets
-on a church, and on a tower its door, slits up its stair and its belfry.
-Each opening is cut out of the wall's own 3DBAG triangles, set back by its
-reveal (Appendix B of `docs/PLAN.md`: 8 to 12 cm by era, a door 15, a shop
-front 15 to 20, a church's lancet 25) with four reveal faces in the wall's
-material, and closed at the back by a panel (`src/facades/reveals.py`). The
-buildings are hollow, so the panel is opaque: it wears the painted window,
-door or shop glass of one small atlas, `M_facade_openings`, until frames,
-glass and leaves are built in front of it. Nothing is added to a wall's
-outline, so the building stays as closed as 3DBAG made it; an opening a
-gable's slope would cut is lowered under it, by a third at most, or left
-out. A wall another building stands against gets none, and neither does
-the part of a wall a neighbour stands in front of: a look out of each
-opening may not meet another wall within a metre (checked by
-`openings_on_open_walls`).
+`src/facades/layouts.py`): storeys and bays of its era, a door to every
+house along its street, a shop front where the BAG or OpenStreetMap says
+shop, roller doors on a shed, window bands on an office, lancets on a
+church. Each is cut out of the wall's own 3DBAG triangles, set back by its
+reveal (Appendix B of `docs/PLAN.md`) and closed by its glass, `Glas`:
+dark, smooth and opaque, as the buildings are hollow. A wall another
+building stands against, or stands within a metre of, gets none
+(`openings_on_open_walls`). Doors go on the walls a look out of which
+reaches an OpenStreetMap road within 30 m (`doors_on_houses_with_a_street_side`).
 
-**Doors** go on the walls that face a street: a look out of the wall
-reaches an OpenStreetMap road within 30 m before any other wall. A house
-gets one on every wall of a house's width square on to its street, any
-other building one, on its widest wall to the street; along a block built
-over its car park, the ground storey starts at the street in front of it
-rather than at the building's lowest ground.
-`doors_on_houses_with_a_street_side` counts the houses that have one. A
-shed, barn or kiosk without a door in its layout gets one of geometry from
-`src/doors.py`.
+**Parts** stand in front of the glass, merged into the building's object, on
+table rows (`src/facades/parts.py`, `edges.py`): a frame in the layout's
+frame colour (`Kozijn`) with the bars of its era (a cross before 1920, top
+lights to 1945, one pane after) and a stone sill (`Dorpel`) standing out of
+the wall; a door's leaf just in front of its glass, panelled in the
+layout's door colour (`Deur`), glazed on a shop or an office, steel
+(`Staaldeur`) on a shed or a hall, boarded in its own cladding on a garden
+shed or a barn, a fanlight over a tall one, a step where the street lies
+lower; on a shop front a stall riser, piers and a sign board (`Pui_Bord`)
+standing out of the wall with a cornice; a roller door's slats (`Roldeur`);
+a zinc gutter (`Goot_Zink`) along every pitched eave, an aluminium trim
+(`Daktrim`) along every flat roof's edge, a plinth (`Plint`) along every
+wall's foot. Every door, a shed's included, is one of these
+(`src/doors.py` says which kind).
 
-**Pitched roofs**, steeper than 10 degrees, wear tiles chosen by their own
+**Pitched roofs**, steeper than 10 degrees (but a crease 3DBAG leaves in a
+flat roof, under 8 m² and 25 degrees), wear tiles chosen by their own
 8 cm photo (`src/facades/roofs.py`): red clay where a quarter of the photo is
 warm, slates on a pale roof from before 1940, dark tiles otherwise,
 corrugated steel on a shed, UVs along the eaves and up the slope. Flat roofs
@@ -3335,12 +3326,13 @@ Off by default (`export.collision`, or "Add simplified shapes for physics" in
 the UI). This is for driving or flying something through the model rather than
 looking at it, and it costs FBX size that most imports do not want.
 
-Two extra objects appear, and a third where the motorway has guardrails; only these earn their place:
+Three extra objects appear, and a fourth where the motorway has guardrails; only these earn their place:
 
 | Object | What it is | Against the drawn mesh |
 |---|---|---|
 | `Collision_Trees` | a trunk prism and a box round the canopy, per tree | 28 triangles against 52–84, so **2.3×** cheaper over a real height mix — or 16 with `export.collision_tree_crowns` off, **4×** |
 | `Collision_Barriers` | the same walls and fences, fattened | one extra prism per thin run |
+| `Collision_Buildings` | the plain shell: every wall as 3DBAG gave it, before the openings were cut, the roofs and the passages | the drawn `Pand_*` carry every reveal, frame and sill |
 | `Collision_Guardrails` | a block along each guardrail, from the rail's face back over its posts and from below the ground to the rail's top, fattened as a fence is | 8 triangles per post against the drawn 20; 13,000 over the Hazeldonk A16 square |
 
 Everything else in the scene is already the right shape to collide with, and
@@ -3350,7 +3342,7 @@ copy of a mesh that is already minimal:
 ```json
 "collision": {
   "objects": {"Collision_Trees": 365204, "Collision_Barriers": 5120},
-  "reuses_its_own_mesh": {"*_Terrein, *_Wegen, ...": "...", "Pand_*": "...", "*_Water": "..."},
+  "reuses_its_own_mesh": {"*_Terrein, *_Wegen, ...": "...", "*_Water": "..."},
   "note": "Add a Mesh Collider to each Collision_* object and untick ..."
 }
 ```

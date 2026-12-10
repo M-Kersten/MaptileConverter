@@ -1,5 +1,6 @@
-"""The buildings: one object per BAG pand, its walls, roofs and passages, and
-the doors of sheds, barns and kiosks. Walls and pitched roofs wear table
+"""The buildings: one object per BAG pand, its walls, the parts standing on
+them (frames, glass, sills, doors, shop fronts, gutters, roof trims,
+plinths), its roofs and passages. Walls, parts and pitched roofs wear table
 materials (`src/facades/`), flat roofs their photo.
 
 main.py calls `add_buildings`, which places their textures beside the FBX
@@ -17,12 +18,12 @@ from scene.export import place_texture
 from scene.materials import (
     aerial_material, make_pbr_material, make_textured_material, table_material,
 )
-from scene.placed import build_landmarks
-from scene.structures import concrete_material
+from scene.structures import concrete_material, set_tile
 
 
-def concrete_uvs(triangles: np.ndarray, tile_m: float = 6.0) -> np.ndarray:
-    """Metre UVs for a tiling concrete, one pair per corner.
+def concrete_uvs(triangles: np.ndarray, tile_m: float) -> np.ndarray:
+    """Metre UVs for a tiling concrete, one pair per corner, over the metres
+    one repeat of its photograph covers (`tile_m`).
 
     A ceiling is mapped from above; a wall along itself and up, so the
     shuttering lines of the texture run level along it rather than smeared
@@ -78,18 +79,18 @@ def build_buildings(
     wall_materials: list,
     aerial_material,
     *,
-    openings_material=None,
     tile_materials: list | None = None,
     photo_materials: list | None = None,
     passage_material=None,
     roof_materials: list | None = None,
     report: dict | None = None,
 ):
-    """One object per building, its walls, roofs and passages on their materials.
+    """One object per building, its walls, parts, roofs and passages on their
+    materials.
 
-    The Python stage gives every wall triangle its material -- an index into
-    `wall_materials`, one past them for a painted opening -- and its UVs;
-    and every roof triangle its tiles, an index into `tile_materials`, with
+    The Python stage gives every wall triangle and every part's its material
+    -- an index into `wall_materials` -- and its UVs; and every roof
+    triangle its tiles, an index into `tile_materials`, with
     their UVs, or -1 for a roof on its photo: its page of the roof atlas
     when there is one, each triangle mapped into its building's rectangle,
     otherwise the aerial, as the ground is. `report`, when given, is filled
@@ -114,6 +115,9 @@ def build_buildings(
     passage_owner = (
         data["passage_building"] if has_passages else np.zeros((0,), dtype=np.int32)
     )
+    has_parts = "part_tris" in data.files
+    part_tris = data["part_tris"] if has_parts else np.zeros((0, 3, 3))
+    part_owner = data["part_building"] if has_parts else np.zeros((0,), dtype=np.int32)
     if has_passages and passage_material is None:
         # Only without the concrete texture: the colour of its base.
         passage_material = table_material("M_structure")
@@ -134,7 +138,8 @@ def build_buildings(
     walls = to_local(wall_tris)
     roofs = to_local(roof_tris)
     passages = to_local(passage_tris)
-    n_walls, n_roofs, n_passages = len(walls), len(roofs), len(passages)
+    parts = to_local(part_tris)
+    n_walls, n_roofs, n_passages, n_parts = len(walls), len(roofs), len(passages), len(parts)
     if n_walls + n_roofs == 0:
         raise SystemExit("buildings.npz holds no triangles")
     ground_z_local = ground_z_nap - z_offset
@@ -146,8 +151,6 @@ def build_buildings(
     atlas = roof_atlas_uvs(scene, work_dir, n_roofs, len(roof_materials))
 
     materials = list(wall_materials)
-    openings_slot = len(materials)
-    materials.append(openings_material if openings_material is not None else wall_materials[0])
     aerial_slot = len(materials)
     materials.append(aerial_material)
     roof_slot_base = len(materials)
@@ -161,16 +164,16 @@ def build_buildings(
     if n_passages:
         materials.append(passage_material)
 
-    parts = [chunk for chunk in (walls, roofs, passages) if len(chunk)]
-    triangles = np.concatenate(parts, axis=0)
+    triangles = np.concatenate([chunk for chunk in (walls, roofs, passages, parts) if len(chunk)], axis=0)
 
     # Walls: their material and UVs as the Python stage cut them.
     wall_mat = np.asarray(data["wall_material"], dtype=np.int64) if "wall_material" in data.files \
         else np.zeros(n_walls, dtype=np.int64)
     wall_uv = np.asarray(data["wall_uv"], dtype=np.float64).reshape(-1, 3, 2) \
         if "wall_uv" in data.files else np.zeros((n_walls, 3, 2))
-    wall_index = np.where(wall_mat >= len(wall_materials), openings_slot,
-                          np.clip(wall_mat, 0, len(wall_materials) - 1))
+    wall_index = np.clip(wall_mat, 0, len(wall_materials) - 1)
+    part_index = np.clip(np.asarray(data["part_material"], dtype=np.int64), 0, len(wall_materials) - 1) \
+        if has_parts else np.zeros(0, dtype=np.int64)
 
     # Roofs: tiles where the Python stage put them, else the photo.
     tile = np.asarray(data["roof_material"], dtype=np.int64) if "roof_material" in data.files \
@@ -202,11 +205,16 @@ def build_buildings(
     if n_roofs:
         uv_chunks.append(roof_uv)
     if n_passages:
-        uv_chunks.append(concrete_uvs(passages).reshape(-1, 3, 2))
+        # At the size of the photograph M_structure wears: a 6 m guess
+        # showed it 2.8 times too large.
+        uv_chunks.append(concrete_uvs(passages, set_tile(scene, "M_structure")).reshape(-1, 3, 2))
+    if n_parts:
+        uv_chunks.append(np.asarray(data["part_uv"], dtype=np.float64).reshape(-1, 3, 2))
     corner_uv = np.concatenate(uv_chunks, axis=0)
     material_indices = np.concatenate(
         [chunk for chunk, count in ((wall_index, n_walls), (roof_index, n_roofs),
-                                    (np.full(n_passages, passage_slot), n_passages)) if count]
+                                    (np.full(n_passages, passage_slot), n_passages),
+                                    (part_index, n_parts)) if count]
     ).astype(np.int32)
 
     # Walls wearing their photos: the atlas page's material and its UVs.
@@ -221,7 +229,7 @@ def build_buildings(
 
     owner = np.concatenate(
         [chunk for chunk, count in ((wall_owner, n_walls), (roof_owner, n_roofs),
-                                    (passage_owner, n_passages)) if count]
+                                    (passage_owner, n_passages), (part_owner, n_parts)) if count]
     ).astype(np.int64)
     ids = (
         [str(i) for i in data["building_ids"]]
@@ -304,8 +312,7 @@ def build_buildings(
         objects.append(obj)
 
     log(
-        f"buildings: {len(objects)} objects, {n_walls} wall triangles "
-        f"({int((wall_index == openings_slot).sum())} painted openings), "
+        f"buildings: {len(objects)} objects, {n_walls} wall triangles, {n_parts} part triangles, "
         f"{n_roofs} roof triangles, {int(on_tiles.sum())} of them on tiles"
         + (
             f", {n_passages} passage triangles under "
@@ -325,16 +332,11 @@ def build_buildings(
 # A wall with no material of its own: a buildings file written without one.
 DEFAULT_WALL_MATERIAL = "Gevel_Baksteen_Rood"
 
-# The doors of sheds, barns and kiosks (src/doors.py): part of the buildings.
-# By npz key, the object each becomes and its material.
-DOOR_OBJECTS = {"doors": "Doors", "steel_doors": "SteelDoors", "door_frames": "DoorFrames"}
-DOOR_MATERIALS = {"doors": "Deur", "steel_doors": "Staaldeur", "door_frames": "Kozijn"}
-
 
 def table_set_material(entry: dict, work_dir: Path, out_dir: Path):
-    """A wall's or a roof's material from its scene entry: the texture set
-    beside the FBX, the colour it is multiplied by, metal and smoothness.
-    Without its files, the row's flat look."""
+    """A wall's, a part's or a roof's material from its scene entry: the
+    texture set beside the FBX, the colour it is multiplied by, metal and
+    smoothness. A plain row, or one without its files, in its colour."""
     maps = {key: place_texture(work_dir, out_dir, entry.get(key)) for key in ("colour", "normal", "mask")}
     if not all(maps.values()):
         maps = None
@@ -345,21 +347,15 @@ def table_set_material(entry: dict, work_dir: Path, out_dir: Path):
 
 
 def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
-    """The buildings and their doors, in the Buildings layer, with their
-    materials: the walls' and the pitched roofs' table materials, the
-    painted openings, the photo, the roof atlas pages, the pages of the walls
-    wearing their photos, and the passages' concrete. Returns the blocks of
+    """The buildings, in the Buildings layer, with their materials: the
+    walls', the parts' and the pitched roofs' table materials, the photo,
+    the roof atlas pages, the pages of the walls wearing their photos, and
+    the passages' concrete. Returns the blocks of
     the summary they report: where the roofs ended up, on tiles, on the
     atlas or on the aerial, which the checks read back."""
     facade = scene["facade"]
     wall_materials = [table_set_material(e, work_dir, out_dir) for e in facade.get("walls") or []]
     tile_materials = [table_set_material(e, work_dir, out_dir) for e in facade.get("roof_tiles") or []]
-    openings = facade.get("openings") or {}
-    openings_material = (
-        table_set_material({**openings, "base_rgb": (255, 255, 255), "metallic": 0.0,
-                            "smoothness": 0.35}, work_dir, out_dir)
-        if openings.get("name") else None
-    )
 
     aerial = aerial_material(scene, out_dir)
     # The roofs' own photo, one material per atlas page, named as the
@@ -398,10 +394,8 @@ def add_buildings(scene: dict, work_dir: Path, out_dir: Path) -> dict:
     roof_report: dict = {}
     with _Layer("Buildings", "Buildings"):
         build_buildings(
-            scene, work_dir, wall_materials, aerial,
-            openings_material=openings_material, tile_materials=tile_materials,
+            scene, work_dir, wall_materials, aerial, tile_materials=tile_materials,
             photo_materials=photo_materials, passage_material=passage_material,
             roof_materials=roof_materials, report=roof_report,
         )
-        build_landmarks(scene, work_dir, DOOR_OBJECTS, DOOR_MATERIALS)
     return {"roofs": roof_report}

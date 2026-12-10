@@ -187,7 +187,6 @@ ROWS: tuple[Material, ...] = (
     # roughness are the photographs' means; a neutral row's colour is a
     # typical one for the material.
     _row("Gevel_Baksteen_Historisch", (0.228, 0.133, 0.088), 0.94, "medieval_red_brick", 2.0),
-    _row("Gevel_Baksteen_Groot", (0.409, 0.194, 0.105), 0.98, "large_red_bricks", 2.0),
     _row("Gevel_Baksteen_Modern", (0.434, 0.193, 0.101), 0.79, "brick_wall_006", 3.0),
     _row("Gevel_Baksteen_Rood", (0.358, 0.235, 0.167), 0.93, "brick_wall_09", 2.01),
     # Measured from the photograph: 13.5 courses, 7.4 cm each. The catalogue
@@ -199,13 +198,14 @@ ROWS: tuple[Material, ...] = (
     # Measured: 16 courses of 6.6 cm; the catalogue's 4 m would make them 25 cm.
     _row("Gevel_Baksteen_Grijs", (0.315, 0.213, 0.141), 0.7, "brick_wall_003", 1.05),
     _row("Gevel_Baksteen_Oranje", (0.337, 0.183, 0.087), 0.69, "brick_wall_07", 1.7),
-    _row("Gevel_Stuc", srgb(228, 224, 214), 0.91, "white_plaster_02", 1.0, neutral=True),
-    _row("Gevel_Stuc_Geverfd", (0.407, 0.366, 0.351), 0.92, "painted_plaster_wall", 2.0),
+    # Render: a fine, even stucco grain. `white_plaster_02` (1 m) carried
+    # blotches of 0.25 to 0.33 m at 4 % of its brightness, which the neutral
+    # grain lifts to read as a blurred, stained photo across a whole house.
+    _row("Gevel_Stuc", srgb(228, 224, 214), 0.88, "white_stucco", 2.0, neutral=True),
     _row("Gevel_Betonpanelen", (0.404, 0.368, 0.33), 0.87, "concrete_slab_wall", 2.3),
     _row("Gevel_Beton_Glad", (0.266, 0.237, 0.162), 0.74, "concrete_wall_008", 2.71),
     # Cast against boards, the shutter lines left in it.
     _row("Gevel_Beton_Bekisting", (0.257, 0.225, 0.157), 0.77, "concrete_wall_007", 2.16),
-    _row("Gevel_Betonblokken", (0.062, 0.05, 0.034), 0.93, "concrete_block_wall", 2.0),
     # The photograph is red sheet; the light grey of most Dutch sheds instead.
     _row("Gevel_Staalplaat", srgb(150, 156, 158), 0.45, "box_profile_metal_sheet", 2.0,
          neutral=True),
@@ -221,7 +221,10 @@ ROWS: tuple[Material, ...] = (
     # ---- Pitched roofs (package B).
     _row("Dak_Pannen_Rood", (0.311, 0.086, 0.027), 0.92, "clay_roof_tiles_02", 2.5),
     _row("Dak_Pannen_Antraciet", (0.109, 0.106, 0.097), 0.86, "grey_roof_01", 8.0),
-    _row("Dak_Leien", (0.17, 0.163, 0.144), 0.5, "roof_slates_03", 3.0),
+    # Slate is matte: the photograph's own roughness map says 0.5, which lit
+    # the roofs silver-white at a grazing sun. Worn at the row's
+    # (`facades.sets`).
+    _row("Dak_Leien", (0.17, 0.163, 0.144), 0.78, "roof_slates_03", 3.0),
     _row("Dak_Riet", (0.132, 0.118, 0.101), 0.85, "riet_01", 2.5),
     # Galvanised: its metal map is read.
     _row("Dak_Golfplaat", (0.1, 0.098, 0.083), 0.52, "corrugated_iron_02", 2.7, metallic=1.0),
@@ -239,10 +242,25 @@ ROWS: tuple[Material, ...] = (
     _row("M_werfmuur", (0.2, 0.09, 0.06), 0.85, "medieval_red_brick", 2.0,
          hue=srgb(122, 70, 54)),
 
-    # ---- Doors of sheds, barns and kiosks (`src/doors.py`).
-    _row("Deur", (0.16, 0.13, 0.1), 0.7),
-    _row("Staaldeur", (0.3, 0.32, 0.31), 0.45),
-    _row("Kozijn", (0.82, 0.81, 0.77), 0.55),
+    # ---- What fills the openings and finishes the walls and roofs (package
+    # B3, `src/facades/parts.py`, `edges.py`). Frames, doors and sign boards
+    # are tinted to the layout's colours. The buildings are hollow shells, so
+    # the glass is opaque: dark, and smooth enough to mirror the street and
+    # the sky.
+    _row("Glas", srgb(30, 38, 46), 0.06),
+    # Painted timber or aluminium frames; painted doors; steel doors.
+    _row("Kozijn", (0.82, 0.81, 0.77), 0.45),
+    _row("Deur", (0.16, 0.13, 0.1), 0.45),
+    _row("Staaldeur", (0.3, 0.32, 0.31), 0.45, metallic=0.3),
+    # Sills, steps and a church window's tracery: pale natural stone.
+    _row("Dorpel", srgb(176, 174, 168), 0.8),
+    # A roller door's slats: the profiled steel's ribs, turned level.
+    _row("Roldeur", srgb(178, 182, 184), 0.45, "box_profile_metal_sheet", 2.0, neutral=True),
+    # The zinc gutter along a pitched roof's eaves; the aluminium trim along
+    # a flat roof's edge; the plinth along a wall's foot, dark cement.
+    _row("Goot_Zink", srgb(136, 142, 146), 0.5, metallic=0.6),
+    _row("Daktrim", srgb(92, 94, 96), 0.45, metallic=0.5),
+    _row("Plint", srgb(98, 96, 92), 0.74, "concrete_wall_008", 2.71, neutral=True),
     # The cellar windows of the werven (`src/werf.py`): old dark glass.
     _row("Kelderraam", (0.02, 0.025, 0.03), 0.12, kind="glass"),
 
@@ -309,8 +327,6 @@ ATLASES: dict[str, str] = {
     "M_traffic_symbols": "road symbols are artwork, cut out",
     "M_rail": "ballast with the sleepers drawn in, and rail steel: 63,000 sleepers cost nothing",
     "M_tree": "stand-in crowns and trunks: Unity places the owner's trees",
-    "M_facade_openings": "what fills the openings, painted on the panel at the back of each: "
-                         "package B3 builds frames, glass and door leaves in front of it",
 }
 
 

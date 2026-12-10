@@ -12,8 +12,9 @@ sets it back by its reveal (`reveals.set_back`).
 
 The wall and the reveals get UVs in metres along the wall, left to right
 seen from outside, and up from the building's ground, divided by the size of
-their row's photograph (contract 4.2); a panel is stretched over the painted
-opening its layout names (`openings`), or wears a row of its own.
+their row's photograph (contract 4.2); a panel wears glass, or the row its
+kind has (`panel_material`), in metres too. What stands in front of it,
+frames, leaves and sills, is `parts`.
 """
 
 from __future__ import annotations
@@ -27,11 +28,11 @@ from ..facade_layout import FacadeLayout, era_for
 from ..facade_uv import wall_face_keys
 from ..materials import material as table_row
 from ..buildings import (
-    ARCH_APARTMENT as APARTMENT, ARCH_CHURCH as CHURCH, ARCH_HOUSE as HOUSE,
+    ARCH_APARTMENT as APARTMENT, ARCH_BARN as BARN, ARCH_CHURCH as CHURCH, ARCH_HOUSE as HOUSE,
     ARCH_MONUMENTAL as MONUMENTAL, ARCH_OFFICE as OFFICE, ARCH_RETAIL as RETAIL,
     ARCH_SCHOOL as SCHOOL, is_slender,
 )
-from .layouts import MIN_HEIGHT_M, MIN_WIDTH_M, face_layout
+from .layouts import MIN_HEIGHT_M, MIN_WIDTH_M, SHOP_GROUND, face_layout
 from .materials import (
     WallMaterial, fascia_material, kind_material, layout_row, merge_tints, wall_material,
 )
@@ -214,6 +215,14 @@ def blind_openings(face, index: int, layout, segments) -> list:
     return out
 
 
+def entrance_rank(face, building, street: int) -> tuple:
+    """How fit a wall is for a building's one entrance, the higher the
+    better: facing a street, square on before at an angle, then the widest;
+    a barn's in a gable end, where its big doors are, first."""
+    gable = building.archetype == BARN and face.z_max > float(building.wall_top_nap or 0.0) + 1.0
+    return (gable, street, face.width_m)
+
+
 def ground_in_front(face, building, ground_at) -> float | None:
     """The ground in front of a wall that reaches down to its building's
     ground, where it stands higher than the building's own: a street along
@@ -277,10 +286,11 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
     # Where the doors go: on the walls that face a street. 3DBAG cuts a long
     # front into a face at every change of roof, and a door on each made a
     # row of front doors along a public building: a building that is not
-    # housing has one entrance, on its widest wall to the street, square on
-    # before at an angle; housing has one there and on every other wall of a
-    # house's width square on to its street. A building with no wall to a
-    # street has its entrance on its widest wall.
+    # housing or a shop has one entrance, on its widest wall to the street,
+    # square on before at an angle (`entrance_rank`); housing and shops have
+    # one there and on every other wall of a house's width square on to its
+    # street. A building with no wall to a street has its entrance on its
+    # widest wall.
     skip = {tuple(k) for k in skip_keys}
     chosen = [
         i for i, face in enumerate(faces)
@@ -296,9 +306,9 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
         building = buildings.buildings[face.building]
         if face.z_min > building.ground_z_nap + 1.0:
             continue
-        rank = (int(street[index]), face.width_m)
+        rank = entrance_rank(face, building, int(street[index]))
         best = widest.get(face.building)
-        if best is None or rank > (int(street[best]), faces[best].width_m):
+        if best is None or rank > entrance_rank(faces[best], building, int(street[best])):
             widest[face.building] = index
 
     counts = {"walls": 0, "measured": 0, "data+colour": 0, "data": 0, "kind": 0, "openings": 0,
@@ -315,9 +325,11 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
             measured = replace(measured, wall_rgb=sunlit[face.building])
         own = plan.building_material[face.building]
         rgb = own.tint or era_colour(building, face.building)
-        housing = building.function == 0 or building.archetype in (HOUSE, APARTMENT)
+        # A house, and a shop, has a door on each of its fronts to the street.
+        own_door = building.function in (0, 1) or building.archetype in (HOUSE, APARTMENT) \
+            or getattr(building, "ground_kind", "") in SHOP_GROUND
         entrance = widest.get(face.building) == index or (
-            housing and street[index] == 2 and face.width_m >= HOUSE_DOOR_MIN_M)
+            own_door and street[index] == 2 and face.width_m >= HOUSE_DOOR_MIN_M)
         ground = ground_in_front(face, building, ground_at)
         counts["raised_ground"] += ground is not None
         layout = face_layout(
@@ -452,14 +464,11 @@ class WallMesh:
 
     tris: np.ndarray
     building: np.ndarray
-    # Per triangle: an index into `materials` (the walls' rows, and the
-    # panels' that are rows of their own), or `len(materials)` for a panel
-    # wearing its painted opening.
+    # Per triangle: an index into `materials`, the walls' rows and the
+    # panels' (and, once `parts.build_parts` has run, the parts').
     material: np.ndarray
     uv: np.ndarray
     materials: list
-    # Per triangle: the painted opening's cell, -1 for the rest.
-    opening: np.ndarray
     area_m2: dict = field(default_factory=dict)
     # Per triangle: wall, reveal or panel (`ROLE_*`), and the opening a
     # reveal or a panel belongs to, -1 for wall: `openings[i]` is its
@@ -480,15 +489,24 @@ def _face_frame(face):
     return tangent, float(np.dot(face.start, tangent))
 
 
-def panel_material(opening, layout, wall: WallMaterial) -> WallMaterial | None:
-    """What the panel at the back of an opening wears, when it is not its
-    painted opening (None): the sign board over a shop front its colour,
-    a car park's open deck the wall's own concrete, deep in its shadow."""
+# What the panel at the back of an opening wears: glass, opaque, as the
+# buildings are hollow; a roller door its slats (`TURNED_PANELS`: the
+# photograph's ribs stand upright, turned to run level).
+GLASS_MATERIAL = "Glas"
+PANEL_MATERIALS = {"roller": "Roldeur"}
+TURNED_PANELS = frozenset({"roller"})
+
+
+def panel_material(opening, layout, wall: WallMaterial) -> WallMaterial:
+    """What the panel at the back of an opening wears: glass, the roller
+    door's slats, the sign board over a shop front its colour (one that
+    stands out from the wall), a car park's open deck the wall's own
+    concrete, deep in its shadow."""
     if opening.kind == "fascia":
-        return fascia_material(layout.fascia[2] if layout.fascia else None)
+        return fascia_material(layout.fascia[2] if layout.fascia else None, wall=layout.wall_rgb)
     if opening.kind == "deck":
         return wall
-    return None
+    return WallMaterial(PANEL_MATERIALS.get(opening.kind, GLASS_MATERIAL), None)
 
 
 def _on_rim(edges: np.ndarray, tangent, rect) -> bool:
@@ -516,12 +534,11 @@ def _metre_uv(tris, tangent, inward, origin, ground: float, size: float, side=No
     return np.stack([np.where(level, s, d), np.where(level, d, z)], axis=-1) / size
 
 
-def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMesh:
+def cut_walls(buildings, plan: WallPlan, *, origin=(0.0, 0.0)) -> WallMesh:
     """Every wall triangle of every building, cut along its openings, each
-    opening set back by its reveal (`reveals`), with its material and UVs.
-    `atlas` (`openings.OpeningAtlas`) places each painted panel on the
-    painted openings; `origin` is the model's, RD, so the UVs stay small
-    numbers."""
+    opening set back by its reveal (`reveals`) and closed by its panel, with
+    its material and UVs. `origin` is the model's, RD, so the UVs stay
+    small numbers."""
     chunks, owners = [], []
     for index, building in enumerate(buildings.buildings):
         tris = building.all_wall_tris
@@ -530,7 +547,7 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
             owners.append(np.full(len(tris), index, dtype=np.int64))
     if not chunks:
         return WallMesh(np.zeros((0, 3, 3)), np.zeros(0, np.int32), np.zeros(0, np.int16),
-                        np.zeros((0, 3, 2), np.float32), [], np.zeros(0, np.int32))
+                        np.zeros((0, 3, 2), np.float32), [])
     tris = np.concatenate(chunks)
     owner = np.concatenate(owners)
     face_of, keys = wall_face_keys(tris, owner)
@@ -545,7 +562,7 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
             materials.append(m)
         return slot[m]
 
-    out: dict[str, list] = {k: [] for k in ("tris", "owner", "mat", "uv", "cell", "role", "id")}
+    out: dict[str, list] = {k: [] for k in ("tris", "owner", "mat", "uv", "role", "id")}
     openings: list[Recess] = []
     built: dict = {}
     dropped: dict[str, int] = {}
@@ -555,17 +572,16 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
     ox, oy = float(origin[0]), float(origin[1])
     ground = np.array([b.ground_z_nap for b in buildings.buildings], dtype=np.float64)
 
-    def emit(pieces, building, mat, uv, cell=-1, role=ROLE_WALL, ident=-1):
+    def emit(pieces, building, mat, uv, role=ROLE_WALL, ident=-1):
         n = len(pieces)
         out["tris"].append(pieces)
         out["owner"].append(np.full(n, building, dtype=np.int32))
         out["mat"].append(np.full(n, mat, dtype=np.int16))
         out["uv"].append(uv)
-        out["cell"].append(np.full(n, cell, dtype=np.int32))
         out["role"].append(np.full(n, role, dtype=np.int8))
         out["id"].append(np.full(n, ident, dtype=np.int32))
         piece_area = 0.5 * np.linalg.norm(np.cross(pieces[:, 1] - pieces[:, 0], pieces[:, 2] - pieces[:, 0]), axis=1)
-        name = "openings" if role == ROLE_PANEL else (materials[mat].name if mat >= 0 else "openings")
+        name = materials[mat].name
         area[name] = area.get(name, 0.0) + float(piece_area.sum())
 
     for f, key in enumerate(key_rows):
@@ -649,30 +665,20 @@ def cut_walls(buildings, plan: WallPlan, atlas, *, origin=(0.0, 0.0)) -> WallMes
                  _metre_uv(reveal, tangent, inward2, (ox, oy), ground[building], size, side),
                  role=ROLE_REVEAL, ident=ident)
             own = panel_material(o, layout, wall)
-            if own is not None:
-                own_size = max(float(table_row(own.row).size_m), 0.1)
-                emit(panel, building, slot_of(own),
-                     _metre_uv(panel, tangent, inward2, (ox, oy), ground[building], own_size),
-                     role=ROLE_PANEL, ident=ident)
-                continue
-            c = atlas.cell_for(o, layout, era)
-            u0, v0, u1, v1 = atlas.cell_uv(c)
-            ps = panel[:, :, :2] @ tangent
-            uv = np.stack([u0 + (ps - a) / max(b - a, 1e-6) * (u1 - u0),
-                           v0 + (panel[:, :, 2] - z0) / max(z1 - z0, 1e-6) * (v1 - v0)], axis=-1)
-            emit(panel, building, -1, uv, cell=c, role=ROLE_PANEL, ident=ident)
-    material = np.concatenate(out["mat"])
-    material[material < 0] = len(materials)
+            own_size = max(float(table_row(own.row).size_m), 1.0 if own.row == GLASS_MATERIAL else 0.1)
+            uv = _metre_uv(panel, tangent, inward2, (ox, oy), ground[building], own_size)
+            emit(panel, building, slot_of(own), uv[:, :, ::-1] if o.kind in TURNED_PANELS else uv,
+                 role=ROLE_PANEL, ident=ident)
     return WallMesh(
-        tris=np.concatenate(out["tris"]), building=np.concatenate(out["owner"]), material=material,
-        uv=np.concatenate(out["uv"]).astype(np.float32), materials=materials,
-        opening=np.concatenate(out["cell"]), area_m2=area, role=np.concatenate(out["role"]),
+        tris=np.concatenate(out["tris"]), building=np.concatenate(out["owner"]),
+        material=np.concatenate(out["mat"]), uv=np.concatenate(out["uv"]).astype(np.float32),
+        materials=materials, area_m2=area, role=np.concatenate(out["role"]),
         opening_id=np.concatenate(out["id"]), openings=openings, built=built, dropped=dropped,
     )
 
 
 __all__ = [
     "ROLE_PANEL", "ROLE_REVEAL", "ROLE_WALL", "WallMesh", "WallPlan", "blind_openings",
-    "building_colours", "building_storeys", "cut_openings", "cut_walls", "era_colour",
-    "ground_in_front", "is_house", "panel_material", "plan_walls", "street_sides",
+    "building_colours", "building_storeys", "cut_openings", "cut_walls", "entrance_rank",
+    "era_colour", "ground_in_front", "is_house", "panel_material", "plan_walls", "street_sides",
 ]

@@ -1313,6 +1313,7 @@ def save_buildings(
     path: Path,
     *,
     walls=None,
+    parts=None,
     roofs=None,
     photo_textures=None,
 ) -> Path:
@@ -1323,47 +1324,45 @@ def save_buildings(
 
     `walls` (`facades.walls.WallMesh`) are the walls cut along their
     openings, each triangle with its material and UVs; without it the walls
-    are written as 3DBAG gave them, all on the first wall material.
+    are written as 3DBAG gave them, all on the first wall material. The
+    walls as 3DBAG gave them are written in any case (`shell_tris`): with
+    the roofs and the passages, the plain shell the collider is made of.
+    `parts` (`facades.parts.PartMesh`): what stands on the walls and roofs,
+    its materials numbered as the walls'.
     `roofs` is ``(material, uv)`` per roof triangle (`facades.roofs`):
     the pitched roofs' row and UVs, -1 for a roof on its photo.
     `photo_textures` (a photo_textures.PhotoTextureSet) gives the walls that
     wear a photo; their triangles get the atlas page they are on and their
     own texture coordinates.
     """
-    roof_chunks, roof_owner, passage_chunks, passage_owner = [], [], [], []
-    for index, building in enumerate(buildings.buildings):
-        if len(building.roof_tris):
-            roof_chunks.append(building.roof_tris)
-            roof_owner.append(np.full(len(building.roof_tris), index, dtype=np.int32))
-        if len(building.passage_tris):
-            passage_chunks.append(building.passage_tris)
-            passage_owner.append(np.full(len(building.passage_tris), index, dtype=np.int32))
+    owners = buildings.buildings
 
-    def stack(chunks: list[np.ndarray]) -> np.ndarray:
-        if chunks:
-            return np.concatenate(chunks, axis=0).astype(np.float64)
-        return np.zeros((0, 3, 3), dtype=np.float64)
+    def soup(attr: str) -> tuple[np.ndarray, np.ndarray]:
+        chunks = [(i, getattr(b, attr)) for i, b in enumerate(owners) if len(getattr(b, attr))]
+        if not chunks:
+            return np.zeros((0, 3, 3), dtype=np.float64), np.zeros((0,), dtype=np.int32)
+        return (np.concatenate([c for _i, c in chunks]).astype(np.float64),
+                np.concatenate([np.full(len(c), i, dtype=np.int32) for i, c in chunks]))
 
-    def stack_ids(chunks: list[np.ndarray]) -> np.ndarray:
-        if chunks:
-            return np.concatenate(chunks, axis=0)
-        return np.zeros((0,), dtype=np.int32)
-
+    shell_tris, shell_ids = soup("all_wall_tris")
+    roof_tris, roof_ids = soup("roof_tris")
+    passage_tris, passage_ids = soup("passage_tris")
     if walls is None:
-        chunks = [b.all_wall_tris for b in buildings.buildings]
-        wall_tris = stack([c for c in chunks if len(c)])
-        wall_ids = stack_ids([np.full(len(c), i, dtype=np.int32) for i, c in enumerate(chunks) if len(c)])
+        wall_tris, wall_ids = shell_tris, shell_ids
         wall_material = np.zeros(len(wall_tris), dtype=np.int16)
         wall_uv = np.zeros((len(wall_tris), 3, 2), dtype=np.float32)
     else:
         wall_tris, wall_ids = walls.tris, walls.building.astype(np.int32)
         wall_material, wall_uv = walls.material.astype(np.int16), walls.uv
-    roof_tris = stack(roof_chunks)
     if roofs is None:
         roof_material = np.full(len(roof_tris), -1, dtype=np.int16)
         roof_uv = np.zeros((len(roof_tris), 3, 2), dtype=np.float32)
     else:
         roof_material, roof_uv = roofs
+    part_arrays = {} if parts is None else {
+        "part_tris": parts.tris, "part_building": parts.building.astype(np.int32),
+        "part_material": parts.material.astype(np.int16), "part_uv": parts.uv.astype(np.float32),
+    }
 
     photo_arrays: dict = {}
     if photo_textures is not None and len(photo_textures):
@@ -1378,78 +1377,55 @@ def save_buildings(
             "ground_wall_photo_uv": np.zeros((0, 3, 2), np.float32),
         }
 
+    def per_building(get, dtype) -> np.ndarray:
+        return np.array([get(b) for b in owners], dtype=dtype)
+
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         path,
         **photo_arrays,
+        **part_arrays,
         wall_tris=wall_tris,
         wall_building=wall_ids,
-        # Per wall triangle: its wall material, an index into scene.json's
-        # facade walls, the painted openings after them; and its UVs.
+        # Per wall triangle: its material, an index into scene.json's facade
+        # walls; and its UVs.
         wall_material=wall_material,
         wall_uv=np.asarray(wall_uv, dtype=np.float32),
+        shell_tris=shell_tris,
+        shell_building=shell_ids,
         roof_tris=roof_tris,
-        roof_building=stack_ids(roof_owner),
+        roof_building=roof_ids,
         # Per roof triangle: its tiles, an index into scene.json's facade
         # roof_tiles, or -1 for the photo; and the tiles' UVs.
         roof_material=np.asarray(roof_material, dtype=np.int16),
         roof_tile_uv=np.asarray(roof_uv, dtype=np.float32),
         # The lining of the passages under buildings, in a material of its own.
-        passage_tris=stack(passage_chunks),
-        passage_building=stack_ids(passage_owner),
-        build_year=np.array(
-            [b.build_year or 0 for b in buildings.buildings], dtype=np.int32
-        ),
-        archetype=np.array(
-            [b.archetype for b in buildings.buildings], dtype=np.int32
-        ),
-        kind=np.array([getattr(b, "kind", "") for b in buildings.buildings], dtype="U32"),
+        passage_tris=passage_tris,
+        passage_building=passage_ids,
+        build_year=per_building(lambda b: b.build_year or 0, np.int32),
+        archetype=per_building(lambda b: b.archetype, np.int32),
+        kind=per_building(lambda b: getattr(b, "kind", ""), "U32"),
         # The same in words, for whoever clicks on it; a shed the BAG gives
         # no unit is a shed even when no register says so.
-        kind_label=np.array([kind_label(b) for b in buildings.buildings], dtype="U32"),
-        function=np.array(
-            [-1 if b.function is None else b.function for b in buildings.buildings],
-            dtype=np.int32,
-        ),
+        kind_label=per_building(kind_label, "U32"),
+        function=per_building(lambda b: -1 if b.function is None else b.function, np.int32),
         # Fixed-width unicode rather than object dtype, so loading the archive
         # never needs allow_pickle.
-        building_ids=np.array(
-            [b.identifier for b in buildings.buildings], dtype="U64"
-        ),
-        ground_z_nap=np.array(
-            [b.ground_z_nap for b in buildings.buildings], dtype=np.float64
-        ),
-        roof_max_nap=np.array(
-            [b.roof_max_nap for b in buildings.buildings], dtype=np.float64
-        ),
-        height_m=np.array(
-            [b.height_m for b in buildings.buildings], dtype=np.float64
-        ),
-        wall_height_m=np.array(
-            [b.wall_height_m for b in buildings.buildings], dtype=np.float64
-        ),
-        floors=np.array([b.floors for b in buildings.buildings], dtype=np.int32),
+        building_ids=per_building(lambda b: b.identifier, "U64"),
+        ground_z_nap=per_building(lambda b: b.ground_z_nap, np.float64),
+        roof_max_nap=per_building(lambda b: b.roof_max_nap, np.float64),
+        height_m=per_building(lambda b: b.height_m, np.float64),
+        wall_height_m=per_building(lambda b: b.wall_height_m, np.float64),
+        floors=per_building(lambda b: b.floors, np.int32),
         # What the registers say it is and call it, what is in it, its address
         # and its rijksmonument number (0: none), for the Blender stage to
         # carry onto the building's object.
-        landmark=np.array(
-            [getattr(b, "landmark", "") for b in buildings.buildings], dtype="U64",
-        ),
-        name=np.array(
-            [getattr(b, "landmark_name", "") for b in buildings.buildings], dtype="U64",
-        ),
-        occupants=np.array(
-            [occupants_label(b) for b in buildings.buildings], dtype="U128",
-        ),
-        address=np.array(
-            [getattr(b, "address", "") for b in buildings.buildings], dtype="U200",
-        ),
-        address_count=np.array(
-            [getattr(b, "address_count", 0) for b in buildings.buildings], dtype=np.int32,
-        ),
-        monument=np.array(
-            [getattr(b, "monument", None) or 0 for b in buildings.buildings], dtype=np.int64
-        ),
+        landmark=per_building(lambda b: getattr(b, "landmark", ""), "U64"),
+        name=per_building(lambda b: getattr(b, "landmark_name", ""), "U64"),
+        occupants=per_building(occupants_label, "U128"),
+        address=per_building(lambda b: getattr(b, "address", ""), "U200"),
+        address_count=per_building(lambda b: getattr(b, "address_count", 0), np.int32),
+        monument=per_building(lambda b: getattr(b, "monument", None) or 0, np.int64),
         lod=np.array(buildings.lod),
     )
     LOG.info("wrote %s (%d buildings)", path, len(buildings))

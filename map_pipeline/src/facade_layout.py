@@ -23,7 +23,7 @@ From the photos of one wall, each straightened square-on at ``M_PER_PX``
 * the ground storey: a shop front -- glass between piers under a fascia --
   or a house front, a door and windows, decided by what the BAG says the
   building is for and by how much glass the photos see down there;
-* the colour of the window frames and of the glass.
+* the colour of the window frames (the glass is the table's `Glas`).
 
 The views of a wall are not blended into one picture, which ghosts when they
 disagree by a few centimetres. Each is read on its own and their profiles
@@ -120,7 +120,6 @@ class FacadeLayout:
     openings: list[Opening] = field(default_factory=list)
     wall_rgb: tuple = (150, 90, 70)
     frame_rgb: tuple = (235, 232, 222)
-    glass_rgb: tuple = (40, 52, 64)
     material: str = "brick"  # brick, plaster, stone
     ground: str = "none"  # shop, house, none
     # The sign band over a shop front: (z0, z1, rgb).
@@ -153,10 +152,8 @@ class FacadeLayout:
 
     def to_dict(self) -> dict:
         out = asdict(self)
-        out["openings"] = [
-            {k: (round(v, 3) if isinstance(v, float) else v) for k, v in asdict(o).items()}
-            for o in self.openings
-        ]
+        out["openings"] = [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in asdict(o).items()}
+                           for o in self.openings]
         out["floors"] = [round(f, 3) for f in self.floors]
         for key in ("width_m", "z_min", "z_max", "ground_z", "eave_z", "quality"):
             out[key] = round(float(out[key]), 3)
@@ -738,9 +735,8 @@ def measure_layout(
 
 
 def _read_frames(layout, windows, views, z_of_row, m_per_px) -> None:
-    """Frame colour: the pale or dark ring just inside each window; glass:
-    its middle."""
-    rings, middles = [], []
+    """Frame colour: the pale or dark ring just inside each window."""
+    rings = []
     for o in windows:
         r0 = int(np.searchsorted(-z_of_row, -o.z1))
         r1 = int(np.searchsorted(-z_of_row, -o.z0))
@@ -753,13 +749,9 @@ def _read_frames(layout, windows, views, z_of_row, m_per_px) -> None:
             wt = weight[r0:r1, c0:c1]
             ring = np.zeros(block.shape[:2], dtype=bool)
             ring[:t, :] = ring[-t:, :] = ring[:, :t] = ring[:, -t:] = True
-            inner = np.zeros_like(ring)
-            inner[2 * t:-2 * t, 2 * t:-2 * t] = True
             good = wt > 0.5
             if (ring & good).sum() > 20:
                 rings.append(block[ring & good])
-            if (inner & good).sum() > 20:
-                middles.append(block[inner & good])
     if rings:
         ring = np.concatenate(rings)
         light = ring @ np.array([0.299, 0.587, 0.114])
@@ -771,12 +763,6 @@ def _read_frames(layout, windows, views, z_of_row, m_per_px) -> None:
         # wide into: no frame was seen, and the era's stays.
         if np.abs(frame - wall).max() > 28.0:
             layout.frame_rgb = tuple(int(v) for v in frame)
-    if middles:
-        # Glass in a photo is the sky or the room behind it, whichever the
-        # light gave; drawn, it is dark glass with a hint of that.
-        seen = np.median(np.concatenate(middles), axis=0)
-        base = np.array([44.0, 56.0, 68.0])
-        layout.glass_rgb = tuple(int(v) for v in np.clip(0.75 * base + 0.25 * seen, 0, 90))
 
 
 def _read_ground(layout, reading, views, labs, wall_lab, ground_top, function, m_per_px, windows, ground_row=()) -> None:
@@ -1140,7 +1126,7 @@ def layout_from_data(
             else:
                 layout.openings.append(Opening("window", a, b, g0 + 0.9, max(g0 + 1.8, top - 0.45)))
         layout.door_rgb = tuple(int(v) for v in rng.choice(
-            np.array([(40, 58, 46), (52, 38, 32), (30, 32, 36), (96, 36, 32), (34, 48, 74)]), axis=0))
+            np.array([(46, 76, 58), (104, 56, 40), (34, 36, 40), (122, 40, 34), (42, 62, 100)]), axis=0))
     layout.quality = 0.0
     layout.notes.append(f"from the registers: {era.name}, {len(layout.floors)} storeys, {len(columns)} bays")
     return layout

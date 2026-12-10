@@ -95,6 +95,7 @@ SLENDER_OLD_UNTIL = 1940
 # a measured colour takes the nearest.
 FASCIA_MATERIAL = "Pui_Bord"
 FASCIA_RGB = ((38, 40, 44), (64, 32, 30), (30, 52, 44), (196, 190, 176), (44, 56, 82))
+FASCIA_CONTRAST = 25.0
 
 # The colour of a tint is rounded to this many sRGB steps a channel.
 TINT_STEP = 8
@@ -153,11 +154,19 @@ def wall_material(row: str, rgb) -> WallMaterial:
     return WallMaterial(row, tint)
 
 
-def fascia_material(rgb) -> WallMaterial:
+def fascia_material(rgb, wall=None) -> WallMaterial:
     """The sign board's material: `FASCIA_MATERIAL` in the shop colour
-    nearest `rgb`, the first for none."""
+    nearest `rgb`, the first for none; and of those that stand out from the
+    `wall` colour by `FASCIA_CONTRAST` (CIE lightness), a pale board on pale
+    plaster barely showed."""
     palette = np.asarray(FASCIA_RGB, dtype=np.float64)
-    k = 0 if rgb is None else int(np.argmin(((lab(palette) - lab(np.asarray(rgb, float))) ** 2).sum(axis=1)))
+    shades = lab(palette)
+    choices = np.arange(len(palette))
+    if wall is not None:
+        apart = np.abs(shades[:, 0] - float(lab(np.asarray(wall, float))[0])) >= FASCIA_CONTRAST
+        choices = choices[apart] if apart.any() else choices
+    k = 0 if rgb is None and 0 in choices else int(choices[np.argmin(
+        ((shades[choices] - lab(np.asarray(rgb if rgb is not None else FASCIA_RGB[0], float))) ** 2).sum(axis=1))])
     return wall_material(FASCIA_MATERIAL, FASCIA_RGB[k])
 
 
