@@ -3253,11 +3253,10 @@ wall's foot. Every door, a shed's included, is one of these
 (`src/doors.py` says which kind).
 
 **Shop names** go on the sign boards and on the shop signs
-(`src/shop_names.py`). A board takes the name of the named OpenStreetMap
-shop, cafe, office or hotel nearest it in its own building; a flat or
-hanging shop sign the nearest in its building within 8 m. A place on the
-street's floor, or with no `level`, comes first, one below it next, one
-upstairs never; an ATM, a bicycle park or a work of art is no name over a
+(`src/shop_names.py`). A board, or a flat or hanging shop sign, takes the
+name of the named OpenStreetMap shop, cafe, office or hotel nearest it in
+its own building, within 8 m. A place on the street's floor, or with no
+`level`, comes first, one below it next, one upstairs never; an ATM, a bicycle park or a work of art is no name over a
 door. Each name is drawn once on `shop_names.png`, in white or near-black
 letters on its board's colour (white for a sign alone), and worn by
 `M_shop_names`: on a board as a quad 5 mm in front of it, in its building;

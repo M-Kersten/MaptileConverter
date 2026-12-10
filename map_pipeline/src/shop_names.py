@@ -2,11 +2,11 @@
 
 OpenStreetMap names the shops, cafes, offices and hotels in a building
 (`landmarks.named_places`). The sign board over each shop front (a `fascia`
-opening, `facades.parts`) takes the name of the one nearest it in its own
-building, and each flat or hanging shop sign on a wall (`street_objects`) the
-one nearest it in its building within `SIGN_REACH_M`: one on the street's
-floor where there is one, else one below it, never one upstairs. A board or a
-sign with none keeps its plain look.
+opening, `facades.parts`) and each flat or hanging shop sign on a wall
+(`street_objects`) take the name of the one nearest them in their own
+building within `REACH_M`: one on the street's floor where there is one, else
+one below it, never one upstairs. A board or a sign with none keeps its plain
+look.
 
 Each name is drawn once for each cell it needs, wide for a board or a flat
 sign and near square for a hanging sign's panel: in white or near-black
@@ -51,8 +51,10 @@ NOT_SIGNED = {
 }
 # A point this far outside a footprint is still its building's (OpenStreetMap
 # often puts a shop on its front wall); a sign stands this far from its wall
-# at most (a hanging sign 0.7 m); and takes a name from this near.
-PLACE_WITHIN_M, SIGN_WITHIN_M, SIGN_REACH_M = 1.0, 1.0, 8.0
+# at most (a hanging sign 0.7 m). A board or a sign takes a name from this
+# near: nine in ten boards in a building with one place and one shop front
+# are, and past it a big building's one restaurant named 67 boards.
+PLACE_WITHIN_M, SIGN_WITHIN_M, REACH_M = 1.0, 1.0, 8.0
 # The cells a name is drawn in, px: wide for a board or a flat sign (1.8 by
 # 0.45 m), near square for a hanging sign's panel (0.6 by 0.7 m); and which a
 # sign of each kind wears.
@@ -209,7 +211,7 @@ def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path
         r = walls.openings[i]
         a, b = r.origin, r.origin + r.along * r.width
         place = choose(by_building.get(int(r.building), ()),
-                       lambda xy, a=a, b=b: segment_distance(xy, a, b))
+                       lambda xy, a=a, b=b: segment_distance(xy, a, b), REACH_M)
         if place is not None:
             on_boards[i] = place.name
     signs = np.flatnonzero(np.isin(furniture.kind, list(SIGN_CELLS))) if n else np.zeros(0, np.int64)
@@ -217,7 +219,7 @@ def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path
     for j in signs:
         xy = furniture.xy[j]
         place = choose(by_building.get(footprints.nearest(xy, SIGN_WITHIN_M), ()),
-                       lambda p, xy=xy: math.dist(p, xy[:2]), SIGN_REACH_M)
+                       lambda p, xy=xy: math.dist(p, xy[:2]), REACH_M)
         if place is not None:
             on_signs[int(j)] = place.name
 
@@ -266,7 +268,7 @@ def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path
 
 
 __all__ = [
-    "CELLS", "NAMES_FILE", "NAME_MATERIAL", "NOT_SIGNED", "PLACE_KEYS", "SIGN_CELLS", "SIGN_REACH_M",
+    "CELLS", "NAMES_FILE", "NAME_MATERIAL", "NOT_SIGNED", "PLACE_KEYS", "REACH_M", "SIGN_CELLS",
     "ShopNames", "board_colours", "board_decal", "choose", "draw_name", "draw_sheet", "floor_rank",
     "ink_on", "name_shops", "segment_distance",
 ]

@@ -86,7 +86,7 @@ class TestPlaces(unittest.TestCase):
 
 
 class TestNamingShops(unittest.TestCase):
-    """Two buildings, three boards, five signs, on made-up geometry."""
+    """Three buildings, four boards, five signs, on made-up geometry."""
 
     def setUp(self):
         from src.buildings import BuildingSet
@@ -95,17 +95,19 @@ class TestNamingShops(unittest.TestCase):
 
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        buildings = BuildingSet(buildings=[_building("a", 0, 0, 20, 10), _building("b", 30, 0, 40, 10)])
+        buildings = BuildingSet(buildings=[_building("a", 0, 0, 20, 10), _building("b", 30, 0, 40, 10),
+                                           _building("c", 50, 0, 80, 10)])
         osm = SimpleNamespace(nodes=[
             _node("Bakker Bart", 4, 1, shop="bakery"),
             _node("Bloemist", 18, -0.5, shop="florist"),
             _node("Kantoor Boven", 14, 1, office="company", level="1"),
             _node("Kelder Cafe", 14, 2, amenity="cafe", level="-1"),
+            _node("Hotel", 54, 1, tourism="hotel"),  # 16 m from c's only board
         ])
         self.pale, self.dark = (196, 190, 176), (38, 40, 44)
-        self.walls = SimpleNamespace(openings=[_fascia(0, 2, 6), _fascia(0, 12, 16), _fascia(1, 32, 38)],
-                                     materials=[])
-        parts = _boards(self.walls, [self.pale, self.dark, self.dark])
+        self.walls = SimpleNamespace(openings=[_fascia(0, 2, 6), _fascia(0, 12, 16), _fascia(1, 32, 38),
+                                               _fascia(2, 70, 74)], materials=[])
+        parts = _boards(self.walls, [self.pale, self.dark, self.dark, self.pale])
         self.before = len(parts.tris)
         furniture = FurnitureSet(
             xy=np.array([[5.0, -0.06], [14.0, -0.7], [35.0, -0.06], [5.0, 30.0], [6.0, -0.5]]),
@@ -116,7 +118,8 @@ class TestNamingShops(unittest.TestCase):
         from src.shop_names import NAME_MATERIAL
 
         stats = self.names.stats
-        self.assertEqual((stats["fascias"], stats["fascias_named"]), (3, 2))
+        # b has no place, and c's is too far from its board.
+        self.assertEqual((stats["fascias"], stats["fascias_named"]), (4, 2))
         self.assertEqual((stats["signs"], stats["signs_named"]), (4, 2))
         self.assertEqual((stats["names"], stats["cells"]), (2, 3))
         named = np.isfinite(self.names.sign_uv).all(axis=1)
