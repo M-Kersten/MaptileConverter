@@ -3252,6 +3252,18 @@ a zinc gutter (`Goot_Zink`) along every pitched eave, an aluminium trim
 wall's foot. Every door, a shed's included, is one of these
 (`src/doors.py` says which kind).
 
+**Shop names** go on the sign boards and on the shop signs
+(`src/shop_names.py`). A board takes the name of the named OpenStreetMap
+shop, cafe, office or hotel nearest it in its own building; a flat or
+hanging shop sign the nearest in its building within 8 m. A place on the
+street's floor, or with no `level`, comes first, one below it next, one
+upstairs never; an ATM, a bicycle park or a work of art is no name over a
+door. Each name is drawn once on `shop_names.png`, in white or near-black
+letters on its board's colour (white for a sign alone), and worn by
+`M_shop_names`: on a board as a quad 5 mm in front of it, in its building;
+on a sign as the UVs of its board's street face (both faces of a hanging
+sign's panel). A board or a sign with no name keeps its plain look.
+
 **Pitched roofs**, steeper than 10 degrees (but a crease 3DBAG leaves in a
 flat roof, under 8 m² and 25 degrees), wear tiles chosen by their own
 8 cm photo (`src/facades/roofs.py`): red clay where a quarter of the photo is
