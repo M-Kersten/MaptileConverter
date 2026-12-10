@@ -368,6 +368,33 @@ def footprint(building):
     return None if shape.is_empty else shape
 
 
+class BuildingIndex:
+    """The buildings' footprints, indexed: which building a point is in or
+    stands against."""
+
+    def __init__(self, owners):
+        import shapely
+
+        self.shapes, self.owners = [], []
+        for i, building in enumerate(owners):
+            shape = footprint(building)
+            if shape is not None:
+                self.shapes.append(shape)
+                self.owners.append(i)
+        self.tree = shapely.STRtree(np.array(self.shapes, dtype=object)) if self.shapes else None
+
+    def nearest(self, xy, within: float) -> int:
+        """The index of the building nearest `xy`, inside counting as 0 m,
+        within `within` metres; -1 for none."""
+        import shapely
+
+        point = shapely.Point(float(xy[0]), float(xy[1]))
+        hits = self.tree.query(point, predicate="dwithin", distance=within) if self.tree else ()
+        if not len(hits):
+            return -1
+        return self.owners[int(min(hits, key=lambda i: self.shapes[int(i)].distance(point)))]
+
+
 # A named point with one of these is someone in the building: a shop, a cafe,
 # an office, a hotel.
 OCCUPANT_KEYS = ("shop", "amenity", "office", "craft", "tourism", "leisure", "healthcare")
@@ -379,6 +406,46 @@ def occupant_name(tags: dict) -> str:
     if name and any(key in tags for key in OCCUPANT_KEYS):
         return name[:64]
     return ""
+
+
+@dataclass(frozen=True)
+class Place:
+    """A named point in or against a building: its name, where it is (RD),
+    the lowest floor it is on (0 the street's, None where untagged) and the
+    building's index."""
+
+    name: str
+    xy: tuple
+    level: float | None
+    building: int
+
+
+def level_of(tags: dict) -> float | None:
+    """The lowest floor an OpenStreetMap `level` names ("0;1" is 0), or None."""
+    found = []
+    for part in str(tags.get("level") or "").replace(",", ";").split(";"):
+        try:
+            found.append(float(part))
+        except ValueError:
+            continue
+    return min(found) if found else None
+
+
+def named_places(osm, index: BuildingIndex, keys, within: float, skip: dict | None = None) -> list[Place]:
+    """The named points tagged with one of `keys` in a building or within
+    `within` metres of one, each with the nearest; but a value `skip` lists
+    for its key (an ATM, a bicycle park), which is no one's name over a door."""
+    skip = skip or {}
+    out = []
+    for node in (getattr(osm, "nodes", None) or []):
+        name = str(node.tags.get("name") or "").strip()
+        tagged = [key for key in keys if key in node.tags]
+        if not name or not tagged or all(node.tags[k] in skip.get(k, ()) for k in tagged):
+            continue
+        building = index.nearest(node.xy, within)
+        if building >= 0:
+            out.append(Place(name, (float(node.xy[0]), float(node.xy[1])), level_of(node.tags), building))
+    return out
 
 
 def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
@@ -431,15 +498,10 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
         elif name and name not in building.occupants:
             building.occupants.append(name)
 
-    shapes, kept = [], []
-    for building in owners:
-        shape = footprint(building)
-        if shape is not None:
-            shapes.append(shape)
-            kept.append(building)
-    if not shapes:
+    footprints = BuildingIndex(owners)
+    if footprints.tree is None:
         return stats
-    tree = shapely.STRtree(np.array(shapes, dtype=object))
+    tree, shapes, kept = footprints.tree, footprints.shapes, [owners[i] for i in footprints.owners]
 
     for area in (landmarks.areas if landmarks else []):
         special = [t for t in area.types if t in SPECIAL or kind_from_top10([t])]
@@ -465,12 +527,10 @@ def apply_landmarks(buildings, landmarks: Landmarks | None, osm=None) -> dict:
                         stats["from_top10nl"] += 1
 
     for monument in (landmarks.monuments if landmarks else []):
-        point = shapely.Point(*monument.xy)
-        hits = tree.query(point, predicate="dwithin", distance=0.5)
-        if not len(hits):
+        found = footprints.nearest(monument.xy, 0.5)
+        if found < 0:
             continue
-        index = min(hits, key=lambda i: shapes[int(i)].distance(point))
-        building = kept[int(index)]
+        building = owners[found]
         if getattr(building, "monument", None) is None:
             building.monument = monument.number
             building.monument_category = monument.category
@@ -542,8 +602,12 @@ __all__ = [
     "TypedArea",
     "WORSHIP",
     "apply_landmarks",
+    "BuildingIndex",
     "fetch_landmarks",
     "footprint",
+    "level_of",
+    "named_places",
     "parse_monuments",
     "parse_top10",
+    "Place",
 ]
