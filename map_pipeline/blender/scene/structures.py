@@ -164,7 +164,8 @@ def build_barriers(scene: dict, work_dir: Path, material, fence_material=None):
     the quay walls on their own collision layer without selecting anything by
     hand. Nearly all of them share one material, so the split costs nothing to
     draw; the see-through ones get a second, alpha-clipped one, because a fence
-    is mostly holes and a solid slab reads as a hoarding.
+    is mostly holes and a solid slab reads as a hoarding. A type need not be
+    one colour: each face takes the atlas patch of its own triangles.
     """
     barriers_file = scene.get("barriers", {}).get("file")
     if not barriers_file or not (work_dir / barriers_file).is_file():
@@ -215,11 +216,14 @@ def build_barriers(scene: dict, work_dir: Path, material, fence_material=None):
             loop_uv = uv[used][loops].copy()
             loop_uv[:, 0] /= tile_m      # U tiles along the run; V does not
         else:
-            patch = np.asarray(
-                table.get(material_names[int(material_of[mask][0])], (0.125, 0.75)),
-                dtype=np.float64,
-            )
-            loop_uv = np.tile(patch, (len(loops), 1))
+            # Each face in the patch of its own material: a wall under a
+            # metre is stone and one over it brick, and both are walls. A
+            # quad is the pair of triangles it was cut into.
+            patches = np.asarray(
+                [table.get(m, (0.125, 0.75)) for m in material_names], dtype=np.float64
+            ).reshape(-1, 2)
+            first = np.concatenate([[0], np.cumsum(np.where(sizes == 4, 2, 1))[:-1]])
+            loop_uv = patches[np.repeat(material_of[mask][first], sizes)]
 
         objects.append(
             build_mesh_object(

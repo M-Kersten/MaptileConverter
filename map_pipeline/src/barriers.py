@@ -15,12 +15,12 @@ standing in a field -- which is exactly what the model looked like. The quay
 walls matter more still: an Utrecht canal without its wall is a trench.
 
 None of it carries a height. The BGT surveys the footprint of a wall and the
-line of a fence, and stops there. So the heights come from a table by type,
-which is honest about being an assumption and puts it somewhere a level
-designer can change it, rather than from AHN -- a fence is thinner than the
-half-metre height grid can see, and a wall against a building takes the
-building's height, which is the same trap the tree heights had to be dug out
-of.
+line of a fence, and stops there. A fence's height comes from a table by
+type, which is honest about being an assumption and puts it somewhere a
+level designer can change it: a fence is thinner than the half-metre height
+grid can see. A wall on the ground is wide enough to measure, and is
+(`walls`): the table's two metres of brick stood a garden wall round every
+tree bed and in every pond.
 
 Two families of geometry, and they need different treatment:
 
@@ -48,6 +48,7 @@ from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .rails import clip_line_to_bbox, densify, offset_normals
 from .surfaces import clip_ring_to_bbox
+from .walls import PARAPET_M, WALL_CLASSES, WallSurvey, outline, summary
 
 LOG = logging.getLogger(__name__)
 
@@ -435,26 +436,11 @@ def _footprint_lookup(buildings):
     return under
 
 
-# A wall on a bridge deck (relatieve_hoogteligging above 0) is a parapet this
-# tall: the BGT gives no height, and a wall's two metres boxed the bridges in.
-PARAPET_M = 1.0
-
 # A fence on a bridge deck is its railing, this tall: the same as the railings
 # drawn along a deck that has none (`railings.HEIGHT_M`). The BGT gives no
 # height here either, and a fence's 1.8 m caged every deck and stair at
 # Utrecht Centraal in bars a head taller than the people on them.
 RAILING_M = 1.0
-
-# A wall on the ground within this of a bridge deck, on ground no more than
-# `WING_STEP_M` below the deck there, is a wing wall: the parapet along the
-# bridge's ramp. The BGT puts it at level 0, so it got a garden wall's two
-# metres, and where the bank drops into the canal beside the abutment its top
-# dropped with it: a brown wedge either side of every Utrecht singel bridge.
-WING_REACH_M = 3.0
-WING_STEP_M = 0.5
-# Its outline is read this often for that: the BGT draws a wall by its
-# corners, and a wall's two ends say nothing about the deck beside its middle.
-WING_SAMPLE_M = 1.0
 
 # A canopy left smaller than this once the buildings are cut out of it is a
 # sliver along a facade, not a roof.
@@ -839,7 +825,9 @@ LINE_STYLES: dict[tuple[str, str], BarrierStyle] = {
     ("scheiding_lijn", "hek"): BarrierStyle(
         "fence", 1.8, 0.06, "paint", see_through=True
     ),
-    ("scheiding_lijn", "muur"): BarrierStyle("wall", 2.0, 0.24, "brick"),
+    # A wall on the ground is measured, and its class says what it is made
+    # of (`walls`); this is a wall the survey cannot see, and a parapet.
+    ("scheiding_lijn", "muur"): BarrierStyle("wall", WALL_CLASSES["wall"].unmeasured_m, 0.24, "brick"),
     ("scheiding_lijn", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.40, "concrete"),
     ("scheiding_lijn", "walbescherming"): BarrierStyle(
         "bank_protection", 0.5, 0.30, "concrete"
@@ -854,7 +842,7 @@ LINE_STYLES: dict[tuple[str, str], BarrierStyle] = {
 # Areal types. A wall the BGT drew as a polygon is wider than half a metre, so
 # its own outline gives the thickness and only the height is assumed.
 AREA_STYLES: dict[tuple[str, str], BarrierStyle] = {
-    ("scheiding_vlak", "muur"): BarrierStyle("wall", 2.0, 0.0, "brick"),
+    ("scheiding_vlak", "muur"): BarrierStyle("wall", WALL_CLASSES["wall"].unmeasured_m, 0.0, "brick"),
     ("scheiding_vlak", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.0, "concrete"),
     ("gebouwinstallatie", "toegangstrap"): BarrierStyle("steps", 0.9, 0.0, "stone"),
     ("gebouwinstallatie", "bordes"): BarrierStyle("stoop", 0.4, 0.0, "stone"),
@@ -965,6 +953,8 @@ class BarrierSet:
         default_factory=lambda: np.zeros((0, 3), np.int32)
     )
     collision_thickness_m: float = 0.0
+    # Each wall on the ground: its class, height and survey (`walls.WallRecord`).
+    walls: list = field(default_factory=list)
 
     def __len__(self) -> int:
         return int(len(self.triangles))
@@ -975,6 +965,8 @@ class BarrierSet:
             "vertices": int(len(self.vertices)),
             **self.counts,
         }
+        if self.walls:
+            out["walls_on_the_ground"] = summary(self.walls)
         if len(self.collision_triangles):
             out["collision_triangles"] = int(len(self.collision_triangles))
             out["collision_thickness_m"] = round(self.collision_thickness_m, 3)
@@ -1243,6 +1235,8 @@ def build_barriers(
     osm=None,
     survey_at=None,
     blocked=None,
+    trees=None,
+    surfaces=None,
 ) -> BarrierSet:
     """Fetch every barrier collection and turn it into draped geometry.
 
@@ -1252,7 +1246,9 @@ def build_barriers(
     climb the way the bare earth `survey_at` rises.
 
     `surface_at(x, y)` is the surface model (AHN DSM), NaN where it has no
-    reading. A canopy's top is read from it (`_measured_top`).
+    reading. A canopy's top is read from it (`_measured_top`), and so is a
+    wall's on the ground, clear of the `trees`' crowns and told by its
+    `surfaces`' water and sunken roads what kind of wall it is (`walls`).
 
     `skip_styles` names styles left to someone else: the layered style builds
     quay walls as the face of the quay (`harbour`), not a wall standing on it.
@@ -1268,6 +1264,8 @@ def build_barriers(
     and another copy in the npz, so it is off unless `export.collision` asked
     for it.
     """
+    import shapely
+
     result = BarrierSet()
     if not bool(barriers_cfg.get("enabled", True)):
         LOG.info("barriers disabled")
@@ -1302,47 +1300,13 @@ def build_barriers(
         deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(below.shape)
         return np.where(np.isfinite(deck), np.fmax(deck, below), below)
 
-    def deck_near(x, y):
-        """The deck within `WING_REACH_M`; past its end, the street its hump
-        comes down to (`structures.deck_profile`). NaN off every deck."""
-        try:
-            return deck_at(x, y, reach=WING_REACH_M)
-        except TypeError:  # a plain f(x, y), as in the tests
-            return deck_at(x, y)
-
-    def wing_top(x, y):
-        """What a wing wall's top stands over: the street or the deck."""
-        below = np.asarray(terrain.surface(x, y), dtype=np.float64)
-        deck = np.asarray(deck_near(x, y), dtype=np.float64).reshape(below.shape)
-        return np.where(np.isfinite(deck), np.fmax(deck, below), below)
-
-    def is_wing(geometry) -> bool:
-        """A wall beside a bridge's end, on the street the deck meets.
-
-        Not a wall down on a wharf under the bridge: its ground is metres
-        below the deck over it. Each point on the wall is weighed against
-        the deck beside that point, not the wall's highest ground against its
-        lowest deck: a wall 155 m along the bus lane at Utrecht Centraal had
-        a low deck piece by one end, ground in its middle as high as that
-        piece less half a metre, and the station square's deck 6.8 m up by
-        the other end; the whole wall went up to the square, 8 m of brick.
-        """
-        import shapely
-
-        try:
-            outline = shapely.segmentize(shapely.geometry.shape(geometry), WING_SAMPLE_M)
-            xy = shapely.get_coordinates(outline)
-        except Exception:  # noqa: BLE001 - a broken outline is just a wall
-            return False
-        if not len(xy):
-            return False
-        deck = np.asarray(deck_near(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
-        near = np.isfinite(deck)
-        if not near.any():
-            return False
-        ground = np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
-        meets = near & np.isfinite(ground) & (ground >= deck - WING_STEP_M)
-        return bool(meets.any())
+    # What each wall stands on and how tall it is: beside a bridge, or on
+    # the ground measured off the survey (`walls`).
+    survey = WallSurvey(
+        terrain, surface_at=surface_at, survey_at=survey_at, deck_at=deck_at,
+        footprints_under=footprints_under, trees=trees, heights=heights,
+        water=getattr(surfaces, "water", None), areas=getattr(surfaces, "areas", None),
+    )
 
     def styled(table, collection, plus_type, raised=False):
         style = table.get((collection, plus_type))
@@ -1391,15 +1355,13 @@ def build_barriers(
             base = None
             table = LINE_STYLES if geometry_type in ("LineString", "MultiLineString") else AREA_STYLES
             plain = table.get((collection, plus_type))
-            if (
-                not raised and deck_at is not None
-                and plain is not None and plain.name == "wall"
-                and is_wing(geometry)
-            ):
+            wall = plain is not None and plain.name == "wall"
+            if not raised and wall and survey.is_wing(geometry):
                 # A wing wall: a parapet over the street the bridge comes
                 # down to, its foot down the bank to the ground under it.
-                raised, ground, base = True, wing_top, terrain.surface
+                raised, ground, base = True, survey.wing_top, terrain.surface
                 counts["wing_walls"] = counts.get("wing_walls", 0) + 1
+            on_the_ground = wall and not raised
 
             if geometry_type in ("LineString", "MultiLineString"):
                 style = styled(LINE_STYLES, collection, plus_type, raised)
@@ -1417,21 +1379,24 @@ def build_barriers(
                     for piece in clip_line_to_bbox(line[:, :2], bbox):
                         if _length(piece) < MIN_LENGTH_M:
                             continue
+                        drawn, top_on, foot_on = style, ground, base
+                        if on_the_ground:
+                            drawn, top_on, foot_on = survey.stand(shapely.LineString(piece), style)
                         dense, _profile = _drape_points(
-                            piece, base or ground, step_m, drape_tolerance_m
+                            piece, foot_on or top_on, step_m, drape_tolerance_m
                         )
                         verts, tris, uvs = _sweep_line(
-                            dense, ground, style, base=base
+                            dense, top_on, drawn, base=foot_on
                         )
                         if len(tris):
                             chunks.append(
-                                (verts, tris, uvs, style)
+                                (verts, tris, uvs, drawn)
                             )
-                            counts[style.name] = counts.get(style.name, 0) + 1
-                            fat = collider_for(style)
+                            counts[drawn.name] = counts.get(drawn.name, 0) + 1
+                            fat = collider_for(drawn)
                             if fat is not None:
                                 c_verts, c_tris, _ = _sweep_line(
-                                    dense, ground, fat, base=base
+                                    dense, top_on, fat, base=foot_on
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))
@@ -1444,7 +1409,12 @@ def build_barriers(
                     rings = _prepare_rings(group, bbox)
                     if not rings:
                         continue
-                    style = drawn_as
+                    style, top_on, foot_on = drawn_as, ground, base
+                    if on_the_ground:
+                        shape = outline(rings)
+                        if shape is None:
+                            continue
+                        style, top_on, foot_on = survey.stand(shape, drawn_as)
                     if (
                         style.name == "awning" and not style.top_from_survey
                         and abs(_signed_area(np.asarray(rings[0])[:, :2])) >= HALL_AWNING_M2
@@ -1504,8 +1474,8 @@ def build_barriers(
                                 key = f"{style.name}_measured"
                                 counts[key] = counts.get(key, 0) + 1
                         verts, tris, uvs = _extrude_rings(
-                            rings, ground, style, step_m,
-                            tolerance_m=drape_tolerance_m, top_z=top, base=base,
+                            rings, top_on, style, step_m,
+                            tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
                         )
                         if len(tris):
                             chunks.append((verts, tris, uvs, style))
@@ -1513,8 +1483,8 @@ def build_barriers(
                             fat = collider_for(style)
                             if fat is not None:
                                 c_verts, c_tris, _ = _extrude_rings(
-                                    rings, ground, fat, step_m,
-                                    tolerance_m=drape_tolerance_m, top_z=top, base=base,
+                                    rings, top_on, fat, step_m,
+                                    tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))
@@ -1584,6 +1554,7 @@ def build_barriers(
         {style.name for _, _, _, style in chunks if style.see_through}
     )
     result.counts = counts
+    result.walls = survey.records
 
     if collision_chunks:
         c_verts, c_tris, c_offset = [], [], 0
