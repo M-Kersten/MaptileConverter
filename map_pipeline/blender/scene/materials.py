@@ -198,7 +198,8 @@ def make_pbr_material(
     `colour_srgb` is 0-255 sRGB and multiplies the colour map, which is how
     nine paint colours share one photograph. `maps` holds the colour, normal
     and mask (metal in R, smoothness in A) files beside the FBX, or is None
-    for a surface with no texture -- glass, water.
+    for a surface with no texture -- glass, water. A drawn sheet, the shops'
+    names, has a colour map only.
 
     The FBX keeps only the colour map, and only when it feeds Base Color
     directly; the tint, the mask and the scalars travel in materials.json.
@@ -238,13 +239,17 @@ def make_pbr_material(
             links.new(colour.outputs["Color"], _socket(mix, "A_Color"))
             _socket(mix, "B_Color").default_value = (*tint, 1.0)
             links.new(_socket(mix, "Result_Color", outputs=True), bsdf.inputs["Base Color"])
+        spec["base_map"] = maps["colour"].name
 
+    if maps and maps.get("normal"):
         normal = _image_node(nodes, maps["normal"], data=True, location=(-700, -320))
         normal_map = nodes.new("ShaderNodeNormalMap")
         normal_map.location = (-380, -320)
         links.new(normal.outputs["Color"], normal_map.inputs["Color"])
         links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
+        spec["normal_map"] = maps["normal"].name
 
+    if maps and maps.get("mask"):
         mask = _image_node(nodes, maps["mask"], data=True, location=(-1000, -40))
         # Smoothness sits in alpha, and premultiplying it into the colour
         # would scale the metal by it.
@@ -259,12 +264,7 @@ def make_pbr_material(
         rough.inputs[0].default_value = 1.0
         links.new(mask.outputs["Alpha"], rough.inputs[1])
         links.new(rough.outputs[0], bsdf.inputs["Roughness"])
-
-        spec.update(
-            base_map=maps["colour"].name,
-            normal_map=maps["normal"].name,
-            mask_map=maps["mask"].name,
-        )
+        spec["mask_map"] = maps["mask"].name
 
     MATERIAL_SPECS[name] = spec
     return material

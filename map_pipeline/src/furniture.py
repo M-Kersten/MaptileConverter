@@ -270,10 +270,12 @@ class FurnitureSet:
     # everything that is one of itself.
     size: np.ndarray = field(default_factory=lambda: np.zeros(0))
     counts: dict[str, int] = field(default_factory=dict)
-    # Per object where known, else None: what the street-object merge adds.
+    # Per object where known, else None: what the street-object merge adds,
+    # and the cell a shop sign's name is drawn in (`shop_names`, 4 each).
     height_m: np.ndarray | None = None
     z_m: np.ndarray | None = None
     source: np.ndarray | None = None
+    name_uv: np.ndarray | None = None
     sources: dict = field(default_factory=dict)
 
     def __len__(self) -> int:
@@ -844,22 +846,20 @@ def save_furniture(furniture: FurnitureSet, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     n = len(furniture)
 
-    def column(values, fill=np.nan):
-        """One value per object, `fill` where a field was never set."""
+    def column(values, fill=np.nan, shape=()):
+        """One value per object (`shape` each), `fill` where a field was never set."""
         if values is None or len(values) != n:
-            return np.full(n, fill, dtype=np.float64)
+            return np.full((n, *shape), fill, dtype=np.float64)
         return np.asarray(values, dtype=np.float64)
 
     np.savez_compressed(
-        path,
-        xy=furniture.xy,
-        ground_z_nap=furniture.ground_z_nap,
-        kind=furniture.kind,
+        path, xy=furniture.xy, ground_z_nap=furniture.ground_z_nap, kind=furniture.kind,
         spin=column(furniture.spin),
         height_m=column(furniture.height_m),
         size=column(furniture.size, 0.0),
         z_m=column(furniture.z_m),
         source=column(furniture.source, 0.0).astype(np.int8),
+        name_uv=column(furniture.name_uv, shape=(4,)),
     )
     LOG.info("wrote %s (%d objects)", path, n)
     return path
