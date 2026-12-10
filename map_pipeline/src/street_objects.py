@@ -362,8 +362,10 @@ def place(
             if wall is None:
                 stats["signs_without_wall"] += 1
                 continue
-            foot, normal, along = wall
-            wall_spin = float(np.arctan2(along[1], along[0]))
+            foot, normal, _ = wall
+            # A flat sign along the wall, its local Y out to the street: the
+            # face its name goes on (`blender/scene/furniture.py`).
+            wall_spin = float(np.arctan2(-normal[0], normal[1]))
             if obj.kind == KIND_HANGING_SIGN:
                 at = foot + normal * 0.7
                 kept.append(StreetObject(
