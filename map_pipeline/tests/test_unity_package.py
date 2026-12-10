@@ -107,7 +107,6 @@ class TestUnityPackage(unittest.TestCase):
         from src.config import DEFAULTS
         from src.export import write_attribution
         from src.facades.materials import WallMaterial
-        from src.facades.openings import layout_atlas, write_atlas
         from src.facades.sets import write_sets
         from src.surfaces import write_land_cover
 
@@ -127,10 +126,11 @@ class TestUnityPackage(unittest.TestCase):
                 SimpleNamespace(class_grid=np.zeros((4, 4), dtype=np.uint8)), BBox(0, 0, 8, 8), out
             )
             self.assertEqual(land_cover[0].name, names["LandCoverFile"])
-            # The walls' and roofs' texture sets, and the painted openings.
-            sets = write_sets(out, [WallMaterial("Gevel_Baksteen_Rood", (150, 90, 70))],
-                              ["Dak_Leien"], size_px=32, photo=False)
-            sets.append(write_atlas(layout_atlas(), out))
+            # The walls' and roofs' texture sets; a plain row (glass) has none.
+            sets = write_sets(out, [WallMaterial("Gevel_Baksteen_Rood", (150, 90, 70)),
+                                    WallMaterial("Glas", None)], ["Dak_Leien"], size_px=32, photo=False)
+            self.assertIsNone(sets[1]["colour"])
+            sets = [sets[0], sets[2]]
 
         for files in sets:
             self.assertTrue(files["normal"].endswith(names["NormalMapSuffix"]), files["normal"])
