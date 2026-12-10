@@ -40,8 +40,9 @@ class TestSignPoles(unittest.TestCase):
             path = _rect_ring(0, -3, 10, 0.2)
             areas.append(GroundArea([path], WALKWAY, "tegels", level=0))
             roads.append(RoadPart([path], 8, level=0))
+        low = 1.0 if under == "path" else 0.5  # the path, or the canal's water
         return Site(
-            surface_at=lambda x, y: np.where((np.asarray(x) > 0) & (np.asarray(x) < 10), 1.0 if under == "path" else 0.5, 4.0),
+            surface_at=lambda x, y: np.where((np.asarray(x) > 0) & (np.asarray(x) < 10), low, 4.0),
             deck_at=_deck_at(deck, 5.0),
             barriers=[Barrier(shapely.box(0, 0, 10, 0.3)), Barrier(shapely.box(0, 5.7, 10, 6)),
                       Barrier(deck, deck=True)],

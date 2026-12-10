@@ -1890,10 +1890,10 @@ limit it shows, because that is where the bridge it is fixed to is: a C19 for
 
 **A pole stands where a pole can** (`src/sign_poles.py`). The register has
 each sign where the survey car saw its plate. Over the Utrecht square 41 of
-751 poles stood where no pole can: the bike-parking bans on the Viebrug are
-recorded on the parapet's outer edge, one in the canal and four on the wharf
-under the deck; others stood in a garden wall, in the crown of a retaining
-wall or inside a shop. A pole within 0.5 m of a BGT wall, fence, railing or
+751 poles stood where no pole can: the bike-parking bans on two canal
+bridges are recorded on the parapets' outer edge, and one stood in the canal
+and four on the wharf under a deck; others stood in a garden wall, in the
+crown of a retaining wall or inside a shop. A pole within 0.5 m of a BGT wall, fence, railing or
 quay wall, or of a deck's edge, is fixed to it: 0.15 m off its face, on the
 side the sign serves. That is the deck for a sign recorded on a bridge, the
 path under a viaduct for one recorded under it, and of two sides more than a

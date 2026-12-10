@@ -1,11 +1,11 @@
 """Where a traffic sign's pole stands.
 
 The register has each sign where the survey car saw its plate, and a plate
-is not always over ground a pole can stand on. Over Utrecht centre 42 of 751
-poles stood wrong: the bike-parking bans on a bridge are recorded on the
-parapet's very edge, one in the canal beside the deck and four on the wharf
-under it; others stood in a garden wall, in the crown of a retaining wall
-or inside a shop. The records are joined into poles (`group_poles`), and
+is not always over ground a pole can stand on. Over Utrecht centre 41 of 751
+poles stood wrong: the bike-parking bans on two canal bridges are recorded
+on the parapets' very edge, and one stood in the canal and four on the
+wharf under a deck; others stood in a garden wall, in the crown of a
+retaining wall or inside a shop. The records are joined into poles (`group_poles`), and
 each pole is stood one of three ways (`place_poles`):
 
 - **Mounted** (`Site.mount`). Within `MOUNT_M` of a wall, fence, railing,
