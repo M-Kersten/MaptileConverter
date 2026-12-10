@@ -286,16 +286,18 @@ def opening_stats(plan, walls, buildings, faces) -> dict:
     from collections import Counter
 
     from ..buildings import ARCHETYPE_NAMES
+    from ..facades.layouts import shoulders
     from ..facades.walls import OPEN_KINDS
 
     kinds = Counter(r.kind for r in walls.openings)
     blank = Counter(ARCHETYPE_NAMES[buildings.buildings[key[0]].archetype] for key in plan.chosen
                     if not walls.built.get(key) and buildings.buildings[key[0]].archetype in OPEN_KINDS)
-    # A gable end: a wall rising 2.4 m and more over its building's eaves.
+    # A gable end: a wall rising 2.4 m and more over its shoulders.
+    tops = {tuple(f.key): shoulders(f) for f in faces if tuple(f.key) in plan.chosen}
+    gables = [(f.building, tuple(f.key)) for f in faces if tuple(f.key) in tops
+              and f.z_max > tops[tuple(f.key)] + 2.4]
     above = {(r.building, tuple(r.key)) for r in walls.openings
-             if r.origin[2] > (buildings.buildings[r.building].wall_top_nap or 0.0)}
-    gables = [(f.building, tuple(f.key)) for f in faces if tuple(f.key) in plan.chosen
-              and f.z_max > (buildings.buildings[f.building].wall_top_nap or 0.0) + 2.4]
+             if tuple(r.key) in tops and r.origin[2] >= tops[tuple(r.key)]}
     houses = houses_with_street_side(plan, walls, buildings, faces)
     return {
         "openings": dict(sorted(kinds.items())),

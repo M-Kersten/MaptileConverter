@@ -292,6 +292,32 @@ class TestOpenings(unittest.TestCase):
         # Most of it over the slope: not built.
         self.assertIsNone(within(shapes, wall, (1, 0), normal, (4.6, 5.8, 7.0, 9.0), at_foot=False))
 
+    def test_a_gable_end_has_its_storeys_under_its_shoulders_and_attic_windows_over_them(self):
+        """The storeys of a gable end run to its shoulders, as its side walls'
+        do to their eaves, with its attic windows over them: nothing for the
+        slope to cut."""
+        from src.buildings import Building
+
+        ring, eave, ridge = [(0, 0), (8, 0), (8, 10), (0, 10)], 6.0, 10.0
+        walls = []
+        for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1]):
+            a, b, up = np.array([ax, ay, 0.0]), np.array([bx, by, 0.0]), np.array([0, 0, eave])
+            walls += [[a, b, b + up], [a, b + up, a + up]]
+            if ay == by:  # the gable ends face south and north
+                walls.append([a + up, b + up, [4.0, ay, ridge]])
+        roof = [[[0, 0, eave], [4, 0, ridge], [4, 10, ridge]], [[0, 0, eave], [4, 10, ridge], [0, 10, eave]],
+                [[4, 0, ridge], [8, 0, eave], [8, 10, eave]], [[4, 0, ridge], [8, 10, eave], [4, 10, ridge]]]
+        house = Building("NL.IMBAG.Pand.1", np.array(walls, dtype=float), np.array(roof, dtype=float), 0.0,
+                         ridge, 2, wall_top_nap=ridge, build_year=1930, function=0, footprint_m2=80.0)
+        house.archetype = ARCH_HOUSE
+        buildings = BuildingSet([house])
+        plan = plan_walls(buildings, _faces(buildings))
+        mesh = cut_walls(buildings, plan)
+        self.assertEqual(mesh.dropped, {})
+        gable = [r for r in mesh.openings if abs(r.inward[1]) == 1.0]
+        self.assertTrue(any(r.origin[2] > eave for r in gable), "no attic window")
+        self.assertTrue(all(r.origin[2] + r.height < eave or r.origin[2] > eave for r in gable))
+
     def test_a_tower_gets_a_door_slits_and_its_belfry_not_a_grid(self):
         from src.buildings import ARCH_MONUMENTAL
 

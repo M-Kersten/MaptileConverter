@@ -18,6 +18,8 @@ each is a hole of its own with wall round it (`reveals`).
 
 from __future__ import annotations
 
+import numpy as np
+
 from ..buildings import (
     ARCH_APARTMENT as APARTMENT, ARCH_CHURCH as CHURCH, ARCH_GARAGES as GARAGES,
     ARCH_GLASSHOUSE as GLASSHOUSE, ARCH_HALL as HALL, ARCH_HOUSE as HOUSE,
@@ -32,6 +34,8 @@ from ..facade_layout import DOOR_H_M, DOOR_W_M, FacadeLayout, Opening, era_for, 
 # return of a bay; lower holds no storey with a window and its sill.
 MIN_WIDTH_M = 1.5
 MIN_HEIGHT_M = 2.2
+# A wall rising this far over its shoulders is a gable end.
+GABLE_M = 1.0
 # Two openings keep at least this much wall between them, and from the
 # wall's ends.
 OPENING_GAP_M = 0.1
@@ -282,6 +286,17 @@ def tidy(layout: FacadeLayout) -> FacadeLayout:
     return layout
 
 
+def shoulders(face) -> float:
+    """How high a wall runs its whole width: a gable end's shoulders, the
+    top of any other wall."""
+    tris = np.asarray(face.triangles, dtype=np.float64).reshape(-1, 3)
+    if not len(tris):
+        return float(face.z_max)
+    s = (tris[:, :2] - np.asarray(face.start, dtype=np.float64)) @ np.array([-face.normal[1], face.normal[0]])
+    z = tris[:, 2]
+    return float(min(z[s < s.min() + 0.05].max(), z[s > s.max() - 0.05].max()))
+
+
 def face_layout(face_index: int, face, building, *, archetype: int, entrance: bool,
                 wall_rgb, measured: FacadeLayout | None = None, storeys=(None, None),
                 min_quality: float = 0.5, ground_z: float | None = None) -> FacadeLayout:
@@ -295,6 +310,12 @@ def face_layout(face_index: int, face, building, *, archetype: int, entrance: bo
 
     ground = float(building.ground_z_nap if ground_z is None else ground_z)
     eave = float(building.wall_top_nap or building.roof_max_nap)
+    # A gable end's storeys stop at its shoulders, where the side walls'
+    # eaves are; over them it has its attic windows, not storeys the slope
+    # would cut.
+    top = shoulders(face)
+    if ground + MIN_HEIGHT_M < top < face.z_max - GABLE_M:
+        eave = min(eave, top)
     at_ground = face.z_min <= ground + 1.0
     tower = archetype == MONUMENTAL and is_tower(building)
     if is_slender(building) and not tower:
@@ -329,4 +350,4 @@ def face_layout(face_index: int, face, building, *, archetype: int, entrance: bo
 
 
 __all__ = ["MIN_HEIGHT_M", "MIN_WIDTH_M", "OPENING_GAP_M", "face_layout", "is_slender",
-           "is_tower", "kind_layout", "tidy", "tower_layout", "with_fascia"]
+           "is_tower", "kind_layout", "shoulders", "tidy", "tower_layout", "with_fascia"]
