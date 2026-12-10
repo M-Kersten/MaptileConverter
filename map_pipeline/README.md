@@ -2576,6 +2576,21 @@ chimney, mast or wind turbine or a silo closed. A
 monument with storeys, a canal house or a town hall, is laid out by them as
 any building of its age.
 
+**A mast is tall for the ground it covers** (`src/building_shape.py`). That
+ground is the larger of what 3DBAG registers (`b3_opp_grond`) and what the
+roofs cover seen from above. The register's figure can be a sliver of the
+building: Rabobank's 106 m office on the Croeselaan is registered on 88 m2
+under 16,989 m2 of roof, and came out a mast with not a window in it.
+
+**A hall's tag gives way to the people inside.** Over Utrecht centre 85 of
+the 87 buildings OpenStreetMap tags `building=industrial` or `warehouse` came
+with its BAG import of 2014, and 79 have shops, offices or homes in them now.
+Where the BAG's main use has people in it (a home, a shop, an office,
+assembly, education, health care or lodging), the hall's kind is dropped and
+the use decides (`kinds.GIVES_WAY`). A garage box or a shed the BAG files
+under its house stays one. The check `tall_buildings_have_openings` lists
+any building of 12 m and more that people use with no opening built on it.
+
 **A petrol station's canopy is open.** The BAG registers the roof over the
 pumps as a building, and 3DBAG extrudes it from the ground into a closed box.
 Its walls are cut back to a fascia, a soffit closes it underneath, and posts
