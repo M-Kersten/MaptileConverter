@@ -1888,10 +1888,27 @@ bridge, none of which the register describes. They hang from a short hanger at
 limit it shows, because that is where the bridge it is fixed to is: a C19 for
 3.5 m at 4.6 m would be inside the deck.
 
+**A pole stands where a pole can** (`src/sign_poles.py`). The register has
+each sign where the survey car saw its plate. Over the Utrecht square 41 of
+751 poles stood where no pole can: the bike-parking bans on the Viebrug are
+recorded on the parapet's outer edge, one in the canal and four on the wharf
+under the deck; others stood in a garden wall, in the crown of a retaining
+wall or inside a shop. A pole within 0.5 m of a BGT wall, fence, railing or
+quay wall, or of a deck's edge, is fixed to it: 0.15 m off its face, on the
+side the sign serves. That is the deck for a sign recorded on a bridge, the
+path under a viaduct for one recorded under it, and of two sides more than a
+metre apart in height, the upper one. Any other pole in the water, a
+building or a wall moves to the nearest free ground within 1.5 m, or is left
+out and counted. Each sign moves with its pole, so `signs.json` has it where
+it is drawn.
+
 **A pole on a bridge stands on the deck, unless it is under it.** A deck's
 outline covers both the road on the bridge and, for a viaduct, the road under
-it. The nearest BGT road surface settles which: one at
-`relatieve_hoogteligging` above zero is on the bridge.
+it. The BGT ground where the pole stands settles which: ground at
+`relatieve_hoogteligging` above zero and none below is the bridge; a street or
+a path at zero and none above is the road under it; with no street or path
+under the deck, only the canal or the bank, it is the bridge. Where the BGT
+has ground at both, the nearest road surface's level decides.
 
 **The BGT's own post goes where NDW has the pole.** A BGT sign post within 3 m
 of an NDW pole is the same post, and drawn twice it was two poles side by side,
