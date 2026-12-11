@@ -1,0 +1,482 @@
+"""The street on a bridge deck, drawn as the ground's own layers.
+
+The BGT draws the roads, cycle paths and walkways on a bridge at level 1, over
+the water at level 0. The layered ground is one sheet at level 0 and left them
+out, and the bridge drew its deck in one paving end to end: on the Viebrug a
+bus lane, cycle paths, footpaths and a road all one grey, the lane markings
+and the kerbs stopping at the bridge. Here they are faces of the ground's own
+road and walkway objects, in their own paving, on the deck's top
+(`decks.deck_profile`), meeting the street at each end on the ground's own
+vertices there (`decks.deck_ends`): the paving and its texture, the kerbs and
+the lane markings carry on across the bridge. What no road or path covers is
+the bridge's own deck (`DeckPlan.bare`, built by `structures.bridge_body`).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+import numpy as np
+
+LOG = logging.getLogger(__name__)
+
+# Shapes on a deck are cut on a grid this fine, so the pieces of one meet.
+GRID_M = 1e-4
+# A gap narrower than this between two areas on a deck, or between an area and
+# the deck's end, is two surveys disagreeing: it goes to the area beside it.
+SLIVER_M = 0.4
+# A vertex of the street on a deck this close to one of the ground's at an end
+# is that vertex; this close to an edge there, it splits the edge.
+WELD_M = 0.002
+# The ground under a deck stays at least this far under its top, out of sight;
+# a face of the ground this much under a deck is under it.
+UNDER_GAP_M = 0.3
+UNDER_SHARE = 0.25
+# The street this far out from a deck's end is read against its line
+# (`decks.street_heights`): a vertex more than `PIT_M` under it is a pit.
+PIT_REACH_M = 2.0
+PIT_M = 0.3
+
+
+@dataclass
+class Storey:
+    """Triangles on the decks, over the ground: a corner >= 0 is the ground's
+    own vertex, where the street on a deck meets the street at its end, and
+    -1 - i the storey's own vertex i."""
+
+    vertices: np.ndarray  # (n, 3) RD, NAP
+    faces: np.ndarray  # (F, 3)
+    layer: np.ndarray  # (F,) the ground's layer
+    material: np.ndarray  # (F,) index into layered.MATERIAL_NAMES
+    deck: np.ndarray  # (F,) which deck
+
+    def __len__(self) -> int:
+        return int(len(self.faces))
+
+
+def _polygons(geometry, least: float = 1e-4) -> list:
+    import shapely
+
+    return [p for p in shapely.get_parts(geometry)
+            if p.geom_type == "Polygon" and not p.is_empty and p.area > least]
+
+
+def _union(polygons):
+    import shapely
+
+    return shapely.union_all(np.array(polygons, dtype=object), grid_size=GRID_M)
+
+
+def _areas_on_decks(areas):
+    """The BGT's roads, cycle paths and walkways above the ground: ``[(polygon,
+    layer, material)]``, flights of steps left to the decks' stairs."""
+    import shapely
+
+    from .layered import MATERIAL_NAMES, MOTORWAY, ROAD, WALKWAY, is_stair
+
+    out = []
+    for area in areas or ():
+        if area.level < 1 or area.layer not in (ROAD, MOTORWAY, WALKWAY) or is_stair(area.functie):
+            continue
+        rings = [np.asarray(r, dtype=np.float64)[:, :2] for r in area.rings if len(r) >= 4]
+        if not rings or area.material not in MATERIAL_NAMES:
+            continue
+        polygon = shapely.make_valid(shapely.Polygon(rings[0], rings[1:]))
+        if not polygon.is_empty and polygon.area > 0.05:
+            out.append((polygon, int(area.layer), MATERIAL_NAMES.index(area.material)))
+    return out
+
+
+def _regions(shape, wanted, tree) -> tuple[list, object]:
+    """The areas on one deck's `shape`, none over another, and the slivers
+    between them and its ends given to the one beside: ``[[layer, material,
+    polygon]]``, and what is left of the deck."""
+    import shapely
+
+    regions, taken = [], None
+    for index in sorted(int(i) for i in tree.query(shape, predicate="intersects")):
+        polygon, layer, material = wanted[index]
+        piece = shapely.intersection(polygon, shape, grid_size=GRID_M)
+        if taken is not None:
+            piece = shapely.difference(piece, taken, grid_size=GRID_M)
+        parts = _polygons(piece, 0.01)
+        if not parts:
+            continue
+        piece = _union(parts)
+        regions.append([layer, material, piece])
+        taken = piece if taken is None else shapely.union(taken, piece, grid_size=GRID_M)
+    if not regions:
+        return [], shape
+    rest = shapely.difference(shape, taken, grid_size=GRID_M)
+    wide = rest.buffer(-0.5 * SLIVER_M, join_style="mitre").buffer(0.5 * SLIVER_M, join_style="mitre")
+    for bit in _polygons(shapely.difference(rest, wide, grid_size=GRID_M)):
+        touch = [bit.boundary.intersection(r[2].buffer(1e-3)).length for r in regions]
+        best = int(np.argmax(touch))
+        if touch[best] > 0:
+            regions[best][2] = shapely.union(regions[best][2], bit, grid_size=GRID_M)
+    bare = shapely.difference(shape, _union([r[2] for r in regions]), grid_size=GRID_M)
+    parts = _polygons(bare, 0.01)
+    return regions, (_union(parts) if parts else shapely.Polygon())
+
+
+def _triangles(region, span, cuts) -> np.ndarray:
+    """One region cut into strips across the span and each laid in
+    triangles: ``(T, 3, 2)``, anticlockwise."""
+    import shapely
+
+    from .structures import _slices
+
+    # Centred across the span on the region, so the strips reach over it;
+    # along the span the cuts stay where they are.
+    across = np.array([-span[1], span[0]])
+    middle = across * float((shapely.get_coordinates(region) @ across).mean())
+    out = []
+    for piece in _slices(region, span, middle, cuts):
+        made = shapely.get_parts(shapely.constrained_delaunay_triangles(piece))
+        if not len(made):
+            continue
+        tris = shapely.get_coordinates(made).reshape(len(made), 4, 2)[:, :3]
+        out.append(tris)
+    if not out:
+        return np.zeros((0, 3, 2))
+    tris = np.concatenate(out)
+    a, b, c = tris[:, 0], tris[:, 1], tris[:, 2]
+    area2 = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+    tris[area2 < 0] = tris[area2 < 0][:, ::-1]
+    return tris[np.abs(area2) > 1e-10]
+
+
+# ---------------------------------------------------------------------------
+# The ground, changed to meet the decks
+# ---------------------------------------------------------------------------
+
+
+def _fill_pits(sheet, ends, shapes) -> int:
+    """Street vertices just past an end more than `PIT_M` under its line
+    (`decks.street_heights`) put on it: at the Viebrug's corner a road face
+    of the ground ran from the street down 2 m to the foot of the quay."""
+    import shapely
+
+    from .decks import street_heights
+
+    paved = sheet.paved_faces()
+    face_of = np.repeat(np.arange(len(sheet.sizes)), sheet.sizes)
+    on_street = np.zeros(len(sheet.z), dtype=bool)
+    on_street[sheet.loops[paved[face_of]]] = True
+    covered = _union(shapes) if shapes else None
+    filled = 0
+    for end in ends:
+        if len(end.xy) < 2:
+            continue
+        line = shapely.LineString(end.xy)
+        x0, y0, x1, y1 = line.buffer(PIT_REACH_M).bounds
+        xy = sheet.xy
+        near = np.flatnonzero(on_street & (xy[:, 0] > x0) & (xy[:, 0] < x1)
+                              & (xy[:, 1] > y0) & (xy[:, 1] < y1))
+        near = near[shapely.distance(line, shapely.points(xy[near])) <= PIT_REACH_M]
+        if covered is not None and len(near):
+            near = near[~shapely.contains_xy(covered.buffer(-0.01), xy[near, 0], xy[near, 1])]
+        near = near[~np.isin(near, end.vertices)]
+        if not len(near):
+            continue
+        line_z = street_heights(xy[near], end.outward, sheet=sheet)
+        low = np.isfinite(line_z) & (sheet.z[near] < line_z - PIT_M)
+        sheet.mesh.vertices[near[low], 2] = line_z[low]
+        filled += int(low.sum())
+    return filled
+
+
+def _split_edges(layers, cuts: dict) -> dict:
+    """Each of the ground's edges in `cuts` (``(u, v)`` to points on it)
+    split at those points, both faces either side cut into triangles fanned
+    from the corner across; returns each point's new vertex id."""
+    mesh = layers.mesh
+    sizes = np.asarray(mesh.face_sizes, dtype=np.int64)
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    loops = np.asarray(mesh.face_loops, dtype=np.int64)
+    following = np.arange(len(loops)) + 1
+    following[starts + sizes - 1] = starts
+    face_of = np.repeat(np.arange(len(sizes)), sizes)
+    wanted = {(min(u, v), max(u, v)) for u, v in cuts}
+    hit = np.array([(min(a, b), max(a, b)) in wanted
+                    for a, b in zip(loops.tolist(), loops[following].tolist())], dtype=bool)
+    faces = np.unique(face_of[hit])
+    vertices, measured = [mesh.vertices], [mesh.measured_z]
+    vertex_on = [mesh.vertex_on]
+    made, count = {}, len(mesh.vertices)
+    for (u, v), points in cuts.items():
+        a, b = mesh.vertices[u], mesh.vertices[v]
+        ab = b[:2] - a[:2]
+        t = np.clip(((np.asarray(points) - a[:2]) @ ab) / max(float(ab @ ab), 1e-12), 0.0, 1.0)
+        order = np.argsort(t)
+        for k in order.tolist():
+            vertices.append((a + (b - a) * t[k])[None, :])
+            measured.append(np.array([mesh.measured_z[u] + (mesh.measured_z[v] - mesh.measured_z[u]) * t[k]]))
+            vertex_on.append(np.array([int(mesh.vertex_on[u]) & int(mesh.vertex_on[v])]))
+            made[(u, v, k)] = count
+            count += 1
+        made[(u, v)] = [made[(u, v, k)] for k in order.tolist()]
+    new_tris, owner = [], []
+    for f in faces.tolist():
+        loop = loops[starts[f]: starts[f] + sizes[f]].tolist()
+        tris = [loop[:3]] if len(loop) == 3 else [[loop[0], loop[1], loop[2]], [loop[0], loop[2], loop[3]]]
+        for i in range(len(loop)):
+            p, q = loop[i], loop[(i + 1) % len(loop)]
+            inner = made.get((p, q)) or list(reversed(made.get((q, p), [])))
+            if not inner:
+                continue
+            for index, tri in enumerate(tris):
+                spot = [k for k in range(3) if tri[k] == p and tri[(k + 1) % 3] == q]
+                if spot:
+                    k = spot[0]
+                    apex = tri[(k + 2) % 3]
+                    chain = [p, *inner, q]
+                    tris[index: index + 1] = [[chain[j], chain[j + 1], apex] for j in range(len(chain) - 1)]
+                    break
+        new_tris.extend(tris)
+        owner.extend([f] * len(tris))
+    keep = np.ones(len(sizes), dtype=bool)
+    keep[faces] = False
+    owner = np.asarray(owner, dtype=np.int64)
+    mesh.vertices = np.vstack(vertices)
+    mesh.measured_z = np.concatenate(measured)
+    mesh.vertex_on = np.concatenate(vertex_on).astype(np.int32)
+    mesh.face_loops = np.concatenate([loops[np.repeat(keep, sizes)], np.asarray(new_tris, dtype=np.int64).ravel()])
+    mesh.face_sizes = np.concatenate([sizes[keep], np.full(len(owner), 3)]).astype(np.int32)
+    for name in ("face_kind", "face_part"):
+        array = np.asarray(getattr(mesh, name))
+        setattr(mesh, name, np.concatenate([array[keep], array[owner]]))
+    for name in ("face_material", "face_object"):
+        array = np.asarray(getattr(layers, name))
+        setattr(layers, name, np.concatenate([array[keep], array[owner]]))
+    mesh._locator = None
+    return made
+
+
+def _seat(layers, shapes, tops) -> tuple[int, int]:
+    """The ground's road, walkway and grass faces under a deck made terrain,
+    out of the layers' objects: a footpath on a wharf under the bridge would
+    lie under the one on it, and the kerbs are built on the walkways laid
+    flat. And every vertex under a deck alone, at the street's height at an
+    abutment, put `UNDER_GAP_M` under its top. Returns how many of each."""
+    import shapely
+
+    from .decks import Sheet
+    from .layered import TERRAIN
+
+    sheet = Sheet(layers)
+    mesh = layers.mesh
+    covered = _union(shapes)
+    shapely.prepare(covered)
+    near = sheet.near(covered, 3.0)
+    under = np.zeros(len(sheet.sizes), dtype=bool)
+    under[near] = shapely.contains_xy(covered, sheet.centre[near, 0], sheet.centre[near, 1])
+    kind = np.asarray(mesh.face_kind)
+    layered = near[(kind[near] != TERRAIN) & ~under[near]]
+    if len(layered):
+        rings = [sheet.xy[sheet.loops[sheet.starts[f]: sheet.starts[f] + sheet.sizes[f]]] for f in layered]
+        polygons = np.array([shapely.Polygon(r) for r in rings], dtype=object)
+        share = shapely.area(shapely.intersection(polygons, covered)) / np.maximum(shapely.area(polygons), 1e-9)
+        under[layered[share >= UNDER_SHARE]] = True
+    made = under & (kind != TERRAIN)
+    mesh.face_kind = np.where(made, TERRAIN, kind).astype(kind.dtype)
+    layers.face_material = np.where(made, -1, layers.face_material)
+    layers.face_object = np.where(made, -1, layers.face_object)
+    face_of = np.repeat(np.arange(len(sheet.sizes)), sheet.sizes)
+    outside = np.zeros(len(sheet.z), dtype=bool)
+    outside[sheet.loops[~under[face_of]]] = True
+    inside = np.zeros(len(sheet.z), dtype=bool)
+    inside[sheet.loops[under[face_of]]] = True
+    alone = np.flatnonzero(inside & ~outside)
+    lowered = 0
+    if len(alone):
+        roof = np.asarray(tops(sheet.xy[alone, 0], sheet.xy[alone, 1]), dtype=np.float64)
+        with np.errstate(invalid="ignore"):
+            high = np.isfinite(roof) & (sheet.z[alone] > roof - UNDER_GAP_M)
+        mesh.vertices[alone[high], 2] = roof[high] - UNDER_GAP_M
+        lowered = int(high.sum())
+    return int(made.sum()), lowered
+
+
+# ---------------------------------------------------------------------------
+# All of it
+# ---------------------------------------------------------------------------
+
+
+def build_storeys(plan, areas, layers) -> dict:
+    """The streets on every deck built whole (`plan.profiles`) as faces of
+    the ground's layers, on `layers.storey`; what they leave of each deck on
+    `plan.bare`. The ground is changed to meet them: each end's vertices at
+    the street's height the deck meets it at (`DeckEnd.z`), a pit in the
+    street just past an end filled, an edge split where a corner of the
+    street on the deck lies on it, and what lies under a deck out of sight.
+    Returns the counts, which go on `plan.stats` too."""
+    import shapely
+
+    from .decks import Sheet, _largest, footprint
+    from .layered import _layer_outlines
+    from .structures import STRIP_M, _rings_polygon, _span_axis
+
+    wanted = _areas_on_decks(areas)
+    tree = shapely.STRtree(np.array([w[0] for w in wanted], dtype=object)) if wanted else None
+    sheet = Sheet(layers)
+    pieces, shapes, every_end, all_ends, tops = [], [], [], [], []
+    stats = {"storey_decks": 0, "storey_m2": 0.0, "storey_deck_m2": 0.0}
+    for part in plan.parts:
+        key = id(part)
+        if key not in plan.profiles:
+            continue
+        deck = _largest(_rings_polygon(part.rings))
+        if deck is None:
+            continue
+        ends = plan.ends.get(key, [])
+        shape = footprint(deck, ends)
+        stats["storey_deck_m2"] += float(shape.area)
+        regions, bare = _regions(shape, wanted, tree) if tree is not None else ([], shape)
+        plan.bare[key] = bare
+        number = len(tops)
+        tops.append(lambda x, y, top=plan.profiles[key]: top(x, y) + plan.lift)
+        all_ends.extend((number, end) for end in ends)
+        every_end.extend((number, end) for end in ends if end.welded)
+        if not regions:
+            continue
+        stats["storey_decks"] += 1
+        shapes.append(shape)
+        span, _ = _span_axis(deck, plan.wet)
+        s = np.asarray(deck.exterior.coords)[:, :2] @ span
+        cuts = np.arange(float(s.min()), float(s.max()), STRIP_M)
+        for layer, material, region in regions:
+            stats["storey_m2"] += float(region.area)
+            tris = _triangles(region, span, cuts)
+            if len(tris):
+                pieces.append((tris, layer, material, number))
+
+    # The street at each end at the height the deck meets it at, and the
+    # pits just past it filled.
+    for _, end in every_end:
+        sheet.mesh.vertices[end.vertices, 2] = end.z
+    stats["street_pits_filled"] = _fill_pits(sheet, [e for _, e in every_end], shapes)
+    if not pieces:
+        layers.storey = None
+        plan.stats.update(stats)
+        plan.stats.update(_end_counts(all_ends, tops, Sheet(layers)))
+        return plan.stats
+
+    tris = np.concatenate([p[0] for p in pieces])
+    layer = np.concatenate([np.full(len(p[0]), p[1]) for p in pieces])
+    material = np.concatenate([np.full(len(p[0]), p[2]) for p in pieces])
+    owner = np.concatenate([np.full(len(p[0]), p[3]) for p in pieces])
+    points = tris.reshape(-1, 2)
+    _, first, index = np.unique(np.round(points / 1e-5).astype(np.int64), axis=0,
+                                return_index=True, return_inverse=True)
+    index = index.ravel()
+    own = points[first]
+
+    # Which of the storey's vertices are the ground's: an end's vertex, or a
+    # point on the edge between two of them, which splits that edge.
+    sheet_id = np.full(len(own), -1, dtype=np.int64)
+    cuts: dict = {}
+    pending: dict = {}
+    for _, end in every_end:
+        exy = sheet.xy[end.vertices]
+        x0, y0 = exy.min(axis=0) - 0.01
+        x1, y1 = exy.max(axis=0) + 0.01
+        near = np.flatnonzero((own[:, 0] > x0) & (own[:, 0] < x1) & (own[:, 1] > y0) & (own[:, 1] < y1)
+                              & (sheet_id < 0))
+        if not len(near):
+            continue
+        gap = np.hypot(*(own[near, None, :] - exy[None, :, :]).transpose(2, 0, 1))
+        at = gap.argmin(axis=1)
+        on = gap[np.arange(len(near)), at] <= WELD_M
+        sheet_id[near[on]] = end.vertices[at[on]]
+        a, b = exy[:-1], exy[1:]
+        ab = b - a
+        for v in near[~on].tolist():
+            if v in pending:
+                continue
+            t = np.clip(((own[v] - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0, 1)
+            dist = np.hypot(*(a + ab * t[:, None] - own[v]).T)
+            k = int(dist.argmin())
+            if dist[k] <= WELD_M:
+                edge = (int(end.vertices[k]), int(end.vertices[k + 1]))
+                cuts.setdefault(edge, []).append(own[v])
+                pending[v] = (edge, len(cuts[edge]) - 1)
+    if cuts:
+        made = _split_edges(layers, {edge: np.asarray(p) for edge, p in cuts.items()})
+        for v, ((a_id, b_id), k) in pending.items():
+            sheet_id[v] = made[(a_id, b_id, k)]
+        stats["ground_edges_split"] = len(cuts)
+    sheet = Sheet(layers)
+
+    # Heights: the ground's own where the storey is the ground's, the deck's
+    # top elsewhere (the higher where two decks meet).
+    z = np.full(len(own), -np.inf)
+    for number in np.unique(owner).tolist():
+        mine = np.unique(index.reshape(-1, 3)[owner == number])
+        z[mine] = np.fmax(z[mine], tops[number](own[mine, 0], own[mine, 1]))
+    shared = sheet_id >= 0
+    z[shared] = sheet.z[sheet_id[shared]]
+    ids = np.where(shared, sheet_id, -np.cumsum(~shared))
+    vertices = np.column_stack([own[~shared], z[~shared]])
+    faces = ids[index].reshape(-1, 3)
+    good = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
+    layers.storey = Storey(vertices, faces[good], layer[good].astype(np.int64),
+                           material[good].astype(np.int64), owner[good].astype(np.int64))
+
+    # Out of sight under the decks, and the layers' outlines again.
+    def roof(x, y):
+        return plan.at(x, y, reach=0.0)
+
+    stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(layers, shapes, roof)
+    mesh = layers.mesh
+    mesh.edges, mesh.edge_on, mesh.vertex_on = _layer_outlines(
+        np.asarray(mesh.face_loops, dtype=np.int64), np.asarray(mesh.face_sizes, dtype=np.int64),
+        np.asarray(mesh.face_kind, dtype=np.int64), len(mesh.vertices),
+    )
+    mesh._locator = None
+    stats["storey_faces"] = len(layers.storey)
+    stats["storey_vertices_shared"] = int(shared.sum())
+
+    plan.stats.update(stats)
+    plan.stats.update(_end_counts(all_ends, tops, Sheet(layers)))
+    LOG.info(
+        "streets on the decks: %d decks, %.0f of %.0f m2 drawn as the ground's layers, "
+        "%d faces, %d corners shared with the street; %d pits filled, %d faces of the "
+        "ground under the decks made terrain, %d vertices lowered under them",
+        stats["storey_decks"], stats["storey_m2"], stats["storey_deck_m2"], stats["storey_faces"],
+        stats["storey_vertices_shared"], stats["street_pits_filled"],
+        stats["ground_faces_under_decks"], stats["ground_vertices_lowered"],
+    )
+    return plan.stats
+
+
+def _end_counts(ends, tops, sheet) -> dict:
+    """How the decks meet the streets at their ends, read off the ground as it
+    now is (`decks.end_steps`)."""
+    from .decks import end_steps
+
+    steps, lengths = [], []
+    for number, end in ends:
+        step, length = end_steps([end], tops[number], sheet.z_at)
+        steps.append(step)
+        lengths.append(length)
+    return end_counts(steps, lengths)
+
+
+def end_counts(steps: list, lengths: list) -> dict:
+    """The counts the checks read of how the decks meet the streets."""
+    from .decks import END_MET_M
+
+    step = np.concatenate(steps) if steps else np.zeros(0)
+    length = np.concatenate(lengths) if lengths else np.zeros(0)
+    ok = np.isfinite(step)
+    step, length = step[ok], length[ok]
+    return {
+        "deck_end_m": round(float(length.sum()), 1),
+        "deck_end_met_m": round(float(length[np.abs(step) <= END_MET_M].sum()), 1),
+        "deck_end_step_max_m": round(float(np.abs(step).max()), 3) if len(step) else 0.0,
+    }
+
+
+__all__ = ["Storey", "build_storeys", "end_counts"]

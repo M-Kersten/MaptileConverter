@@ -69,7 +69,6 @@ def start(run) -> None:
     run.fence_texture = None
     run.structures = StructureSet()
     run.table_sets = {}
-    run.deck_paving = None
     run.rails = RailSet()
     run.rail_texture = None
     run.station = StationPlan()
@@ -352,8 +351,10 @@ def paving_textures(run) -> None:
         from ..layered import MATERIAL_NAMES
         from ..paving import aerial_colours, build_paving_textures, scene_entry, target_colours
 
+        storey = getattr(ground_layers.storey, "material", ())
         used = [
-            MATERIAL_NAMES[m] for m in sorted({int(v) for v in ground_layers.face_material if v >= 0})
+            MATERIAL_NAMES[m]
+            for m in sorted({int(v) for v in [*ground_layers.face_material, *storey] if v >= 0})
         ]
         targets = target_colours(
             used,
@@ -453,13 +454,12 @@ def scene(run) -> dict:
         # materials by name, so a photographed paving of the same name wins.
         "platforms": {"file": "platforms.npz"} if len(run.platforms) else {},
         # Cast concrete, M_structure; the sides and arches of bridge bodies
-        # in M_bridge_brick (`table_sets`), the top of their decks in the
-        # ground's own paving.
+        # in M_bridge_brick (`table_sets`). The roads and paths on the decks
+        # are the ground's own layers (`deck_storey`).
         "structures": (
             {
                 "file": "structures.npz",
                 "kind_names": {str(k): v for k, v in STRUCTURE_KIND_NAMES.items()},
-                **({"deck_paving": run.deck_paving} if run.deck_paving else {}),
             }
             if len(run.structures.tris)
             else {}

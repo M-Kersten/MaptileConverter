@@ -118,13 +118,6 @@ DECK_THICKNESS_M = 0.8
 # readings in the crowns: the median sat 0.2 m above the road.
 DECK_PERCENTILE = 25.0
 
-# A deck higher than the street beyond its end is a hump (`deck_profile`): no
-# steeper than this at its steepest, the street read this far past the end.
-MAX_HUMP_GRADE = 0.15
-STREET_PROBE_M = 1.0
-# Where across a deck's end the street is read, as shares of its width.
-PROBE_ACROSS = np.array([0.2, 0.35, 0.5, 0.65, 0.8])
-
 # The survey's hole on the street up to a canal bridge is filled from the
 # street, this far out past the deck's end and this far either side of it
 # (`fill_approaches`).
@@ -354,121 +347,6 @@ def _span_axis(deck, wet):
     return axis / max(np.hypot(*axis), 1e-9), shapely.Polygon()
 
 
-def deck_profile(polygon, level: float, ground_at, *, wet=None, others=None):
-    """`top(x, y)` of one deck, without its lift.
-
-    A deck was one height end to end, or the ground where that is higher.
-    That fits a deck the streets rise to meet; it does not fit a canal
-    bridge, which stands higher than the streets either side of it. The
-    singel bridge at the Maliebaan was 0.7 m up off the street at one end and
-    0.9 m at the other: a step up onto every bridge.
-
-    So a deck higher than the street beyond an end is a hump. The span runs
-    across the water (`_span_axis`); its crown, at `level`, is over the middle
-    of the water, and from there each side eases down (a smoothstep, flat at
-    both ends) to the street's height at its end. An end is read
-    `STREET_PROBE_M` past its edge, on the street. An end that leads onto
-    water or onto another deck (`others`) stays at `level`: a bridge in
-    several parts is one hump, not one per part. The ramp is never steeper
-    than `MAX_HUMP_GRADE`; past that the end keeps what is left of its step.
-
-    The ground still wins where it is higher, as before (`deck_corner_heights`).
-    Past an end the top is the street's height, which is what a wing wall
-    beside the ramp stands at.
-    """
-    import shapely
-
-    level = float(level)
-
-    def ground(xy):
-        g = np.asarray(ground_at(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
-        return np.where(np.isfinite(g), g, level)
-
-    parts = [p for p in shapely.get_parts(polygon) if p.geom_type == "Polygon" and p.area > 1.0]
-    ends = []
-    if parts:
-        deck = shapely.orient_polygons(max(parts, key=lambda p: p.area))
-        span, over = _span_axis(deck, wet)
-        across = np.array([-span[1], span[0]])
-        ring = np.asarray(deck.exterior.coords)[:, :2]
-        s_all = ring @ span
-        d0, d1 = float(s_all.min()), float(s_all.max())
-        wet_parts = [
-            g for g in shapely.get_parts(over) if g.geom_type == "Polygon" and not g.is_empty
-        ]
-        if not wet_parts:
-            # Over dry ground a deck is a viaduct, met by its ramps at its own
-            # height: no hump.
-            parts = []
-    if parts:
-        w = np.vstack([np.asarray(g.exterior.coords)[:, :2] for g in wet_parts]) @ span
-        crown = float(np.clip(0.5 * (w.min() + w.max()), d0 + 0.5, d1 - 0.5))
-        a, b = ring[:-1], ring[1:]
-        step = b - a
-        length = np.hypot(step[:, 0], step[:, 1])
-        real = length > 1e-6
-        # Anticlockwise, so (dy, -dx) looks out of the deck.
-        normal = np.zeros_like(step)
-        normal[real] = np.column_stack([step[real, 1], -step[real, 0]]) / length[real, None]
-        for sign in (-1.0, 1.0):
-            facing = real & ((normal @ span) * sign > 0.5)
-            if not facing.any():
-                continue
-            corners = np.vstack([a[facing], b[facing]])
-            s, c = corners @ span, corners @ across
-            # The end as a line across the span, s = s0 + k c: a skewed
-            # bridge's end is not square to it.
-            k, s0 = np.polyfit(c, s, 1) if np.ptp(c) > 0.1 else (0.0, float(s.mean()))
-            run = abs(crown - (s0 + k * float(c.mean())))
-            if run < 1.0:
-                continue
-            # Evenly across the end, a fifth in from either side. Three to
-            # each edge facing out gave the short jogs at a skewed end's
-            # corners as many as its long middle: the singel bridge's east end
-            # had seven of eighteen on the banks beside it, and came down to
-            # 3.2 m with the street at 3.4.
-            across_end = float(c.min()) + float(np.ptp(c)) * PROBE_ACROSS
-            outward = sign * (span - k * across)
-            outward = outward / np.hypot(outward[0], outward[1])
-            probe = ((s0 + k * across_end)[:, None] * span + across_end[:, None] * across
-                     + outward * STREET_PROBE_M)
-            keep = np.ones(len(probe), dtype=bool)
-            for beyond in (wet, others):
-                if beyond is not None and not beyond.is_empty:
-                    keep &= ~shapely.contains_xy(beyond, probe[:, 0], probe[:, 1])
-            if not keep.any():
-                continue
-            seen = np.asarray(ground_at(probe[keep, 0], probe[keep, 1]), dtype=np.float64)
-            seen = seen[np.isfinite(seen)]
-            if not len(seen):
-                continue
-            street = float(np.median(seen))
-            if street >= level - 0.02:
-                continue
-            # The smoothstep is steepest midway, at 1.5 times its mean grade.
-            drop = min(level - street, MAX_HUMP_GRADE * run / 1.5)
-            ends.append((sign, float(s0), float(k), level - drop))
-
-    def top(x, y):
-        shape = np.shape(x)
-        xy = np.column_stack([np.ravel(np.asarray(x, dtype=np.float64)),
-                              np.ravel(np.asarray(y, dtype=np.float64))])
-        z = np.full(len(xy), level)
-        if ends:
-            s, c = xy @ span, xy @ across
-            for sign, s0, k, low in ends:
-                start = s0 + k * c
-                reach = crown - start
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    t = np.where(np.abs(reach) > 0.5, (s - start) / reach, 1.0)
-                t = np.clip(t, 0.0, 1.0)
-                eased = low + (level - low) * t * t * (3.0 - 2.0 * t)
-                z = np.where((s - crown) * sign > 0, eased, z)
-        return np.fmax(z, ground(xy)).reshape(shape)
-
-    return top
-
-
 def _earcut_polygon(polygon) -> tuple[np.ndarray, np.ndarray]:
     """Points and triangles of one polygon, holes and all; triangles face up."""
     import mapbox_earcut
@@ -493,7 +371,7 @@ def _earcut_polygon(polygon) -> tuple[np.ndarray, np.ndarray]:
 def bridge_body(
     rings, level: float, *, ground_at, wet=None, water_level: float | None = None,
     passages=(), piers=(), lift: float = 0.05, crown_nap: float | None = None, arch: bool = True,
-    others=None,
+    others=None, profile=None, bare=None, ends=None,
 ):
     """A bridge as a body: ``[(triangles, kind)]`` for its deck, sides and arch.
 
@@ -502,11 +380,12 @@ def bridge_body(
     over the canal. Here the deck is cut into strips across its span and each
     point given
 
-    * a top: `deck_profile`, a hump from the street at either end up to the
-      deck's level over the water, or the ground as drawn where that is
-      higher, so where the deck meets the street it is at the street's
-      height; `others`, the other decks, keep a part's end that leads onto
-      one at its level;
+    * a top: `profile`, the plan's (`decks.deck_profile`), a hump from the
+      street at either end (`ends`, `decks.deck_ends`) up to the deck's level
+      over the water, so where the deck meets the street it is at the
+      street's height; `others`, the other decks, keep a part's end that
+      leads onto one at its level. Drawn only where no road or path on the
+      deck is (`bare`): the ground draws those (`deck_storey`);
     * an underside: over the water an arch, springing `SPRING_ABOVE_WATER_M`
       above the water at the quays to `ARCH_CROWN_M` under the deck at its
       crown; over the land the body goes down into the ground, an abutment;
@@ -524,12 +403,14 @@ def bridge_body(
     ``crown_nap``, the underside at its highest, and ``arch``: False for a
     bridge it says is not masonry, or one that opens, which is a beam.
 
-    The sides follow the outline from the underside to the top. A bridge over
-    more than `MAX_ARCH_SPAN_M` of water is a beam bridge: a slab
+    The sides follow the outline from the underside to the top, but at an
+    end, where the street runs on: no brick face across the road. A bridge
+    over more than `MAX_ARCH_SPAN_M` of water is a beam bridge: a slab
     `ARCH_CROWN_M` thick.
     """
     import shapely
 
+    from .decks import deck_ends, deck_profile, end_lines
     from .terrain_mesh import _polygonal
 
     outer = np.asarray(rings[0], dtype=np.float64)[:, :2]
@@ -584,7 +465,11 @@ def bridge_body(
         if np.isfinite(floor).all():
             floors.append((under.buffer(0.05), float(floor[0])))
 
-    profile = deck_profile(deck, level, ground_at, wet=wet, others=others)
+    if ends is None:
+        ends = deck_ends(deck, level, ground_at=ground_at, wet=wet, others=others)
+    if profile is None:
+        profile = deck_profile(deck, level, ends, wet=wet, lift=lift)
+    street_ends = end_lines(ends)
 
     def top_at(xy):
         return profile(xy[:, 0], xy[:, 1]) + lift
@@ -613,8 +498,8 @@ def bridge_body(
     tops, bottoms, sides = [], [], []
     # A cut at every arch's end too, or the strip across one runs from the
     # foot of the curve to partway up it and the arch lands on a slope.
-    ends = [e for pair in arches + landings for e in pair if d0 < e < d1]
-    cuts = np.unique(np.concatenate([np.arange(d0, d1, STRIP_M), [d1], ends]))
+    arch_ends = [e for pair in arches + landings for e in pair if d0 < e < d1]
+    cuts = np.unique(np.concatenate([np.arange(d0, d1, STRIP_M), [d1], arch_ends]))
     c0, c1 = float(c_all.min()) - 1.0, float(c_all.max()) + 1.0
     boundary = deck.boundary
     for a, b in zip(cuts[:-1], cuts[1:]):
@@ -632,13 +517,20 @@ def bridge_body(
                 continue
             top = top_at(flat)
             bottom = under_at(flat, top)
-            tops.append(np.dstack([flat[tris], top[tris][:, :, None]]))
+            if bare is None:
+                tops.append(np.dstack([flat[tris], top[tris][:, :, None]]))
             bottoms.append(np.dstack([flat[tris][:, [0, 2, 1]], bottom[tris][:, [0, 2, 1], None]]))
-            # The sides: this strip's edges that are the deck's own outline.
+            # The sides: this strip's edges that are the deck's own outline,
+            # but an end's, facing along the span where a street runs on.
             for ring in [part.exterior, *part.interiors]:
                 pts = np.asarray(ring.coords)[:, :2]
                 mids = 0.5 * (pts[:-1] + pts[1:])
                 on_outline = shapely.distance(boundary, shapely.points(mids)) < 1e-4
+                if street_ends is not None:
+                    step = pts[1:] - pts[:-1]
+                    facing = np.abs(step @ across) >= 0.5 * np.hypot(step[:, 0], step[:, 1])
+                    near = shapely.distance(street_ends, shapely.points(mids)) <= 0.5
+                    on_outline &= ~(facing & near)
                 if not on_outline.any():
                     continue
                 pa, pb = pts[:-1][on_outline], pts[1:][on_outline]
@@ -650,6 +542,14 @@ def bridge_body(
                 hi_b = np.column_stack([pb, tb])
                 sides.append(np.stack([low_a, low_b, hi_b], axis=1))
                 sides.append(np.stack([low_a, hi_b, hi_a], axis=1))
+    # What no road or path covers, cut where the streets on the deck are.
+    if bare is not None and not bare.is_empty:
+        # Centred across the span on the deck, so the strips reach over it.
+        middle = across * float(c_all.mean())
+        for part in _slices(bare, span, middle, np.arange(d0, d1, STRIP_M)):
+            flat, tris = _earcut_polygon(shapely.orient_polygons(part))
+            if len(tris):
+                tops.append(np.dstack([flat[tris], top_at(flat)[tris][:, :, None]]))
     out = []
     # Brick where there is an arch, and on a beam bridge unless the register
     # says the bridge is not masonry or it opens (`arch` False): concrete.
@@ -751,9 +651,11 @@ def deck_slab(
     thickness: float,
     *,
     shared_edge=None,
+    top_flat=None,
 ) -> np.ndarray:
     """A deck as a slab: its top, its underside `thickness` lower, and the
-    sides between them round the outline.
+    sides between them round the outline. The top is `top_flat` where that
+    is given: what no road or path on the deck covers (`DeckPlan.bare`).
 
     It used to be the top alone, a sheet of paper over the canal: from the
     water, from the quay and from a car driving under a viaduct a bridge is
@@ -772,9 +674,14 @@ def deck_slab(
     corners = flat.reshape(-1, 2)
     top_z = np.asarray(top_at(corners[:, 0], corners[:, 1]), dtype=np.float64).reshape(-1, 3, 1)
     top = _facing_up(np.dstack([flat, top_z]))
+    under = top.copy()
+    if top_flat is not None:
+        top_flat = np.asarray(top_flat, dtype=np.float64).reshape(-1, 3, 2)
+        corners = top_flat.reshape(-1, 2)
+        top_z = np.asarray(top_at(corners[:, 0], corners[:, 1]), dtype=np.float64).reshape(-1, 3, 1)
+        top = _facing_up(np.dstack([top_flat, top_z]))
     if thickness <= 0:
         return top
-    under = top.copy()
     under[:, :, 2] -= float(thickness)
     # Wound the other way, so the underside looks down.
     under = under[:, ::-1]
@@ -833,10 +740,17 @@ class DeckPlan:
     parts: list[StructurePart] = field(default_factory=list)
     summary: str = ""
     lift: float = 0.05
-    # Decks built whole, one level each and a hump over water (`deck_profile`):
-    # ``id(part)`` to its level, and to its top without the lift.
+    # Decks built whole, one level each and a hump over water: ``id(part)`` to
+    # its level, to where the streets run onto it (`decks.deck_ends`), to its
+    # top without the lift (`decks.deck_profile`), and to what of it no road
+    # or path covers (`deck_storey`, None for all of it); and the water.
     levels: dict = field(default_factory=dict)
+    ends: dict = field(default_factory=dict)
     profiles: dict = field(default_factory=dict)
+    bare: dict = field(default_factory=dict)
+    wet: object = None
+    # How the streets were drawn on the decks and how they meet them.
+    stats: dict = field(default_factory=dict)
     # Decks over land, built in pieces (`raised.RaisedPlan`), and which parts.
     raised: object = None
     land: set = field(default_factory=set)
@@ -1008,7 +922,8 @@ def plan_decks(
 
     A deck over water is one level, read off the surface model at a low
     percentile (`deck_height`), with a hump down to the streets at its ends
-    (`deck_profile`): as it was. A deck over land is planned in pieces, a
+    (`decks.deck_profile`), which are read off the ground as built where it is
+    (`terrain.layers`, `decks.deck_ends`). A deck over land is planned in pieces, a
     plane for each road, path and square the BGT draws on it (`raised`), and
     its flights of steps are cut into treads.
 
@@ -1022,6 +937,7 @@ def plan_decks(
     """
     import shapely
 
+    from .decks import Sheet, deck_ends, deck_profile
     from .raised import Shelter, plan_raised
 
     plan = DeckPlan(lift=float(structures_cfg.get("deck_lift_m", 0.05)), summary=summary)
@@ -1035,6 +951,9 @@ def plan_decks(
 
     surface = getattr(terrain, "surface", None) or terrain.sample
     wet, _ = _wet(water)
+    plan.wet = wet
+    layers = getattr(terrain, "layers", None)
+    sheet = Sheet(layers) if layers is not None else None
     clearance = float(structures_cfg.get("fallback_clearance_m", 5.0))
     outlines = {id(part): _rings_polygon(part.rings) for part in decks}
     every_deck = _deck_union(p.rings for p in decks)
@@ -1083,7 +1002,9 @@ def plan_decks(
             plan.measured += 1
         plan.levels[id(part)] = level
         # Its top, a hump from the streets at its ends to its level.
-        plan.profiles[id(part)] = deck_profile(outline, level, surface, wet=wet, others=every_deck)
+        ends = deck_ends(outline, level, ground_at=surface, sheet=sheet, wet=wet, others=every_deck)
+        plan.ends[id(part)] = ends
+        plan.profiles[id(part)] = deck_profile(outline, level, ends, wet=wet, lift=plan.lift)
     if plan.left_out:
         plan.left_out_area = shapely.union_all(np.array(
             [outlines[key] for key in plan.left_out], dtype=object,
@@ -1667,7 +1588,8 @@ def build_structures(
 
     railing_cover = None
     if water and bool(structures_cfg.get("railings", True)):
-        railing_cover = _railing_cover(bbox, water, fetch_kwargs)
+        from .decks import railing_cover as cover_of
+        railing_cover = cover_of(bbox, water, fetch_current, fetch_kwargs)
     _build_geometry(
         result, terrain, dsm_sampler, structures_cfg, ground_at=ground_at,
         railing_cover=railing_cover, water=water, waterworks=waterworks, plan=plan,
@@ -1869,25 +1791,6 @@ def _plan_tunnels(bbox: BBox, polygons, terrain, structures_cfg: dict, fetch_kwa
     )
 
 
-def _railing_cover(bbox: BBox, water, fetch_kwargs: dict):
-    """The wet area, and the area a BGT barrier already guards, for railings."""
-    import shapely
-
-    from .railings import guarded_area
-
-    polygons = []
-    for body in water:
-        rings = [np.asarray(r, dtype=np.float64)[:, :2] for r in body.rings]
-        rings = [r for r in rings if len(r) >= 4]
-        if rings:
-            valid = shapely.make_valid(shapely.Polygon(rings[0], rings[1:]))
-            polygons.extend(p for p in shapely.get_parts(valid) if p.geom_type == "Polygon")
-    if not polygons:
-        return None
-    wet = shapely.union_all(np.array(polygons, dtype=object))
-    return wet, guarded_area(bbox, fetch_current, fetch_kwargs)
-
-
 def _rings_polygon(rings):
     """One part's rings as a valid shapely polygon; empty for a degenerate one."""
     import shapely
@@ -1909,34 +1812,6 @@ def _deck_union(groups):
     union = shapely.union_all(np.array(polygons, dtype=object))
     shapely.prepare(union)
     return union
-
-
-def _deck_railings(rings, top, lift: float, cover, add) -> float:
-    """Railings along a deck's sides over water; returns their length."""
-    import shapely
-
-    from .railings import open_runs, railing
-
-    wet, guarded = cover
-    outline = np.asarray(rings[0], dtype=np.float64)[:, :2]
-    if len(outline) < 4:
-        return 0.0
-    # A hair inside the outline, so the railing stands on the deck's edge
-    # rather than over the water beside it.
-    deck = shapely.make_valid(shapely.Polygon(outline))
-    inner = deck.buffer(-0.1, join_style="mitre")
-    if inner.is_empty:
-        return 0.0
-    total = 0.0
-    for ring in shapely.get_parts(shapely.get_exterior_ring(shapely.get_parts(inner))):
-        for run in open_runs(ring, wet, guarded):
-            # On the deck's top, hump and all (`deck_profile`): a post every
-            # metre or so, not a chord from end to end under the crown.
-            points = shapely.get_coordinates(shapely.segmentize(run, 1.0))
-            base = np.asarray(top(points[:, 0], points[:, 1]), dtype=np.float64) + lift
-            add(railing(points, base), KIND_RAILING)
-            total += run.length
-    return total
 
 
 # Brick over the top of an arch, at its thinnest.
@@ -2012,6 +1887,11 @@ def _build_geometry(
     The decks' heights are `plan`'s (`plan_decks`); None plans them here.
     """
     import shapely
+
+    from .deck_storey import end_counts
+    from .decks import Sheet, across_streets, deck_railings, end_lines, end_steps
+    from .railings import railing
+
     tris: list[np.ndarray] = []
     kinds: list[np.ndarray] = []
 
@@ -2023,10 +1903,12 @@ def _build_geometry(
     lift = float(structures_cfg.get("deck_lift_m", 0.05))
     thickness = max(float(structures_cfg.get("deck_thickness_m", DECK_THICKNESS_M)), 0.0)
     bodies = bool(structures_cfg.get("bridge_bodies", True))
-    # The water for every deck's hump (`deck_profile`), bodies or not, so a
-    # slab deck has the top `deck_surface` gives what stands on it.
+    # The water for every deck's hump (`decks.deck_profile`), bodies or not,
+    # so a slab deck has the top `deck_surface` gives what stands on it.
     wet, level_under = _wet(water)
     surface = getattr(terrain, "surface", None) or terrain.sample
+    layers = getattr(terrain, "layers", None)
+    sheet = Sheet(layers) if layers is not None else None
     bridge_parts_in = [p for p in result.parts if p.kind in (KIND_DECK, KIND_PIER)]
     if plan is None and bridge_parts_in:
         # The area, or with none given the parts' own extent: it is only where
@@ -2112,11 +1994,18 @@ def _build_geometry(
                 part.rings, level, ground_at=surface, wet=wet,
                 water_level=water_nap, passages=passages, piers=piers, lift=lift,
                 crown_nap=soffit, arch=may_arch, others=every_deck,
+                profile=profiles[id(part)], bare=plan.bare.get(id(part)),
+                ends=plan.ends.get(id(part), []),
             )
             if made:
                 result.bridges.append(_bridge_record(
                     outline, level, water_nap, register, made, part.movable,
                 ))
+        ends = plan.ends.get(id(part), [])
+
+        def top_at(x, y, profile=profiles[id(part)]):
+            return profile(x, y) + lift
+
         if made:
             for triangles, kind in made:
                 add(triangles, kind)
@@ -2124,14 +2013,47 @@ def _build_geometry(
                 arched += 1
                 arched_decks.append(outline)
         else:
-            def top_at(x, y, profile=profiles[id(part)]):
-                return profile(x, y) + lift
+            street_ends = end_lines(ends)
 
-            add(deck_slab(part.rings, flat, top_at, thickness, shared_edge=shared_edge), KIND_DECK)
+            def open_edge(points, outward, z, street_ends=street_ends):
+                """Another deck level with this one beyond an edge, or the street
+                at an end (`decks.deck_ends`): no side face there."""
+                shut = shared_edge(points, outward, z)
+                if street_ends is not None:
+                    near = shapely.distance(street_ends, shapely.points(points)) <= 0.5
+                    shut |= near & (np.abs(np.asarray(outward) @ ends[0].outward) >= 0.5)
+                return shut
+
+            bare, top_flat = plan.bare.get(id(part)), None
+            if bare is not None:
+                top_flat = [
+                    _triangulate([p.exterior.coords, *[r.coords for r in p.interiors]])
+                    for p in shapely.get_parts(bare) if p.geom_type == "Polygon" and not p.is_empty
+                ]
+                top_flat = np.concatenate(top_flat) if top_flat else np.zeros((0, 3, 2))
+            add(deck_slab(part.rings, flat, top_at, thickness, shared_edge=open_edge,
+                          top_flat=top_flat), KIND_DECK)
         result.deck_levels.append((flat.reshape(-1, 2), level))
         if railing_cover is not None:
-            metres = _deck_railings(part.rings, profiles[id(part)], lift, railing_cover, add)
-            result.counts["railing_m"] = round(result.counts.get("railing_m", 0.0) + metres, 1)
+            for points, base in deck_railings(
+                _rings_polygon(part.rings), top_at, railing_cover, ends=ends,
+                others=every_deck, sheet=sheet, ground_at=surface,
+            ):
+                add(railing(points, base), KIND_RAILING)
+                length = float(np.hypot(*np.diff(points, axis=0).T).sum())
+                result.counts["railing_m"] = round(result.counts.get("railing_m", 0.0) + length, 1)
+                across = across_streets(points, base, sheet)
+                result.counts["railing_across_streets_m"] = round(
+                    result.counts.get("railing_across_streets_m", 0.0) + across, 1)
+    # How the decks meet the streets at their ends: as the streets on them
+    # were drawn (`deck_storey`), or read here where they were not.
+    if "deck_end_m" not in plan.stats and plan.ends:
+        z_at = sheet.z_at if sheet is not None else (lambda xy: surface(xy[:, 0], xy[:, 1]))
+        steps = [end_steps(plan.ends[key], lambda x, y, key=key: profiles[key](x, y) + lift, z_at)
+                 for key in plan.ends if key in profiles]
+        plan.stats.update(end_counts([s for s, _ in steps], [n for _, n in steps]))
+    result.counts.update({key: value for key, value in plan.stats.items()
+                          if key.startswith(("deck_end", "storey", "street_pits", "ground_"))})
 
     # The decks over land, in pieces: a plane each, and the steps between.
     if plan.raised is not None and len(plan.raised):
