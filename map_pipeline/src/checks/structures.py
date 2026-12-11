@@ -8,6 +8,9 @@ import numpy as np
 
 from .report import CheckReport
 
+# The share of the decks' ends that has to meet the street (`decks.END_MET_M`).
+END_MET_SHARE = 0.95
+
 
 def ground_under_decks(terrain, x, y) -> np.ndarray:
     """The ground a deck crosses, at RD points: the bare-earth survey where it
@@ -62,6 +65,30 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
             f"{measured} decks took their height from the surface model, "
             f"{guessed} fell back to the ordinal level",
             severity="warning",
+        )
+
+    # The reason this exists: a canal bridge stood on a step off the street at
+    # its ends, up to 0.8 m, and the Viebrug's deck 0.2 m under one of its
+    # streets and over the other.
+    ends = float(structures.counts.get("deck_end_m", 0.0))
+    if ends > 0:
+        met = float(structures.counts.get("deck_end_met_m", 0.0))
+        report.add(
+            "deck_ends_meet_the_street",
+            met >= END_MET_SHARE * ends,
+            f"{met:.0f} of {ends:.0f} m of the decks' ends ({100 * met / ends:.1f}%) meet the "
+            f"street within 5 cm; the largest step is "
+            f"{float(structures.counts.get('deck_end_step_max_m', 0.0)):.2f} m",
+        )
+    # And this: where the water reached under a deck's end, its railing
+    # crossed the street, 15 m of it over a bus lane, a cycle path and a road.
+    if "railing_m" in structures.counts:
+        across = float(structures.counts.get("railing_across_streets_m", 0.0))
+        report.add(
+            "no_railing_across_a_street",
+            across <= 0.0,
+            f"{across:.1f} m of the {float(structures.counts['railing_m']):.0f} m of railing "
+            f"along the decks stands across a street",
         )
 
     if not len(structures.tris):
