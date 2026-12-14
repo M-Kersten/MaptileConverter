@@ -6,6 +6,10 @@ import numpy as np
 
 from .report import CheckReport
 
+# A building this tall that people use and has no window is a mistake to see
+# from across the city.
+BARE_MIN_HEIGHT_M = 12.0
+
 
 def check_buildings(report: CheckReport, buildings, *, max_height_m: float) -> None:
     """Buildings exist, and every height is positive and under the ceiling."""
@@ -129,6 +133,39 @@ def check_passages(report: CheckReport, buildings) -> None:
     )
 
 
+def check_bare_buildings(report: CheckReport, run) -> None:
+    """No tall building that should have windows stands without one.
+
+    `BARE_MIN_HEIGHT_M` and taller, of a kind laid out with openings
+    (`facades.walls.OPEN_KINDS`) or with people inside as the BAG has it
+    (`kinds.PEOPLE_USES`), with a wall that can hold an opening
+    (`facades.walls.plan_walls`), and not one opening built on it: a tower
+    taken for a mast, a block of shops taken for a hall.
+    """
+    from ..facades.walls import OPEN_KINDS
+    from ..kinds import PEOPLE_USES
+
+    walls, plan = getattr(run, "walls", None), getattr(run, "wall_plan", None)
+    if walls is None or plan is None:
+        return
+    owners = run.buildings.buildings
+    opened = {r.building for r in walls.openings}
+    bare = sorted(
+        i for i in {key[0] for key in plan.chosen} - opened
+        if owners[i].height_m >= BARE_MIN_HEIGHT_M
+        and (owners[i].archetype in OPEN_KINDS or owners[i].function in PEOPLE_USES)
+    )
+    report.add(
+        "tall_buildings_have_openings",
+        not bare,
+        f"{len(bare)} buildings of {BARE_MIN_HEIGHT_M:.0f} m and more that people use without "
+        "a window or a door"
+        + (f": {', '.join(owners[i].identifier for i in bare[:10])}" + (", ..." if len(bare) > 10 else "")
+           if bare else ""),
+        severity="warning",
+    )
+
+
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (30, lambda report, run: check_buildings(
@@ -136,4 +173,5 @@ CHECKS = (
     )),
     (40, lambda report, run: check_buildings_on_terrain(report, run.buildings, run.terrain)),
     (50, lambda report, run: check_passages(report, run.buildings)),
+    (56, check_bare_buildings),
 )

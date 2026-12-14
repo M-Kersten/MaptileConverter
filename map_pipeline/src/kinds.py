@@ -17,10 +17,16 @@ They are read in that order, each filling in only what an earlier one left
 empty, and the BAG's own purposes and the building's shape come last. The
 result is a `kind` per building ("church", "school", "barn", "garages") and a
 `ground_kind` for its street level ("horeca", "hotel"), and the facade stage
-builds from those.
+builds from those. One kind gives way to the BAG (`GIVES_WAY`): a hall's
+look says nothing against the people the BAG has inside.
 """
 
 from __future__ import annotations
+
+from .usage import (
+    FUNCTION_EDUCATION, FUNCTION_HEALTH, FUNCTION_HOME, FUNCTION_LODGING, FUNCTION_OFFICE,
+    FUNCTION_PUBLIC, FUNCTION_RETAIL,
+)
 
 # Every kind a building can be given here.
 KINDS = frozenset({
@@ -113,6 +119,20 @@ OSM_TAG_KINDS: tuple[tuple[str, str, str], ...] = (
 
 RELIGION_KINDS = {"christian": "church", "muslim": "mosque", "jewish": "synagogue"}
 
+# The BAG uses (`usage.FUNCTION_*`) that put people behind a wall, who look
+# out of it: homes, shops, offices, assembly, education, health care and
+# lodging.
+PEOPLE_USES = frozenset({
+    FUNCTION_HOME, FUNCTION_RETAIL, FUNCTION_OFFICE, FUNCTION_PUBLIC, FUNCTION_EDUCATION,
+    FUNCTION_HEALTH, FUNCTION_LODGING,
+})
+# A kind, and the BAG uses it gives way to. Over Utrecht centre 85 of the 87
+# buildings OpenStreetMap tags industrial or warehouse came with its BAG
+# import of 2014, and 79 have shops, offices or homes in them now: a 30 m
+# block of shops on Vredenburg came out a windowless hall. A shed or a
+# garage box stays one: the BAG files it under the house it belongs to.
+GIVES_WAY: dict[str, frozenset] = {"industrial": PEOPLE_USES}
+
 # What the model calls each kind where someone clicks on it.
 KIND_LABELS = {
     "church": "kerk", "mosque": "moskee", "synagogue": "synagoge", "tower": "toren",
@@ -151,6 +171,12 @@ def kind_from_osm(tags: dict) -> str:
                 continue
             return kind
     return OSM_BUILDING_KINDS.get(building, "")
+
+
+def kind_under_use(kind: str, function: int | None) -> str:
+    """The kind a building keeps under the BAG's main use for it: none
+    where the kind gives way to that use (`GIVES_WAY`)."""
+    return "" if function in GIVES_WAY.get(kind, ()) else kind
 
 
 def kind_from_top10(types) -> str:
@@ -208,17 +234,20 @@ def bag_key(identifier: str) -> str:
 
 
 __all__ = [
+    "GIVES_WAY",
     "GROUND_PRIORITY",
     "HORECA",
     "KINDS",
     "KIND_LABELS",
     "OSM_BUILDING_KINDS",
     "OSM_TAG_KINDS",
+    "PEOPLE_USES",
     "TOP10NL_KINDS",
     "bag_key",
     "ground_kind_from_osm",
     "kind_from_monument",
     "kind_from_osm",
     "kind_from_top10",
+    "kind_under_use",
     "stronger_ground",
 ]

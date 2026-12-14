@@ -12,6 +12,10 @@ What the register gives and what it does not:
 - **Positions per sign, not per pole.** Two signs on one pole are two records
   a few centimetres to a metre apart. Poles are rebuilt by joining records
   closer than ``signs.pole_merge_m``.
+- **Where the plate was seen, not where a pole can stand.** A ban on a bridge
+  is recorded on the parapet's edge over the water, others in a garden wall
+  or a shop's front. Each pole is fixed to the wall it is at, or moved free
+  (`sign_poles`).
 - **A facing rounded to the compass.** 94% of bearings are 0, 90, 180 or 270,
   so a sign on a street running at 30 degrees would face 30 degrees off. The
   bearing is the direction the traffic it addresses drives -- measured over
@@ -47,6 +51,7 @@ import numpy as np
 
 from .geo import BBox
 from .http_util import cache_is_fresh, get_with_retry, short_error
+from .sign_poles import group_poles, keep_placed, place_poles, site_of
 from .sign_faces import (
     SHAPE_PLATE,
     SHAPE_RECT,
@@ -122,6 +127,8 @@ class SignSet:
     uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     atlas: Atlas | None = None
     counts: dict = field(default_factory=dict)
+    # What the poles were stood among (`sign_poles.Site`), for the checks.
+    site: object = None
 
     def __len__(self) -> int:
         return len(self.signs)
@@ -357,57 +364,6 @@ def set_facing(signs: list[Sign], network, *, search_m: float = 25.0) -> dict[st
     return counts
 
 
-# ---------------------------------------------------------------------------
-# Poles
-# ---------------------------------------------------------------------------
-
-
-def group_poles(signs: list[Sign], merge_m: float) -> np.ndarray:
-    """Join signs closer than `merge_m` into one pole. Returns pole centres.
-
-    Single linkage over a grid, so a pole of five signs spread a metre along
-    the kerb is one pole however its records happen to be ordered. Overhead
-    signs hang on their own and get no pole.
-    """
-    standing = [i for i, s in enumerate(signs) if not s.overhead]
-    parent = {i: i for i in standing}
-
-    def root(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    cell = max(merge_m, 1e-3)
-    grid: dict[tuple[int, int], list[int]] = {}
-    for i in standing:
-        key = (int(math.floor(signs[i].x / cell)), int(math.floor(signs[i].y / cell)))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for j in grid.get((key[0] + dx, key[1] + dy), ()):
-                    if math.hypot(signs[i].x - signs[j].x, signs[i].y - signs[j].y) <= merge_m:
-                        parent[root(i)] = root(j)
-        grid.setdefault(key, []).append(i)
-
-    poles: dict[int, int] = {}
-    centres: list[list[float]] = []
-    members: list[list[int]] = []
-    for i in standing:
-        r = root(i)
-        if r not in poles:
-            poles[r] = len(centres)
-            centres.append([0.0, 0.0])
-            members.append([])
-        members[poles[r]].append(i)
-        signs[i].pole = poles[r]
-    for p, group in enumerate(members):
-        centres[p] = [
-            float(np.mean([signs[i].x for i in group])),
-            float(np.mean([signs[i].y for i in group])),
-        ]
-    return np.asarray(centres, dtype=np.float64).reshape(-1, 2)
-
-
 def _angle_gap(a: float, b: float) -> float:
     return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
 
@@ -562,47 +518,6 @@ class _Mesh:
         )
 
 
-def _on_deck(signs_xy: np.ndarray, deck_at, roads, terrain_z: np.ndarray) -> np.ndarray:
-    """Which poles stand on a bridge deck rather than under it.
-
-    A deck's outline covers both the road on it and, for a viaduct, the road
-    under it. The nearest BGT road surface settles which: one at
-    ``relatieve_hoogteligging`` above zero is on the bridge. With no road
-    surfaces to ask, a deck too low to drive under is stood on.
-    """
-    deck = np.asarray(deck_at(signs_xy[:, 0], signs_xy[:, 1]), dtype=np.float64).reshape(-1)
-    on = np.isfinite(deck)
-    if not on.any():
-        return np.full(len(signs_xy), np.nan)
-    raised = None
-    if roads:
-        import shapely
-
-        polygons, levels = [], []
-        for part in roads:
-            try:
-                rings = [np.asarray(r, float) for r in part.rings]
-                polygon = shapely.Polygon(rings[0], rings[1:])
-            except Exception:  # noqa: BLE001 - one bad ring is not a reason to stop
-                continue
-            polygons.append(polygon)
-            levels.append(int(getattr(part, "level", 0)))
-        if polygons:
-            tree = shapely.STRtree(polygons)
-            raised = np.zeros(len(signs_xy), dtype=bool)
-            for i in np.nonzero(on)[0]:
-                hit = tree.query_nearest(
-                    shapely.Point(signs_xy[i]), max_distance=8.0, all_matches=False
-                )
-                raised[i] = bool(len(hit)) and levels[int(hit[0])] > 0
-    if raised is None:
-        raised = (deck - terrain_z) < 4.0
-    out = np.full(len(signs_xy), np.nan)
-    keep = on & raised
-    out[keep] = deck[keep]
-    return out
-
-
 def build_signs(
     bbox: BBox,
     work_dir: Path,
@@ -610,11 +525,17 @@ def build_signs(
     signs_cfg: dict,
     terrain,
     network=None,
-    deck_at=None,
-    roads=None,
+    deck_plan=None,
+    surfaces=None,
+    buildings=None,
     session=None,
 ) -> SignSet:
-    """Read the register, turn and stack every sign, and build the geometry."""
+    """Read the register, turn and stack every sign, and build the geometry.
+
+    Each pole stands where a pole can (`sign_poles.place_poles`), among the
+    decks (`deck_plan`), the water, walls and ground (`surfaces`) and the
+    `buildings` the stages before this one have read.
+    """
     result = SignSet()
     shared = work_dir.parent / "_ndw"
     timeout = float(signs_cfg.get("timeout_s", 300))
@@ -649,6 +570,11 @@ def build_signs(
 
     facing_counts = set_facing(signs, network, search_m=float(signs_cfg.get("road_search_m", 25.0)))
     pole_xy = group_poles(signs, float(signs_cfg.get("pole_merge_m", 0.5)))
+    # Each pole where a pole can stand, and its foot on what it stands on.
+    result.site = site_of(bbox, terrain=terrain, deck_plan=deck_plan, surfaces=surfaces, buildings=buildings)
+    placed = place_poles(pole_xy, result.site)
+    n_signs = len(signs)
+    signs, pole_xy, ground = keep_placed(signs, pole_xy, placed)
 
     # The faces first: a plate's size follows from its artwork's proportions.
     wanted = [(s.code, s.black) for s in signs]
@@ -681,21 +607,7 @@ def build_signs(
             out.append(Plate(index, sub.key, pw, ph, sign.facing))
         return out
 
-    # Ground under each pole: the terrain, or a bridge deck where the pole
-    # stands on one.
     n_poles = len(pole_xy)
-    ground = (
-        np.asarray(terrain.surface(pole_xy[:, 0], pole_xy[:, 1]), dtype=np.float64)
-        if n_poles
-        else np.zeros(0)
-    )
-    on_deck = 0
-    if deck_at is not None and n_poles:
-        deck = _on_deck(pole_xy, lambda x, y: deck_at(x, y, reach=0.0), roads, ground)
-        lifted = np.isfinite(deck)
-        on_deck = int(lifted.sum())
-        ground = np.where(lifted, deck, ground)
-
     mesh = _Mesh()
     metal = atlas.metal_uv
     metal_uv = (metal[0], metal[1], metal[0], metal[1])
@@ -764,7 +676,11 @@ def build_signs(
         "faced_by_road_section": facing_counts["section"],
         "faced_by_nearest_road": facing_counts["nearest road"],
         "faced_by_bearing_only": facing_counts["bearing"],
-        "on_bridge_decks": on_deck,
+        "on_bridge_decks": placed.on_deck,
+        "poles_mounted": placed.mounted,
+        "poles_moved": placed.moved,
+        "poles_dropped": placed.dropped,
+        "signs_dropped": n_signs - len(signs),
         "faces_from_commons": faces.get("commons", 0),
         "faces_drawn": faces.get("drawn", 0),
         "plates_drawn": faces.get("plate", 0),
@@ -772,10 +688,12 @@ def build_signs(
     }
     LOG.info(
         "traffic signs: %d on %d poles and %d overhead, %d codes; faced by road "
-        "section %d, nearest road %d, bearing only %d; faces %d from Commons, %d drawn",
+        "section %d, nearest road %d, bearing only %d; faces %d from Commons, %d drawn; "
+        "poles %d fixed to a wall or railing, %d moved free, %d left out",
         len(signs), n_poles, len(overhead), result.counts["codes"],
         facing_counts["section"], facing_counts["nearest road"], facing_counts["bearing"],
         faces.get("commons", 0), faces.get("drawn", 0),
+        placed.mounted, placed.moved, placed.dropped,
     )
     return result
 
@@ -887,7 +805,6 @@ __all__ = [
     "compass_to_angle",
     "drop_covered_posts",
     "fetch_register",
-    "group_poles",
     "layout_pole",
     "municipalities",
     "parse_signs",

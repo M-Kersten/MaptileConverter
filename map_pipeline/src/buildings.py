@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterator, Sequence
 import numpy as np
 import requests
 
+from .building_shape import footprint_area, footprint_shape, is_slender
 from .geo import BBox
 from .http_util import (
     ServiceError,
@@ -590,11 +591,10 @@ def _extract_feature(
     if floors == 0:
         floors = max(1, int(round(wall_height / DEFAULT_FLOOR_HEIGHT_M)))
 
-    footprint = attributes.get("b3_opp_grond")
     try:
-        footprint = float(footprint) if footprint is not None else 0.0
+        registered = float(attributes.get("b3_opp_grond") or 0.0)
     except (TypeError, ValueError):
-        footprint = 0.0
+        registered = 0.0
 
     build_year = attributes.get("oorspronkelijkbouwjaar")
     try:
@@ -612,7 +612,7 @@ def _extract_feature(
         wall_top_nap=wall_top,
         build_year=build_year,
         storeys_known=storeys_known,
-        footprint_m2=footprint,
+        footprint_m2=footprint_area(registered, roofs),
     )
 
 
@@ -944,47 +944,12 @@ def classify_archetype(building: Building) -> int:
     return ARCH_HOUSE
 
 
-# A mast, a chimney, a turbine: no more than this footprint, and tall for it.
-SLENDER_MAX_M2 = 100.0
-SLENDER_MIN_HEIGHT_M = 15.0
-SLENDER_RATIO = 8.0
-
-
-def is_slender(building: Building) -> bool:
-    """A mast, a chimney or a wind turbine: a footprint of a few square metres
-    standing far taller than it is wide. The BAG registers a wind turbine as
-    a building, and with no storey count a 136 m one came out a 45-storey
-    block of flats."""
-    footprint = float(getattr(building, "footprint_m2", 0.0) or 0.0)
-    height = float(building.height_m)
-    return (
-        0.0 < footprint <= SLENDER_MAX_M2
-        and height >= SLENDER_MIN_HEIGHT_M
-        and height >= SLENDER_RATIO * footprint ** 0.5
-    )
-
-
 def is_historic(building: Building) -> bool:
     """Built before the modern building types, or listed: a building whose
     wall comes from its era whatever it is used for now."""
     if getattr(building, "monument", None):
         return True
     return bool(building.build_year) and building.build_year < MODERN_FROM_YEAR
-
-
-def footprint_shape(building: Building):
-    """Length and width of a building's footprint, from its roof triangles."""
-    import shapely
-
-    roof = np.asarray(building.roof_tris, dtype=np.float64)
-    if roof.ndim != 3 or not len(roof):
-        return None
-    shape = shapely.union_all(shapely.polygons(roof[:, :, :2]))
-    if shape.is_empty:
-        return None
-    box = np.asarray(shapely.minimum_rotated_rectangle(shape).exterior.coords)[:4]
-    sides = np.linalg.norm(np.diff(np.vstack([box, box[:1]]), axis=0), axis=1)[:2]
-    return float(max(sides)), float(min(sides))
 
 
 def unitless_archetype(building: Building) -> int | None:
@@ -1518,9 +1483,17 @@ def build_buildings(
         )
 
     if landmarks or osm:
+        from .kinds import kind_under_use
         from .landmarks import apply_landmarks
 
         result.landmark_stats = apply_landmarks(result, landmarks, osm=osm)
+        # A hall's look gives way to the people the BAG has inside.
+        given = 0
+        for building in result.buildings:
+            kind = kind_under_use(building.kind, building.function)
+            given += kind != building.kind
+            building.kind = kind
+        result.landmark_stats["kinds_under_bag_use"] = given
 
     assign_archetypes(result)
     opened = sum(

@@ -261,6 +261,26 @@ class TestBuildingKinds(unittest.TestCase):
         school.kind = "school"
         self.assertEqual(classify_archetype(school), ARCH_SCHOOL)
 
+    def test_a_hall_by_its_tag_is_shops_where_the_bag_has_shops_in_it(self):
+        """Vredenburg 15 (pand 9692), 1954, 30 m: OpenStreetMap's BAG import
+        of 2014 says warehouse, the BAG now says shops. A tag for a hall gives
+        way to people inside; a garage box filed under its house does not,
+        and a works with a works' use stays a works."""
+        from src.buildings import ARCH_INDUSTRIAL, ARCH_RETAIL, classify_archetype
+        from src.kinds import kind_under_use
+        from src.usage import FUNCTION_HOME, FUNCTION_INDUSTRY, FUNCTION_RETAIL
+
+        block = self._building("NL.IMBAG.Pand.0344100000009692", 0, 0, 20, 30, height=29.6,
+                               year=1954, floors=10)
+        block.function, block.kind = FUNCTION_RETAIL, kind_under_use("industrial", FUNCTION_RETAIL)
+        self.assertEqual(block.kind, "")
+        self.assertEqual(classify_archetype(block), ARCH_RETAIL)
+        works = self._building("works", 0, 0, 30, 20, height=12.0, year=1985, floors=2)
+        works.function, works.kind = FUNCTION_INDUSTRY, kind_under_use("industrial", FUNCTION_INDUSTRY)
+        self.assertEqual(classify_archetype(works), ARCH_INDUSTRIAL)
+        self.assertEqual(kind_under_use("garages", FUNCTION_HOME), "garages")
+        self.assertEqual(kind_under_use("industrial", None), "industrial")
+
     def test_a_canopy_is_a_roof_on_posts(self):
         from src.buildings import CANOPY_FASCIA_M, open_canopy
 

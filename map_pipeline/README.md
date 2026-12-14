@@ -1888,10 +1888,27 @@ bridge, none of which the register describes. They hang from a short hanger at
 limit it shows, because that is where the bridge it is fixed to is: a C19 for
 3.5 m at 4.6 m would be inside the deck.
 
+**A pole stands where a pole can** (`src/sign_poles.py`). The register has
+each sign where the survey car saw its plate. Over the Utrecht square 41 of
+751 poles stood where no pole can: the bike-parking bans on two canal
+bridges are recorded on the parapets' outer edge, and one stood in the canal
+and four on the wharf under a deck; others stood in a garden wall, in the
+crown of a retaining wall or inside a shop. A pole within 0.5 m of a BGT wall, fence, railing or
+quay wall, or of a deck's edge, is fixed to it: 0.15 m off its face, on the
+side the sign serves. That is the deck for a sign recorded on a bridge, the
+path under a viaduct for one recorded under it, and of two sides more than a
+metre apart in height, the upper one. Any other pole in the water, a
+building or a wall moves to the nearest free ground within 1.5 m, or is left
+out and counted. Each sign moves with its pole, so `signs.json` has it where
+it is drawn.
+
 **A pole on a bridge stands on the deck, unless it is under it.** A deck's
 outline covers both the road on the bridge and, for a viaduct, the road under
-it. The nearest BGT road surface settles which: one at
-`relatieve_hoogteligging` above zero is on the bridge.
+it. The BGT ground where the pole stands settles which: ground at
+`relatieve_hoogteligging` above zero and none below is the bridge; a street or
+a path at zero and none above is the road under it; with no street or path
+under the deck, only the canal or the bank, it is the bridge. Where the BGT
+has ground at both, the nearest road surface's level decides.
 
 **The BGT's own post goes where NDW has the pole.** A BGT sign post within 3 m
 of an NDW pole is the same post, and drawn twice it was two poles side by side,
@@ -2558,6 +2575,21 @@ a car park open decks, set back a metre under each floor; a water tower,
 chimney, mast or wind turbine or a silo closed. A
 monument with storeys, a canal house or a town hall, is laid out by them as
 any building of its age.
+
+**A mast is tall for the ground it covers** (`src/building_shape.py`). That
+ground is the larger of what 3DBAG registers (`b3_opp_grond`) and what the
+roofs cover seen from above. The register's figure can be a sliver of the
+building: Rabobank's 106 m office on the Croeselaan is registered on 88 m2
+under 16,989 m2 of roof, and came out a mast with not a window in it.
+
+**A hall's tag gives way to the people inside.** Over Utrecht centre 85 of
+the 87 buildings OpenStreetMap tags `building=industrial` or `warehouse` came
+with its BAG import of 2014, and 79 have shops, offices or homes in them now.
+Where the BAG's main use has people in it (a home, a shop, an office,
+assembly, education, health care or lodging), the hall's kind is dropped and
+the use decides (`kinds.GIVES_WAY`). A garage box or a shed the BAG files
+under its house stays one. The check `tall_buildings_have_openings` lists
+any building of 12 m and more that people use with no opening built on it.
 
 **A petrol station's canopy is open.** The BAG registers the roof over the
 pumps as a building, and 3DBAG extrudes it from the ground into a closed box.
