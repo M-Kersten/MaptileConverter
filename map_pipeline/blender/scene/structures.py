@@ -164,7 +164,8 @@ def build_barriers(scene: dict, work_dir: Path, material, fence_material=None):
     the quay walls on their own collision layer without selecting anything by
     hand. Nearly all of them share one material, so the split costs nothing to
     draw; the see-through ones get a second, alpha-clipped one, because a fence
-    is mostly holes and a solid slab reads as a hoarding.
+    is mostly holes and a solid slab reads as a hoarding. A type need not be
+    one colour: each face takes the atlas patch of its own triangles.
     """
     barriers_file = scene.get("barriers", {}).get("file")
     if not barriers_file or not (work_dir / barriers_file).is_file():
@@ -215,11 +216,14 @@ def build_barriers(scene: dict, work_dir: Path, material, fence_material=None):
             loop_uv = uv[used][loops].copy()
             loop_uv[:, 0] /= tile_m      # U tiles along the run; V does not
         else:
-            patch = np.asarray(
-                table.get(material_names[int(material_of[mask][0])], (0.125, 0.75)),
-                dtype=np.float64,
-            )
-            loop_uv = np.tile(patch, (len(loops), 1))
+            # Each face in the patch of its own material: a wall under a
+            # metre is stone and one over it brick, and both are walls. A
+            # quad is the pair of triangles it was cut into.
+            patches = np.asarray(
+                [table.get(m, (0.125, 0.75)) for m in material_names], dtype=np.float64
+            ).reshape(-1, 2)
+            first = np.concatenate([[0], np.cumsum(np.where(sizes == 4, 2, 1))[:-1]])
+            loop_uv = patches[np.repeat(material_of[mask][first], sizes)]
 
         objects.append(
             build_mesh_object(
@@ -494,19 +498,13 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
     names = scene.get("structures", {}).get("kind_names", {})
-    entry = scene.get("structures", {})
-    # A bridge's deck in the street's own paving.
-    deck_material, deck_tile = None, 2.0
-    paving = (scene.get("_paving") or {}).get(entry.get("deck_paving") or "")
-    if paving:
-        deck_material = bpy.data.materials.get(entry["deck_paving"])
-        deck_tile = float(paving.get("tile_m", 2.0))
-
     local = triangles.copy()
     local[:, :, 0] -= origin_x
     local[:, :, 1] -= origin_y
     local[:, :, 2] -= z_offset
     kinds = data["tri_kind"]
+    paving = data["tri_paving"].astype(np.int64) if "tri_paving" in data.files else None
+    paving_names = [str(n) for n in data["paving_names"]] if "paving_names" in data.files else []
 
     objects = []
     for code in sorted(set(int(k) for k in kinds)):
@@ -531,8 +529,6 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
         own, tile = material, set_tile(scene, "M_structure")
         if label in ("bridge_side", "arch") and brick is not None:
             own, tile = brick, set_tile(scene, "M_bridge_brick")
-        elif label == "deck" and deck_material is not None:
-            own, tile = deck_material, deck_tile
         elif label == "railing":
             # A railing is painted steel, not the concrete of the deck it is on.
             own = table_material(RAILING_MATERIAL)
@@ -545,7 +541,12 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
             own = table_material(TUNNEL_ROAD_MATERIAL)
             paving = (scene.get("_paving") or {}).get(TUNNEL_ROAD_MATERIAL) or {}
             tile = float(paving.get("tile_m", tile))
-        uvs = _face_uv(corners[indices].reshape(-1, 3, 3), tile)
+        slots, slot, tiles = [own], np.zeros(n_triangles, dtype=np.int64), np.full(n_triangles, tile)
+        if label == "deck" and paving is not None:
+            # Its top in the paving of the street it carries (`decks.deck_paving`),
+            # at that paving's size on the street.
+            slots, slot, tiles = _deck_slots(scene, paving[kinds == code], paving_names, own, tile)
+        uvs = _face_uv(corners[indices].reshape(-1, 3, 3), 1.0) / np.repeat(tiles, 3)[:, None]
         objects.append(
             build_mesh_object(
                 f"Structures_{label}",
@@ -554,14 +555,31 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
                 np.arange(0, n_triangles * 3, 3),
                 np.full(n_triangles, 3),
                 uvs,
-                np.zeros(n_triangles),
-                [own],
+                slot,
+                slots,
                 shade_smooth=False,
             )
         )
         log(f"structures: {label}, {n_triangles} triangles")
 
     return objects
+
+
+def _deck_slots(scene: dict, paving: np.ndarray, names: list, concrete, tile: float):
+    """The materials of a deck's triangles: the concrete first, then each
+    paving its tops wear that the ground has made; per triangle its slot and
+    its tile in metres."""
+    slots, slot, tiles = [concrete], np.zeros(len(paving), dtype=np.int64), np.full(len(paving), tile)
+    for code in sorted(set(int(c) for c in paving if c >= 0)):
+        name = names[code] if code < len(names) else ""
+        made = bpy.data.materials.get(name)
+        if made is None:
+            continue
+        mine = paving == code
+        slot[mine] = len(slots)
+        tiles[mine] = float(((scene.get("_paving") or {}).get(name) or {}).get("tile_m", 2.0))
+        slots.append(made)
+    return slots, slot, tiles
 
 
 def set_tile(scene: dict, name: str, default: float = 1.0) -> float:

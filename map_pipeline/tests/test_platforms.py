@@ -17,8 +17,8 @@ class TestPlatforms(unittest.TestCase):
     # layered ground's squares do.
     GRADE = 0.002
     SPILL = 0.4
-    # The profile is the median of the survey read every metre along the
-    # track: on the gradient it may sit half a metre's climb off.
+    # The track's profile is fitted to the survey read every metre along it
+    # (`track_profile`): on a straight gradient, the gradient.
     PROFILE_TOL = 0.0015
 
     def _survey(self, hole=False):
@@ -46,6 +46,7 @@ class TestPlatforms(unittest.TestCase):
         from src.elevation import TerrainResult
         from src.geo import BBox
         from src.rails import KIND_TRAIN, KIND_TRAM, RailLine, RailSet, build_track_geometry
+        from src.track_profile import plan_profiles
 
         bbox = BBox(0.0, 0.0, 100.0, 100.0)
         axis = np.linspace(0.0, 100.0, 101)
@@ -88,11 +89,14 @@ class TestPlatforms(unittest.TestCase):
             plan = platforms.plan_stations(
                 bbox, rails, self._survey(hole) if survey else None, osm=osm,
             )
-        ground_at = plan.ground_at(terrain.surface) if profile and len(plan.survey_z) else None
-        # The rails stage, on the ground as it stands.
-        build_track_geometry(rails, terrain.surface, step_m=4.0, ground_at=ground_at)
-        built = platforms.build_platforms(plan, rails, terrain, ground_at=ground_at, **kwargs)
-        self.plan, self.rails = plan, rails
+        # The beds, read off the survey along the centrelines; then the rails
+        # stage. Without them the track lies on the ground as drawn.
+        profiles = None
+        if profile and survey:
+            profiles = plan_profiles(rails.lines, dtm=self._survey(hole), platforms=plan.outlines)
+        build_track_geometry(rails, profiles, street=terrain.surface, step_m=4.0)
+        built = platforms.build_platforms(plan, rails, terrain, **kwargs)
+        self.plan, self.rails, self.profiles = plan, rails, profiles
         return built, terrain
 
     def _rail_top(self, x):
@@ -179,7 +183,8 @@ class TestPlatforms(unittest.TestCase):
         # ground as drawn, which the old platform's bump spilled into.
         heads = self._drawn_rail_tops(20.0, 80.0)
         np.testing.assert_allclose(heads[:, 2], self._rail_top(heads[:, 0]), atol=self.PROFILE_TOL)
-        self.assertEqual(self.rails.counts["tracks_on_a_station_profile"], 1)
+        self.assertEqual(self.rails.counts["tracks_on_a_profile"], 1)
+        self.assertEqual(self.rails.counts["tracks_in_the_street"], 1)  # the tram
 
     def test_without_the_profile_the_track_lies_on_the_ground_as_drawn(self):
         self._build(profile=False)
@@ -188,20 +193,10 @@ class TestPlatforms(unittest.TestCase):
 
     def test_a_gap_in_the_survey_is_bridged(self):
         self._build(hole=True)
-        self.assertGreater(self.plan.counts["survey_points_missing"], 0)
+        self.assertTrue(np.isnan(self.profiles.read_on(0, [[48.0, 20.0]])).all())
         heads = self._drawn_rail_tops(40.0, 57.0)
-        # The median from either side of the gap: the gradient, give or take
-        # a few metres of it.
+        # The curve from either side of the gap: the gradient.
         np.testing.assert_allclose(heads[:, 2], self._rail_top(heads[:, 0]), atol=0.01)
-
-    def test_the_profile_eases_back_onto_the_ground(self):
-        from src.platforms import RAMP_M, ZONE_M
-
-        self._build()
-        # Straight off the platform's short west end, along y = 25.
-        x = 20.0 - np.array([0.0, ZONE_M, ZONE_M + RAMP_M / 2.0, ZONE_M + RAMP_M, 60.0])
-        w = self.plan.weight(x, np.full(len(x), 25.0))
-        np.testing.assert_allclose(w, [1.0, 1.0, 0.5, 0.0, 0.0], atol=1e-9)
 
     def test_the_top_stands_076_over_the_rail_all_along_the_gradient(self):
         from src.platforms import EDGE_STONES, PAVING, TACTILE

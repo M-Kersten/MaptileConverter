@@ -47,9 +47,10 @@ from .materials import WallMaterial, merge_tints, wall_material
 FRONT, BACK, TOP, BOTTOM, LEFT, RIGHT = 1, 2, 4, 8, 16, 32
 # A box standing on a wall: all but its back.
 ON_WALL = FRONT | TOP | BOTTOM | LEFT | RIGHT
-# What the triangles are, for the counts.
+# What the triangles are, for the counts: "name" is the shop's name on a
+# sign board (`shop_names`).
 PART_KINDS = ("frame", "bar", "sill", "leaf", "step", "pier", "riser", "fascia", "gutter", "trim",
-              "plinth")
+              "plinth", "name")
 
 FRAME_MATERIAL = "Kozijn"
 DOOR_MATERIAL = "Deur"

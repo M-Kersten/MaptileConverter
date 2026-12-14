@@ -335,10 +335,12 @@ DEFAULT_WALL_MATERIAL = "Gevel_Baksteen_Rood"
 
 def table_set_material(entry: dict, work_dir: Path, out_dir: Path):
     """A wall's, a part's or a roof's material from its scene entry: the
-    texture set beside the FBX, the colour it is multiplied by, metal and
+    texture set beside the FBX, or a drawn sheet with its colour map only
+    (the shops' names), the colour it is multiplied by, metal and
     smoothness. A plain row, or one without its files, in its colour."""
-    maps = {key: place_texture(work_dir, out_dir, entry.get(key)) for key in ("colour", "normal", "mask")}
-    if not all(maps.values()):
+    named = [key for key in ("colour", "normal", "mask") if entry.get(key)]
+    maps = {key: place_texture(work_dir, out_dir, entry[key]) for key in named}
+    if "colour" not in maps or not all(maps.values()):
         maps = None
     return make_pbr_material(
         entry["name"], entry.get("base_rgb") or (255, 255, 255),

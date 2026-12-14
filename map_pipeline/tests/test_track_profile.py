@@ -1,0 +1,161 @@
+"""Tests for src/track_profile.py: one smooth bed along each run of track."""
+
+import unittest
+
+import numpy as np
+
+from tests.helpers import _rect_ring
+
+
+def _x(x):
+    return np.asarray(x, dtype=float)
+
+
+class TestTrackProfiles(unittest.TestCase):
+    """A yard 200 m long along x. The terrain model sees the ballast at
+    4.3 m rising 1 mm a metre, except under a roof from x = 60 to 140, where
+    the surface model reads the roof at 12 m over its first half, and the
+    ballast, with a train on it, over its second. The grid filled the hole
+    from the bus station beyond: a basin at 0.6 m."""
+
+    @staticmethod
+    def bed(x):
+        return 4.3 + 0.001 * _x(x)
+
+    def dtm(self, x, y):
+        return np.where((_x(x) > 60.0) & (_x(x) < 140.0), np.nan, self.bed(x))
+
+    def dsm(self, x, y):
+        x = _x(x)
+        return np.select([x < 100.0, (x > 110.0) & (x < 120.0)], [12.0, 8.0], self.bed(x))
+
+    @staticmethod
+    def basin(x, y):
+        return np.where((_x(x) > 60.0) & (_x(x) < 140.0), 0.6, 4.3)
+
+    def test_the_bed_runs_smooth_through_a_hole_in_the_survey(self):
+        """Under the roof over Utrecht Centraal the tracks ran down into the
+        grid's basin and up again, 3 m in 12 m."""
+        from src.rails import KIND_TRAIN, PROFILES, RailLine, RailSet, build_track_geometry
+        from src.track_profile import GRADE, plan_profiles
+
+        lines = [RailLine(np.array([[0.0, 0.0], [200.0, 0.0]]), KIND_TRAIN, 0)]
+        profiles = plan_profiles(lines, dtm=self.dtm, dsm=self.dsm, fallback=self.basin)
+        self.assertGreater(profiles.counts["readings_left_out"], 30)  # the roof and the train
+        rails = RailSet(lines=lines)
+        build_track_geometry(rails, profiles, street=self.basin)
+        _, points, top = rails.drawn[0]
+        shape = PROFILES[KIND_TRAIN]
+        np.testing.assert_allclose(top - shape.rail_height, self.bed(points[:, 0]), atol=0.03)
+        grade = np.abs(np.diff(top) / np.diff(points[:, 0]))
+        self.assertLessEqual(float(grade.max()), GRADE[KIND_TRAIN] + 1e-6)
+        # Nothing was read under the roof's first half.
+        self.assertTrue(np.isnan(profiles.read_on(0, [[80.0, 0.0]])).all())
+
+    def test_no_steeper_than_a_train_climbs_and_flatter_along_a_platform(self):
+        import shapely
+
+        from src.rails import KIND_TRAIN, RailLine
+        from src.track_profile import GRADE, PLATFORM_GRADE, STEP_M, plan_profiles
+
+        def dtm(x, y):  # a 1.2 m step at x = 50, a 2% slope from x = 100
+            x = _x(x)
+            return 4.0 + np.where(x > 50.0, 1.2, 0.0) + 0.02 * np.clip(x - 100.0, 0.0, None)
+
+        lines = [RailLine(np.array([[0.0, 0.0], [200.0, 0.0]]), KIND_TRAIN, 0)]
+        platform = shapely.box(120.0, 2.0, 180.0, 10.0)
+        profiles = plan_profiles(lines, dtm=dtm, platforms=[platform])
+        grade = np.diff(profiles.ground[0]) / STEP_M
+        self.assertLessEqual(float(np.abs(grade).max()), GRADE[KIND_TRAIN] + 1e-6)
+        along = profiles.along[0][1:]
+        beside = (along > 130.0) & (along < 170.0)
+        self.assertLessEqual(float(np.abs(grade[beside]).max()), PLATFORM_GRADE + 1e-6)
+
+    def test_a_deck_eased_down_to_the_street_does_not_bend_the_track(self):
+        """A short railway deck in the yard, 4.2 m, eased down at its east end
+        to the path beyond it at 2.7 m (`decks.deck_profile`), while the survey
+        reads the ballast running on level: the rails dipped 1.7 m there and
+        climbed 27% back to the next track."""
+        from src.rails import KIND_TRAIN, PROFILES, RailLine, RailSet, build_track_geometry
+        from src.track_profile import GRADE, plan_profiles
+
+        def deck(x, y):
+            x = _x(x)
+            eased = 4.2 - 1.5 * np.clip((x - 20.0) / 6.0, 0.0, 1.0)
+            return np.where((x > 0.0) & (x < 26.0), eased, np.nan)
+
+        dsm = lambda x, y: np.full(np.shape(x), 4.2 + PROFILES[KIND_TRAIN].ballast_lift)  # noqa: E731
+        lines = [RailLine(np.array([[0.0, 0.0], [26.0, 0.0]]), KIND_TRAIN, 1),
+                 RailLine(np.array([[26.0, 0.0], [60.0, 0.0]]), KIND_TRAIN, 0)]
+        dtm = lambda x, y: np.where(_x(x) < 26.0, np.nan, 4.2 + PROFILES[KIND_TRAIN].ballast_lift)  # noqa: E731
+        profiles = plan_profiles(lines, dtm=dtm, dsm=dsm, deck_at=deck)
+        self.assertGreater(profiles.counts["readings_deck"], 4)
+        self.assertGreater(profiles.counts["readings_deck_off_the_survey"], 0)
+        rails = RailSet(lines=lines)
+        build_track_geometry(rails, profiles, street=deck)
+        for _, points, top in rails.drawn:
+            np.testing.assert_allclose(top - PROFILES[KIND_TRAIN].rail_height, 4.2 + 0.12, atol=0.05)
+            grade = np.abs(np.diff(top) / np.diff(points[:, 0]))
+            self.assertLessEqual(float(grade.max()), GRADE[KIND_TRAIN] + 1e-6)
+
+    def test_a_run_goes_straight_through_a_switch_and_the_turnout_starts_on_it(self):
+        from src.rails import KIND_TRAIN, RailLine
+        from src.track_profile import plan_profiles, runs
+
+        a = RailLine(np.array([[0.0, 0.0], [50.0, 0.0]]), KIND_TRAIN, 0)
+        b = RailLine(np.array([[100.0, 0.0], [50.0, 0.0]]), KIND_TRAIN, 0)  # drawn the other way
+        c = RailLine(np.array([[50.0, 0.0], [93.3, 25.0]]), KIND_TRAIN, 0)  # 30 degrees off
+        found = sorted(sorted(i for i, _ in run) for run in runs([a, b, c]))
+        self.assertEqual(found, [[0, 1], [2]])
+
+        def dtm(x, y):  # the turnout's own readings are 0.3 m higher
+            return 4.0 + np.where(_x(y) > 1.0, 0.3, 0.0)
+
+        profiles = plan_profiles([a, b, c], dtm=dtm)
+        switch = [[50.0, 0.0]]
+        self.assertAlmostEqual(float(profiles.ground_on(0, switch)[0]), float(profiles.ground_on(1, switch)[0]), places=6)
+        self.assertLess(abs(float(profiles.ground_on(2, switch)[0] - profiles.ground_on(0, switch)[0])), 0.02)
+
+    def test_the_railway_ground_is_laid_to_the_beds(self):
+        """In the railway's own areas the ground is the ground under the
+        ballast, raised out of the basin; outside them, or beyond the beds'
+        reach, it stays as it was."""
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.layered import GroundArea
+        from src.rails import KIND_TRAIN, PROFILES, RailLine
+        from src.track_profile import BED_REACH_M, lay_rail_beds, plan_profiles, rail_areas
+
+        axis = np.arange(0.0, 200.0 + 1e-9, 1.0)
+        ys = np.arange(-30.0, 30.0 + 1e-9, 1.0)
+        gx, gy = np.meshgrid(axis, ys)
+        heights = self.basin(gx, gy).astype(np.float32)
+        terrain = TerrainResult(
+            heights=heights.copy(), xs=axis, ys=ys, bbox=BBox(0.0, -30.0, 200.0, 30.0),
+            center_z_nap=4.0, nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+            coverage_id="t", resolution_m=1.0, measured=heights.copy(),
+        )
+        lines = [RailLine(np.array([[0.0, 0.0], [200.0, 0.0]]), KIND_TRAIN, 0)]
+        profiles = plan_profiles(lines, dtm=self.dtm, dsm=self.dsm)
+        areas = rail_areas([
+            GroundArea([_rect_ring(0.0, -6.0, 200.0, 25.0)], 0, "Grind", 0, "spoorbaan"),
+            GroundArea([_rect_ring(0.0, -30.0, 200.0, -6.0)], 0, "Tegels", 0, "voetpad"),
+            GroundArea([_rect_ring(0.0, -6.0, 200.0, 25.0)], 0, "Grind", 1, "spoorbaan"),
+        ])
+        self.assertEqual(len(areas), 1)
+        stats, laid = lay_rail_beds(terrain, profiles, areas)
+        self.assertGreater(stats["nodes_raised"], 0)
+        lift = PROFILES[KIND_TRAIN].ballast_lift
+        row = np.flatnonzero(ys == 2.0)[0]
+        # Inside the area: not on its outline, at either end.
+        np.testing.assert_allclose(terrain.measured[row, 1:-1], self.bed(axis[1:-1]) - lift, atol=0.03)
+        np.testing.assert_array_equal(terrain.heights, terrain.measured)
+        self.assertTrue(laid[row, 1:-1].all())
+        np.testing.assert_array_equal(terrain.measured[ys < -6.0], heights[ys < -6.0])  # the bus station
+        far = ys > BED_REACH_M + 0.5
+        np.testing.assert_array_equal(terrain.measured[far], heights[far])
+        self.assertFalse(laid[far].any())
+
+
+if __name__ == "__main__":
+    unittest.main()

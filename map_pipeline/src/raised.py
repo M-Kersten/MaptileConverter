@@ -26,7 +26,7 @@ A piece too large and too bent for one plane is cut in two until it fits.
 Where two pieces meet within a hand of each other the corners they share are
 one point; a real step between them keeps its face.
 
-Decks over water stay as they were (`structures.deck_profile`,
+Decks over water stay as they were (`decks.deck_profile`,
 `structures.bridge_body`): a hump and an arch are another shape altogether.
 """
 

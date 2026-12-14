@@ -766,6 +766,37 @@ def _to_cell(image, max_w: int = CELL_PX, max_h: int = CELL_PX):
     return image.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
 
 
+def shelf(sizes, width_px: int, x: int = PAD_PX, row_h: int = 0) -> tuple[list, int]:
+    """Corners for cells of `sizes` in rows across `width_px` (`x` and `row_h`:
+    what the first row holds already), and the height in all: a multiple of 64
+    rather than a power of two, as rounding 4500 px up to 8192 nearly doubled
+    the atlas for nothing, and every engine since about 2010 takes any size."""
+    y, corners = PAD_PX, []
+    for w, h in sizes:
+        if x + w + PAD_PX > width_px:
+            x, y, row_h = PAD_PX, y + row_h + 2 * PAD_PX, 0
+        corners.append((x, y))
+        x, row_h = x + w + 2 * PAD_PX, max(row_h, h)
+    return corners, int(math.ceil((y + row_h + PAD_PX) / 64.0)) * 64
+
+
+def paste(canvas: np.ndarray, images, corners) -> list[tuple]:
+    """Each image on `canvas` at its corner, padded and bled, so filtering at a
+    cell's edge reads its own colour rather than its neighbour's; and its UVs
+    (u0, v0, u1, v1), half a texel in, V counted up from the bottom."""
+    height_px, width_px = canvas.shape[:2]
+    uvs = []
+    for image, (px, py) in zip(images, corners):
+        rgba = np.asarray(image.convert("RGBA"))
+        h, w = rgba.shape[:2]
+        block = np.zeros((h + 2 * PAD_PX, w + 2 * PAD_PX, 4), np.uint8)
+        block[PAD_PX : PAD_PX + h, PAD_PX : PAD_PX + w] = rgba
+        canvas[py - PAD_PX : py + h + PAD_PX, px - PAD_PX : px + w + PAD_PX] = _bleed(block, PAD_PX + 2)
+        uvs.append(((px + 0.5) / width_px, 1.0 - (py + h - 0.5) / height_px,
+                    (px + w - 0.5) / width_px, 1.0 - (py + 0.5) / height_px))
+    return uvs
+
+
 def build_atlas(
     signs: list[tuple[str, str]],
     plates: list[tuple[str, str]],
@@ -817,48 +848,17 @@ def build_atlas(
             backs[signature] = Face(signature, silhouette(face.image), "back", face.shape)
     faces.update(backs)
 
-    # Shelf packing, tallest first, so the rows waste little.
+    # Shelf packing, tallest first, so the rows waste little; the metal patch
+    # leads the first row.
     order = sorted(faces.values(), key=lambda f: (-f.image.size[1], -f.image.size[0], str(f.key)))
-    x = y = PAD_PX
-    row_h = 0
-    placed = []
     metal_box = (PAD_PX, PAD_PX, 32, 32)
-    x = metal_box[2] + 2 * PAD_PX
-    row_h = metal_box[3]
-    for face in order:
-        w, h = face.image.size
-        if x + w + PAD_PX > width_px:
-            x = PAD_PX
-            y += row_h + 2 * PAD_PX
-            row_h = 0
-        placed.append((face, x, y))
-        x += w + 2 * PAD_PX
-        row_h = max(row_h, h)
-    # A multiple of 64 rather than a power of two: rounding 4500 px up to 8192
-    # nearly doubled the atlas for nothing, and every engine since about 2010
-    # takes a texture of any size.
-    height_px = int(math.ceil((y + row_h + PAD_PX) / 64.0)) * 64
-
+    corners, height_px = shelf([f.image.size for f in order], width_px, metal_box[2] + 2 * PAD_PX,
+                               metal_box[3])
     canvas = np.zeros((height_px, width_px, 4), np.uint8)
     mx, my, mw, mh = metal_box
     canvas[my - PAD_PX : my + mh + PAD_PX, mx - PAD_PX : mx + mw + PAD_PX] = METAL + (255,)
-    for face, px, py in placed:
-        rgba = np.asarray(face.image.convert("RGBA"))
-        h, w = rgba.shape[:2]
-        # Padded on every side, then bled, so filtering at the edge of a cell
-        # reads the cell's own colour rather than its neighbour's.
-        block = np.zeros((h + 2 * PAD_PX, w + 2 * PAD_PX, 4), np.uint8)
-        block[PAD_PX : PAD_PX + h, PAD_PX : PAD_PX + w] = rgba
-        block = _bleed(block, passes=PAD_PX + 2)
-        canvas[py - PAD_PX : py + h + PAD_PX, px - PAD_PX : px + w + PAD_PX] = block
-        # Half a texel in from the cell's edge, V counted up from the bottom.
-        face.uv = (
-            (px + 0.5) / width_px,
-            1.0 - (py + h - 0.5) / height_px,
-            (px + w - 0.5) / width_px,
-            1.0 - (py + 0.5) / height_px,
-        )
-        face.aspect = w / h
+    for face, uv in zip(order, paste(canvas, [f.image for f in order], corners)):
+        face.uv, face.aspect = uv, face.image.size[0] / face.image.size[1]
     # Fully clear pixels stay clear, whatever colour bled into them.
     out_path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(canvas, "RGBA").save(out_path, optimize=True)

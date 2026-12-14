@@ -256,3 +256,57 @@ class TestArchetypes(unittest.TestCase):
                               storeys_known=False, footprint_m2=80.0)
         self.assertTrue(is_slender(bell))
         self.assertEqual(classify_archetype(bell), ARCH_MONUMENTAL)
+
+    def test_the_footprint_is_what_the_roofs_cover_where_the_register_says_less(self):
+        """Rabobank's 106 m office (pand 18495) is registered on 88 m2 under
+        roofs that cover 16,989 m2, and was a mast without a window. The
+        footprint is the larger of the two, so it is an office again; the
+        turbine, whose roof is its own 15.7 m2, stays a mast."""
+        from src.building_shape import footprint_area
+        from src.buildings import ARCH_CLOSED, ARCH_OFFICE, classify_archetype, is_slender
+        from tests.helpers import _building
+
+        office = _building("NL.IMBAG.Pand.0344100000018495", 0, 0, 120, 140, height=106.0,
+                           year=1984, floors=37)
+        office.function, office.storeys_known = 2, False
+        office.footprint_m2 = 87.84
+        self.assertEqual(classify_archetype(office), ARCH_CLOSED, "what the register alone made of it")
+        office.footprint_m2 = footprint_area(87.84, office.roof_tris)
+        self.assertAlmostEqual(office.footprint_m2, 120 * 140)
+        self.assertEqual(classify_archetype(office), ARCH_OFFICE)
+        turbine = _building("NL.IMBAG.Pand.0879100000024198", 0, 0, 4.0, 3.92, height=136.0, year=2023)
+        turbine.footprint_m2 = footprint_area(15.68, turbine.roof_tris)
+        self.assertTrue(is_slender(turbine))
+        # Where the register has more than the roofs show, the register's.
+        self.assertEqual(footprint_area(900.0, turbine.roof_tris), 900.0)
+        self.assertEqual(footprint_area(None, np.zeros((0, 3, 3))), 0.0)
+
+    def test_a_tall_building_people_use_without_an_opening_is_listed(self):
+        """Of three 20 m buildings with a wall that can hold an opening, the
+        office has a window and the block of flats none; a hall nobody is in
+        is not asked for one, nor a 6 m house."""
+        from types import SimpleNamespace
+
+        from src.buildings import ARCH_APARTMENT, ARCH_INDUSTRIAL, ARCH_OFFICE, BuildingSet
+        from src.checks import CheckReport
+        from src.checks.buildings import check_bare_buildings
+        from tests.helpers import _building
+
+        rows = [("office", 20.0, ARCH_OFFICE, 2), ("flats", 20.0, ARCH_APARTMENT, 0),
+                ("hall", 20.0, ARCH_INDUSTRIAL, 3), ("house", 6.0, ARCH_APARTMENT, 0)]
+        owners = []
+        for i, (name, height, archetype, function) in enumerate(rows):
+            building = _building(f"NL.IMBAG.Pand.{name}", 30 * i, 0, 30 * i + 10, 10, height=height)
+            building.archetype, building.function = archetype, function
+            owners.append(building)
+        run = SimpleNamespace(
+            buildings=BuildingSet(owners),
+            walls=SimpleNamespace(openings=[SimpleNamespace(building=0, kind="window")]),
+            wall_plan=SimpleNamespace(chosen={(i, 0) for i in range(4)}),
+        )
+        report = CheckReport()
+        check_bare_buildings(report, run)
+        (check,) = report.checks
+        self.assertEqual((check.name, check.passed, check.severity),
+                         ("tall_buildings_have_openings", False, "warning"))
+        self.assertTrue(check.detail.endswith(": NL.IMBAG.Pand.flats"), check.detail)

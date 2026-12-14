@@ -40,10 +40,9 @@ from ..structures import (
     deck_outlines,
     fill_approaches,
     fill_under_decks,
-    lift_area_tunnels,
-    plan_area_tunnels,
 )
 from ..surfaces import build_surfaces, write_land_cover
+from ..tunnel_ground import lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
 
 LOG = logging.getLogger(__name__)
@@ -69,11 +68,11 @@ def start(run) -> None:
     run.fence_texture = None
     run.structures = StructureSet()
     run.table_sets = {}
-    run.deck_paving = None
     run.rails = RailSet()
+    # The tracks' beds, planned with the ground (`structures.rail_beds`).
+    run.track_profiles = None
     run.rail_texture = None
     run.station = StationPlan()
-    run.station_ground = None
     run.platforms = PlatformSet()
     run.paving_entry = {}
 
@@ -173,6 +172,13 @@ def terrain_and_layers(run) -> None:
     dtm_tif = work_dir / f"ahn_{str(config.terrain['ahn_model']).lower()}.tif"
     if str(config.terrain["ahn_model"]).upper() != "DTM":
         dtm_tif = work_dir / "ahn_dtm.tif"
+    # The tracks' beds, before the tunnels under them and the ground:
+    # the railway's own ground is laid to them.
+    laid = None
+    if run.want.rails:
+        from .structures import rail_beds
+
+        laid = rail_beds(run)
     # The tunnels' mouths, before the ground: it is cut away behind
     # each as it is built (`tunnels.mouth_holes`), not bent into
     # shape afterwards. Read off the survey, so the same mouths the
@@ -183,13 +189,15 @@ def terrain_and_layers(run) -> None:
         early_tunnels = plan_area_tunnels(
             config.bbox, config.structures, terrain,
             water=surfaces.water,
+            # A tunnel under the tracks stays a deck under their beds.
+            beds=run.track_profiles.beds() if run.track_profiles is not None else (),
         )
         mouth_list = mouths(early_tunnels, area=shapely.box(*config.bbox.as_list()))
         # Over an underpass the survey saw a deck, not ground, and
         # the grid filled the gap from the cutting floors: through
         # the tunnel's roof. Up to what stands on it, first.
         lifted = lift_area_tunnels(
-            terrain, early_tunnels, water=surfaces.water,
+            terrain, early_tunnels, water=surfaces.water, laid=laid,
         )
         if lifted["nodes_lifted"]:
             LOG.info(
@@ -243,6 +251,7 @@ def terrain_and_layers(run) -> None:
             "mouth_points_left_at_survey": seated["points_left"],
             "mouth_seat_largest_m": seated["largest_move_m"],
             "grid_nodes_lifted_over_tunnels": lifted["nodes_lifted"],
+            "grid_nodes_lifted_to_a_rail_deck": lifted["nodes_lifted_to_a_deck"],
             "grid_lift_over_tunnels_largest_m": lifted["largest_lift_m"],
         }
         LOG.info(
@@ -352,8 +361,14 @@ def paving_textures(run) -> None:
         from ..layered import MATERIAL_NAMES
         from ..paving import aerial_colours, build_paving_textures, scene_entry, target_colours
 
+        # And the decks' streets: on the ground's layers, and on the decks'
+        # tops (`decks.deck_paving`).
+        storey = getattr(ground_layers.storey, "material", ())
+        decks = getattr(run.structures, "tri_paving", None)
+        decks = () if decks is None else decks
         used = [
-            MATERIAL_NAMES[m] for m in sorted({int(v) for v in ground_layers.face_material if v >= 0})
+            MATERIAL_NAMES[m]
+            for m in sorted({int(v) for v in [*ground_layers.face_material, *storey, *decks] if v >= 0})
         ]
         targets = target_colours(
             used,
@@ -453,13 +468,12 @@ def scene(run) -> dict:
         # materials by name, so a photographed paving of the same name wins.
         "platforms": {"file": "platforms.npz"} if len(run.platforms) else {},
         # Cast concrete, M_structure; the sides and arches of bridge bodies
-        # in M_bridge_brick (`table_sets`), the top of their decks in the
-        # ground's own paving.
+        # in M_bridge_brick (`table_sets`). The roads and paths on the decks
+        # are the ground's own layers (`deck_storey`).
         "structures": (
             {
                 "file": "structures.npz",
                 "kind_names": {str(k): v for k, v in STRUCTURE_KIND_NAMES.items()},
-                **({"deck_paving": run.deck_paving} if run.deck_paving else {}),
             }
             if len(run.structures.tris)
             else {}
@@ -487,7 +501,11 @@ def metadata(run) -> dict:
         "surfaces": surfaces.stats(),
         "barriers": barriers.stats(),
         **({"guardrails": guardrails.stats()} if len(guardrails) else {}),
-        "railways": rails.stats(),
+        "railways": {
+            **rails.stats(),
+            # How the beds were read and laid (`track_profile`).
+            **({"profiles": run.track_profiles.counts} if run.track_profiles is not None else {}),
+        },
         **({"platforms": platforms.stats()} if len(platforms) else {}),
         "structures": {
             **structures.stats(),

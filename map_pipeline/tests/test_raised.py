@@ -92,22 +92,40 @@ class TestDecksOverLand(unittest.TestCase):
 
     def test_track_on_a_viaduct_lies_on_the_deck_as_built(self):
         """The surface model's cell under the track is as often a train as
-        the deck: where a deck is planned, the track lies on it."""
+        the deck: where a deck is planned, the track lies on it, and past its
+        end by as much. Neither it nor the track at grade beside it lies on
+        the ground under the deck, which is cut for the road beneath: off the
+        viaduct's end at Utrecht Centraal the tracks dipped 2 m into it."""
         from src.rails import KIND_TRAIN, RailLine, RailSet, build_track_geometry
+        from src.track_profile import plan_profiles
 
+        def east(x):
+            return np.asarray(x, dtype=float)
+
+        trench = lambda x, y: np.where(east(x) < 30.0, -1.0, 4.5)  # noqa: E731
+        # The terrain model leaves the deck out; the surface model reads it,
+        # and a train on it.
+        dtm = lambda x, y: np.where(east(x) < 30.0, np.nan, 4.5)  # noqa: E731
+        dsm = lambda x, y: np.where((east(x) > 10.0) & (east(x) < 16.0), 9.0, 4.5)  # noqa: E731
+        # Where the track starts, on the deck's outline, the next deck begins.
+        deck = lambda x, y: np.select([east(x) < 0.3, east(x) < 30.0], [5.2, 4.4], np.nan)  # noqa: E731
         line = np.array([[0.0, 0.0], [40.0, 0.0]])
-        flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
-        train = lambda points, ground: np.full(len(points), 9.0)  # noqa: E731
-        deck = lambda x, y: np.where(np.asarray(x, dtype=float) < 30.0, 4.4, np.nan)  # noqa: E731
-        rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 1)])
-        build_track_geometry(rails, flat, deck_sampler=train, deck_at=deck)
-        self.assertEqual(rails.counts.get("tracks_on_a_deck"), 1)
+        lines = [RailLine(line, KIND_TRAIN, 1), RailLine(line + [0.0, 10.0], KIND_TRAIN, 0)]
+        rails = RailSet(lines=lines)
+        profiles = plan_profiles(lines, dtm=dtm, dsm=dsm, deck_at=deck)
+        build_track_geometry(rails, profiles, street=trench)
+        self.assertGreater(profiles.counts["readings_deck_off_the_survey"], 4)  # the train
+        self.assertLess(abs(float(rails.drawn[0][2][0]) - (4.4 + 0.32)), 0.05)
         tris = rails.ballast_tris
-        on = tris[:, :, 0].max(axis=1) < 26.0
-        off = tris[:, :, 0].min(axis=1) > 34.0
-        self.assertLess(tris[on][:, :, 2].max(), 5.5)
-        self.assertGreater(tris[on][:, :, 2].min(), 4.3)
-        self.assertGreater(tris[off][:, :, 2].min(), 8.9)
+        up = tris[:, :, 1].max(axis=1) < 5.0
+        on = up & (tris[:, :, 0].max(axis=1) < 26.0)
+        off = up & (tris[:, :, 0].min(axis=1) > 34.0)
+        self.assertGreater(tris[on][:, :, 2].min(), 4.4 - 1e-6)
+        self.assertLess(tris[on][:, :, 2].max(), 4.53)
+        self.assertGreater(tris[off][:, :, 2].min(), 4.3)
+        self.assertLess(tris[off][:, :, 2].max(), 4.6)
+        self.assertGreater(tris[~up][:, :, 2].min(), 4.3)
+        self.assertLess(tris[~up][:, :, 2].max(), 4.6)
 
     # ---- the ground under a viaduct ---------------------------------------
 

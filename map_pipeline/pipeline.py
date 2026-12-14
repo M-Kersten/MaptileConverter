@@ -776,10 +776,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     max_retries=int(config.surfaces["max_retries"]),
                     cache_dir=work_dir / "_bgt",
                 ),
-                deck_at=run.deck_at,
-                # Which roads are on a bridge, for a pole inside a deck's
-                # outline: on the deck, or on the road under it.
-                roads=run.surfaces.roads,
+                # What a pole stands on or among: the decks, the ground and
+                # its walls and water, the buildings.
+                deck_plan=run.deck_plan,
+                surfaces=run.surfaces,
+                buildings=run.buildings,
             )
             if len(run.signs):
                 save_signs(run.signs, work_dir / "signs.npz")

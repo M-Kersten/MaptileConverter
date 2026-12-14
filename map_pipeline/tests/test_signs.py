@@ -95,7 +95,7 @@ class TestTrafficSigns(unittest.TestCase):
     def test_records_close_together_are_one_pole(self):
         """Four records strung along a kerb a third of a metre apart are one
         pole, whatever order they come in; one three metres on is another."""
-        from src.signs import group_poles
+        from src.sign_poles import group_poles
 
         signs = [self._sign(0.9, 0), self._sign(0, 0), self._sign(0.3, 0),
                  self._sign(0.6, 0), self._sign(3.6, 0)]
@@ -106,7 +106,7 @@ class TestTrafficSigns(unittest.TestCase):
         self.assertAlmostEqual(float(centres[signs[0].pole][0]), 0.45)
 
     def test_an_overhead_sign_gets_no_pole(self):
-        from src.signs import group_poles
+        from src.sign_poles import group_poles
 
         signs = [self._sign(0, 0, overhead=True), self._sign(0.1, 0)]
         centres = group_poles(signs, 0.5)
@@ -334,21 +334,21 @@ class TestTrafficSigns(unittest.TestCase):
         self.assertEqual(furniture.kind.tolist(), [KIND_SIGN, KIND_LAMP])
         np.testing.assert_allclose(furniture.xy, [[10.0, 0.0], [0.5, 0.0]])
 
-    def test_a_pole_on_a_bridge_stands_on_the_deck_only_beside_a_raised_road(self):
-        """Inside a deck's outline is the road on the bridge or the road under
-        it; the nearest BGT road's level says which."""
-        from src.signs import _on_deck
-        from src.surfaces import RoadPart
+    def test_a_dropped_post_takes_its_spin_and_size_with_it(self):
+        from src.furniture import KIND_LAMP, KIND_SIGN, FurnitureSet
+        from src.signs import SignSet, drop_covered_posts
 
-        square = [np.array([[0, 0], [20, 0], [20, 10], [0, 10], [0, 0]], float)]
-        poles = np.array([[5.0, 5.0], [50.0, 50.0]])
-        deck = lambda x, y: np.where(np.asarray(x) < 30, 6.0, np.nan)  # noqa: E731
-        ground = np.zeros(2)
-        on_bridge = _on_deck(poles, deck, [RoadPart(rings=square, surface_class=1, level=1)], ground)
-        under = _on_deck(poles, deck, [RoadPart(rings=square, surface_class=1, level=0)], ground)
-        self.assertEqual(float(on_bridge[0]), 6.0)
-        self.assertTrue(np.isnan(on_bridge[1]))
-        self.assertTrue(np.isnan(under[0]))
+        furniture = FurnitureSet(
+            xy=np.array([[0.0, 0.0], [10.0, 0.0]]),
+            ground_z_nap=np.zeros(2),
+            kind=np.array([KIND_SIGN, KIND_LAMP], dtype=np.int32),
+            spin=np.array([0.5, 1.5]),
+            size=np.array([1.0, 2.0]),
+        )
+        drop_covered_posts(furniture, SignSet(pole_xy=np.array([[0.5, 0.0]])), sign_kind=KIND_SIGN)
+        # The lamp keeps its own spin and size, not the dropped post's.
+        self.assertEqual(furniture.spin.tolist(), [1.5])
+        self.assertEqual(furniture.size.tolist(), [2.0])
 
     def test_the_register_is_clipped_and_read_once_per_sign(self):
         from src.signs import parse_signs
@@ -380,6 +380,7 @@ class TestTrafficSigns(unittest.TestCase):
         lowest plate at the clearance, and a sign list that reads back."""
         import gzip
         import math
+        from unittest import mock
 
         from src.geo import GeoContext
         from src.signs import build_signs, save_signs, write_sign_list
@@ -414,10 +415,12 @@ class TestTrafficSigns(unittest.TestCase):
             (work.parent / "_ndw").mkdir(parents=True)
             with gzip.open(work.parent / "_ndw" / "GM0344.json.gz", "wt") as handle:
                 json.dump(features, handle)
-            result = build_signs(
-                bbox, work, terrain=Ground(), network=road,
-                signs_cfg={"municipalities": ["GM0344"], "commons": False},
-            )
+            # No walls to fix a pole to: the BGT is not asked.
+            with mock.patch("src.sign_poles.bgt_barriers", return_value=[]):
+                result = build_signs(
+                    bbox, work, terrain=Ground(), network=road,
+                    signs_cfg={"municipalities": ["GM0344"], "commons": False},
+                )
             path = save_signs(result, work / "signs.npz")
             listed = json.loads(write_sign_list(result, geo, Path(tmp) / "out").read_text())
             # Read whole, and closed, before the folder goes.

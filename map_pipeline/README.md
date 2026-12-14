@@ -1618,13 +1618,13 @@ Bicycles are capped at `furniture.max_bicycles` (1500): near a station
 OpenStreetMap counts racks by the thousand, and every bicycle is about eighty
 triangles.
 
-**Nothing here carries a height.** The BGT surveys where a wall is and never how
-tall, so heights come from a table by type in `barriers.LINE_STYLES` and
-`AREA_STYLES`, overridable per type under `barriers.heights`. That is an
-assumption and it is kept in one place rather than spread through the geometry.
-AHN cannot help: a fence is thinner than the half-metre height grid can see, and
-a wall against a building takes the building's height — the same trap the tree
-heights had to be dug out of.
+**A fence carries no height; a wall does.** The BGT surveys where a barrier is
+and never how tall. A fence is thinner than the half-metre height grid can see,
+so its height comes from a table by type in `barriers.LINE_STYLES` and
+`AREA_STYLES`. A wall on the ground is measured off the AHN (`src/walls.py`):
+the surface model over its footprint less the bare earth round it, and a row of
+`walls.WALL_CLASSES` for a tree bench, a pond rim, a ramp's retaining wall or a
+wall at a step. `barriers.heights` overrides any of them by name.
 
 Three things about the geometry are worth knowing:
 
@@ -1888,10 +1888,27 @@ bridge, none of which the register describes. They hang from a short hanger at
 limit it shows, because that is where the bridge it is fixed to is: a C19 for
 3.5 m at 4.6 m would be inside the deck.
 
+**A pole stands where a pole can** (`src/sign_poles.py`). The register has
+each sign where the survey car saw its plate. Over the Utrecht square 41 of
+751 poles stood where no pole can: the bike-parking bans on two canal
+bridges are recorded on the parapets' outer edge, and one stood in the canal
+and four on the wharf under a deck; others stood in a garden wall, in the
+crown of a retaining wall or inside a shop. A pole within 0.5 m of a BGT wall, fence, railing or
+quay wall, or of a deck's edge, is fixed to it: 0.15 m off its face, on the
+side the sign serves. That is the deck for a sign recorded on a bridge, the
+path under a viaduct for one recorded under it, and of two sides more than a
+metre apart in height, the upper one. Any other pole in the water, a
+building or a wall moves to the nearest free ground within 1.5 m, or is left
+out and counted. Each sign moves with its pole, so `signs.json` has it where
+it is drawn.
+
 **A pole on a bridge stands on the deck, unless it is under it.** A deck's
 outline covers both the road on the bridge and, for a viaduct, the road under
-it. The nearest BGT road surface settles which: one at
-`relatieve_hoogteligging` above zero is on the bridge.
+it. The BGT ground where the pole stands settles which: ground at
+`relatieve_hoogteligging` above zero and none below is the bridge; a street or
+a path at zero and none above is the road under it; with no street or path
+under the deck, only the canal or the bank, it is the bridge. Where the BGT
+has ground at both, the nearest road surface's level decides.
 
 **The BGT's own post goes where NDW has the pole.** A BGT sign post within 3 m
 of an NDW pole is the same post, and drawn twice it was two poles side by side,
@@ -2035,7 +2052,7 @@ caught the railings, the gantries, the trees leaning over it and whatever was
 driving across when it was flown, all of it above the deck.
 
 **A canal bridge is a hump.** A deck over water that stands higher than the
-street beyond an end comes down to that street (`structures.deck_profile`):
+street beyond an end comes down to that street (`decks.deck_profile`):
 its crown at the deck's height over the middle of the water, each side easing
 down to the street at its end, never steeper than 15%. The singel bridge at
 the Maliebaan stood flat 0.7 m and 0.9 m above the streets at its two ends,
@@ -2558,6 +2575,21 @@ a car park open decks, set back a metre under each floor; a water tower,
 chimney, mast or wind turbine or a silo closed. A
 monument with storeys, a canal house or a town hall, is laid out by them as
 any building of its age.
+
+**A mast is tall for the ground it covers** (`src/building_shape.py`). That
+ground is the larger of what 3DBAG registers (`b3_opp_grond`) and what the
+roofs cover seen from above. The register's figure can be a sliver of the
+building: Rabobank's 106 m office on the Croeselaan is registered on 88 m2
+under 16,989 m2 of roof, and came out a mast with not a window in it.
+
+**A hall's tag gives way to the people inside.** Over Utrecht centre 85 of
+the 87 buildings OpenStreetMap tags `building=industrial` or `warehouse` came
+with its BAG import of 2014, and 79 have shops, offices or homes in them now.
+Where the BAG's main use has people in it (a home, a shop, an office,
+assembly, education, health care or lodging), the hall's kind is dropped and
+the use decides (`kinds.GIVES_WAY`). A garage box or a shed the BAG files
+under its house stays one. The check `tall_buildings_have_openings` lists
+any building of 12 m and more that people use with no opening built on it.
 
 **A petrol station's canopy is open.** The BAG registers the roof over the
 pumps as a building, and 3DBAG extrudes it from the ground into a closed box.
@@ -3251,6 +3283,17 @@ a zinc gutter (`Goot_Zink`) along every pitched eave, an aluminium trim
 (`Daktrim`) along every flat roof's edge, a plinth (`Plint`) along every
 wall's foot. Every door, a shed's included, is one of these
 (`src/doors.py` says which kind).
+
+**Shop names** go on the sign boards and on the shop signs
+(`src/shop_names.py`). A board, or a flat or hanging shop sign, takes the
+name of the named OpenStreetMap shop, cafe, office or hotel nearest it in
+its own building, within 8 m. A place on the street's floor, or with no
+`level`, comes first, one below it next, one upstairs never; an ATM, a bicycle park or a work of art is no name over a
+door. Each name is drawn once on `shop_names.png`, in white or near-black
+letters on its board's colour (white for a sign alone), and worn by
+`M_shop_names`: on a board as a quad 5 mm in front of it, in its building;
+on a sign as the UVs of its board's street face (both faces of a hanging
+sign's panel). A board or a sign with no name keeps its plain look.
 
 **Pitched roofs**, steeper than 10 degrees (but a crease 3DBAG leaves in a
 flat roof, under 8 m² and 25 degrees), wear tiles chosen by their own

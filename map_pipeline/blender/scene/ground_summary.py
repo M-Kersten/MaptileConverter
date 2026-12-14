@@ -33,23 +33,32 @@ def _layered_summary(layered: dict) -> dict:
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
     tree = None
+    grounds = []
     if _GROUND:
         # The whole ground as built, laid flat, so the nearest point of it is
         # the point straight below, edge of the area included; the height is
         # then read off the same triangle standing up. The layers are part of
-        # it, so a road reads 0 above it and a kerb its own height.
+        # it, so a road reads 0 above it and a kerb its own height. The
+        # streets on the bridge decks lie over the sheet, so they are a
+        # second ground of their own, and a road reads the nearer of the two.
         g_vertices, g_starts, g_sizes = _GROUND["vertices"], _GROUND["starts"], _GROUND["sizes"]
         g_loops = _GROUND["loops"]
-        fans = g_sizes - 2
-        face = np.repeat(np.arange(len(g_sizes)), fans)
-        step = np.arange(int(fans.sum())) - np.repeat(np.cumsum(fans) - fans, fans) + 1
-        first = g_starts[face]
-        tris = [tuple(t) for t in np.column_stack(
-            [g_loops[first], g_loops[first + step], g_loops[first + step + 1]]
-        ).tolist()]
+        on_deck = _GROUND.get("deck")
+        on_deck = np.zeros(len(g_sizes), dtype=bool) if on_deck is None else on_deck
         standing = [Vector(p) for p in g_vertices.tolist()]
         flat = [Vector((p.x, p.y, 0.0)) for p in standing]
-        tree = BVHTree.FromPolygons(flat, tris)
+        for faces in (np.flatnonzero(~on_deck), np.flatnonzero(on_deck)):
+            if not len(faces):
+                continue
+            fans = g_sizes[faces] - 2
+            face = np.repeat(faces, fans)
+            step = np.arange(int(fans.sum())) - np.repeat(np.cumsum(fans) - fans, fans) + 1
+            first = g_starts[face]
+            tris = [tuple(t) for t in np.column_stack(
+                [g_loops[first], g_loops[first + step], g_loops[first + step + 1]]
+            ).tolist()]
+            grounds.append((BVHTree.FromPolygons(flat, tris), flat, standing, tris))
+        tree, flat, standing, tris = grounds[0]
 
     def height_on(surface, x, y):
         """The height of a (tree, flat, standing, triangles) surface straight below."""
@@ -114,17 +123,14 @@ def _layered_summary(layered: dict) -> dict:
                 beyond[role] = max(beyond.get(role, 0.0), past)
             # Straight up from the ground the layer is part of: a road or a
             # lawn reads 0, a walkway its kerb.
-            surface = own_surface(obj) if role == "walkway" else (tree, flat, standing, tris)
+            surfaces = [own_surface(obj)] if role == "walkway" else grounds
             for x, y, z in world:
-                ground = height_on(surface, x, y)
-                if ground is None:
+                gaps = [z - g for g in (height_on(s, x, y) for s in surfaces) if g is not None]
+                gaps = [g for g in gaps if np.isfinite(g)]
+                if not gaps:
                     missed[role] = missed.get(role, 0) + 1
                     continue
-                gap = z - ground
-                if not np.isfinite(gap):
-                    missed[role] = missed.get(role, 0) + 1
-                    continue
-                heights.setdefault(role, []).append(gap)
+                heights.setdefault(role, []).append(min(gaps, key=abs))
         finally:
             holder.to_mesh_clear()
     guardrail = {}

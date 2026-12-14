@@ -452,7 +452,7 @@ class TestCollisionLayer(unittest.TestCase):
         parapet = v[np.abs(v[:, 0] - 40) < 1]
         ground_wall = v[np.abs(v[:, 0] - 70) < 1]
         self.assertAlmostEqual(parapet[:, 2].max(), 2.5 + barriers_module.PARAPET_M, places=2)
-        self.assertAlmostEqual(ground_wall[:, 2].max(), 2.0, places=2)
+        self.assertAlmostEqual(ground_wall[:, 2].max(), barriers_module.WALL_CLASSES["wall"].unmeasured_m, places=2)
         self.assertIn("parapet", built.kind_names)
         self.assertIn("wall", built.kind_names)
 

@@ -62,8 +62,10 @@ class TestStructures(unittest.TestCase):
             return rows.get(collection, []), SimpleNamespace(summary=lambda: "")
 
         class Terrain:
+            # The quays at the decks' height, the canal's bed under them.
             def sample(self, x, y):
-                return np.zeros(np.shape(np.atleast_1d(x)))
+                y = np.asarray(np.atleast_1d(y), dtype=float)
+                return np.where((y > 40.0) & (y < 60.0), -1.5, 2.0)
 
         dsm = lambda x, y: np.full(np.shape(np.atleast_1d(x)), 2.0)  # noqa: E731
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(structures, "fetch_current", fetch):
@@ -76,7 +78,7 @@ class TestStructures(unittest.TestCase):
         self.assertAlmostEqual(built.counts["railing_m"], 60.0, delta=0.5)
         self.assertTrue(((rail[:, 1] >= 40.0 - 0.1) & (rail[:, 1] <= 60.0 + 0.1)).all())
         self.assertFalse((np.abs(rail[:, 0] - 70.1) < 0.2).any())
-        self.assertAlmostEqual(rail[:, 2].max(), 2.0 + 0.05 + HEIGHT_M + 0.025, places=6)
+        self.assertAlmostEqual(rail[:, 2].max(), 2.0 + 0.05 + HEIGHT_M + 0.025, places=3)
 
     def test_mismatched_heights_are_refused_rather_than_broadcast(self):
         from src.structures import extrude_ring

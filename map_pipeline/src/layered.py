@@ -36,6 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .decks import under_decks as ground_under_decks
 from .terrain_mesh import GRID_SIZE, TerrainMesh, _parts, _polygonal, _regions
 
 LOG = logging.getLogger(__name__)
@@ -125,10 +126,6 @@ WALL_CODE = TERRAIN * STRIDE + STRIDE - 2
 # its roof (`tunnels.mouth_holes`). A slot of its own, a region of its own so
 # the hole has edges of its own, and its faces left out once built.
 HOLE_CODE = TERRAIN * STRIDE + STRIDE - 3
-# The survey's ridge under a bridge spills past the deck's outline: the
-# bare earth is drawn in across the gap and read on a half-metre grid. Water
-# points this near a deck are put on the bed like those under it.
-NEAR_DECK_M = 3.0
 # How far under the water level the bed of a ditch is cut. No water surface
 # is drawn over it, so this is the dip itself, not a depth for a plane to
 # hide: enough to read as a ditch from the air.
@@ -294,6 +291,9 @@ class LayeredGround:
     top: dict[int, float]
     origin: tuple[float, float] = (0.0, 0.0)  # local frame origin, RD
     stats: dict = field(default_factory=dict)
+    # The roads and walkways on the bridge decks, faces of these same layers
+    # over the sheet (`deck_storey.Storey`); None for none.
+    storey: object | None = None
 
     def face_top(self) -> np.ndarray:
         layers = np.asarray(self.mesh.face_kind, dtype=np.int64)
@@ -324,15 +324,39 @@ class LayeredGround:
 
     def to_npz_fields(self) -> dict:
         fields = self.mesh.to_npz_fields()
+        names, layers = list(self.object_names), list(self.object_layer)
+        face_layer = np.asarray(self.mesh.face_kind, dtype=np.int8)
+        face_material, face_object = self.face_material, self.face_object
+        # Which deck a face is on (`storey`), -1 the sheet's own.
+        face_deck = np.full(len(face_layer), -1, dtype=np.int32)
+        storey = self.storey
+        if storey is not None and len(storey):
+            first, own = len(fields["vertices"]), len(storey.vertices)
+            for layer in sorted(set(storey.layer.tolist()) - set(layers)):
+                names.append(object_name(self.terrain_name.rsplit("_", 1)[0], layer))
+                layers.append(layer)
+            loops = np.where(storey.faces >= 0, storey.faces, first - 1 - storey.faces).ravel()
+            extra = {
+                "vertices": storey.vertices, "measured_z": storey.vertices[:, 2],
+                "vertex_on": np.zeros(own), "face_sizes": np.full(len(storey), 3),
+                "face_loops": loops, "face_kind": storey.layer, "face_part": np.zeros(len(storey)),
+            }
+            for key, value in extra.items():
+                fields[key] = np.concatenate([fields[key], value.astype(fields[key].dtype)])
+            face_layer = fields["face_kind"]
+            face_material = np.concatenate([face_material, storey.material])
+            face_object = np.concatenate([face_object, [layers.index(v) for v in storey.layer]])
+            face_deck = np.concatenate([face_deck, storey.deck]).astype(np.int32)
         fields.update(
-            face_layer=np.asarray(self.mesh.face_kind, dtype=np.int8),
-            face_material=self.face_material.astype(np.int16),
-            face_object=self.face_object.astype(np.int32),
+            face_layer=face_layer,
+            face_material=np.asarray(face_material).astype(np.int16),
+            face_object=np.asarray(face_object).astype(np.int32),
+            face_deck=face_deck,
             # Plain unicode arrays: Blender reads these without pickle.
-            object_names=np.array(self.object_names or [""], dtype=str),
-            object_layer=np.array(self.object_layer or [0], dtype=np.int8),
+            object_names=np.array(names or [""], dtype=str),
+            object_layer=np.array(layers or [0], dtype=np.int8),
             object_lift=np.array(
-                [self.lift.get(layer, 0.0) for layer in (self.object_layer or [0])],
+                [self.lift.get(layer, 0.0) for layer in (layers or [0])],
                 dtype=np.float64,
             ),
             material_names=np.array(MATERIAL_NAMES, dtype=str),
@@ -530,7 +554,7 @@ def build_layered_ground(
             near = [n for n in near if n[0] <= reach_m]
             return min(near)[1] if near else None
 
-        z, shaded = _under_decks(
+        z, shaded = ground_under_decks(
             points + [ox, oy], z, loops, sizes, np.asarray(codes) == WATER_CODE,
             under_decks, ground_at if ground_at is not None else terrain.sample,
             water_level_at=water_level_at,
@@ -662,71 +686,6 @@ def _without_faces(points, z, loops, sizes, drop, *per_face):
     remap = np.cumsum(used) - 1
     kept = tuple(None if a is None else np.asarray(a)[keep] for a in per_face)
     return points[used], np.asarray(z)[used], remap[loops], sizes, kept
-
-
-def _under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: float = 0.6,
-                 reach_m: float = 60.0, water_level_at=None):
-    """The ground under bridge decks at its height either side of the bridge.
-
-    Each point under a deck that is not wholly under water is read where a
-    line from it along the water leaves the deck, both ways, `beyond_m`
-    past its edge: the wharf under a bridge is the wharf beside it, the
-    street at an abutment the street beside it. Where the two disagree the
-    lower wins: a wharf that goes under the bridge on one side and meets a
-    stair on the other still goes under it. Where both are water, the point
-    is under the water too, at the depth a canal bed is cut (`water_level_at`).
-    Returns the heights and how many points were set.
-    """
-    import shapely
-
-    xy = np.asarray(xy, dtype=np.float64)[:, :2]
-    z = np.asarray(z, dtype=np.float64).copy()
-    sizes = np.asarray(sizes, dtype=np.int64)
-    loops = np.asarray(loops, dtype=np.int64)
-    face_of = np.repeat(np.arange(len(sizes)), sizes)
-    dry = np.zeros(len(xy), dtype=bool)
-    dry[loops[~np.asarray(wet_face, dtype=bool)[face_of]]] = True
-    changed = 0
-    for deck, along in decks:
-        along = np.asarray(along, dtype=np.float64)
-        under = shapely.contains_xy(deck.buffer(-0.05), xy[:, 0], xy[:, 1])
-        # Under water only: the bed, which easing its banks against the
-        # ridge had lifted into a mound across the canal under the bridge.
-        # Near the deck too: the ridge spills past its outline, and a water
-        # point 0.6 m beside a bridge on the Oudegracht stood at 1.8 m, its
-        # faces a shoal across the canal under the arch.
-        if water_level_at is not None:
-            near = shapely.contains_xy(deck.buffer(NEAR_DECK_M), xy[:, 0], xy[:, 1])
-            for point in np.flatnonzero(near & ~dry).tolist():
-                level = water_level_at(xy[point])
-                if level is not None and z[point] > float(level) - DITCH_DEPTH_M:
-                    z[point] = float(level) - DITCH_DEPTH_M
-                    changed += 1
-        inside = under & dry
-        for point in np.flatnonzero(inside).tolist():
-            readings = []
-            for sign in (1.0, -1.0):
-                ray = shapely.LineString([xy[point], xy[point] + sign * along * reach_m])
-                inner = ray.intersection(deck)
-                if inner.is_empty:
-                    continue
-                parts = getattr(inner, "geoms", [inner])
-                # The stretch of the ray from the point to where it leaves.
-                first = min(parts, key=lambda g: g.distance(shapely.Point(xy[point])))
-                exit_at = max(np.hypot(*(np.asarray(first.coords) - xy[point]).T))
-                at = xy[point] + sign * along * (exit_at + beyond_m)
-                value = float(np.asarray(ground_at(np.array([at[0]]), np.array([at[1]])), dtype=np.float64)[0])
-                if np.isfinite(value):
-                    readings.append(value)
-            if readings:
-                z[point] = float(min(readings))
-                changed += 1
-            elif water_level_at is not None:
-                level = water_level_at(xy[point])
-                if level is not None:
-                    z[point] = min(float(z[point]), float(level) - DITCH_DEPTH_M)
-                    changed += 1
-    return z, changed
 
 
 def _wall_edges(xy, z, loops, sizes, on_wall, ground_at, *, reach_m: float = 0.8):
