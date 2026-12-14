@@ -72,6 +72,8 @@ def decks(run) -> None:
                 # deck under them, and a deck under a roof is the
                 # building's.
                 buildings=buildings,
+                # A deck that carries track stays at its level to its ends.
+                tracks=[line.points for line in run.rails.lines] if run.rails is not None else None,
             )
             run.deck_plan, run.deck_at = deck_plan, deck_plan.at
         except Exception as exc:  # noqa: BLE001 - what stands on a deck stays on the ground

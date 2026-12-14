@@ -915,7 +915,7 @@ def _awnings(bbox: BBox, fetch_kwargs: dict) -> list:
 
 def plan_decks(
     bbox: BBox, *, structures_cfg: dict, terrain, dsm_sampler, water=None, buildings=None,
-    parts: list[StructurePart] | None = None, summary: str = "",
+    parts: list[StructurePart] | None = None, summary: str = "", tracks=None,
 ) -> DeckPlan:
     """Every bridge part in the area and the top of every deck.
 
@@ -1000,8 +1000,13 @@ def plan_decks(
         else:
             plan.measured += 1
         plan.levels[id(part)] = level
-        # Its top, a hump from the streets at its ends to its level.
-        ends = deck_ends(outline, level, ground_at=surface, sheet=sheet, wet=wet, others=every_deck)
+        # Its top, a hump from the streets at its ends to its level. A deck
+        # that carries track has no street at its ends: the paving past a
+        # railway deck in the yard at Utrecht is lower, and the deck came
+        # down 1.4 m to it under rails that stayed level.
+        ends = [] if _carries_track(outline, tracks) else deck_ends(
+            outline, level, ground_at=surface, sheet=sheet, wet=wet, others=every_deck,
+        )
         plan.ends[id(part)] = ends
         plan.profiles[id(part)] = deck_profile(outline, level, ends, wet=wet, lift=plan.lift)
     if plan.left_out:
@@ -1697,6 +1702,20 @@ def _deck_union(groups):
     shapely.prepare(union)
     return union
 
+
+def _carries_track(outline, tracks) -> bool:
+    """Whether `tracks`, ``(n, 2)`` lines in RD, run `ON_DECK_TRACK_M` along
+    the deck `outline`."""
+    import shapely
+
+    if not tracks:
+        return False
+    lines = np.array([shapely.LineString(t[:, :2]) for t in tracks if len(t) >= 2], dtype=object)
+    return float(shapely.length(shapely.intersection(lines, outline)).sum()) >= ON_DECK_TRACK_M
+
+
+# Track this long on a deck makes it a railway deck.
+ON_DECK_TRACK_M = 2.0
 
 # Brick over the top of an arch, at its thinnest.
 MIN_CROWN_M = 0.35

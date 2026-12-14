@@ -133,6 +133,54 @@ class StreetOnADeckTests(unittest.TestCase):
             self.assertLess(float(points[:, 0].max()), 1089.6)
 
 
+class RailwayDeckTests(unittest.TestCase):
+    def test_a_deck_that_carries_track_stays_level_to_its_ends(self):
+        """In the yard at Utrecht a railway deck came down 1.4 m to the paving
+        past its end, under rails that stayed level."""
+        from src.structures import KIND_DECK, StructurePart, plan_decks
+
+        ground, areas, plan, deck, wet = _canal_street()
+        track = np.array([[1060.0, 2080.0], [1100.0, 2080.0]])
+        part = StructurePart(rings=[_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], kind=KIND_DECK, level=1)
+        railway = plan_decks(
+            _bbox(), structures_cfg={"deck_planes": False}, terrain=types.SimpleNamespace(
+                layers=ground, sample=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.0),
+                surface=ground.surface_at,
+            ),
+            dsm_sampler=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.6),
+            water=None, parts=[part], tracks=[track],
+        )
+        self.assertEqual(railway.ends[id(part)], [])
+        top = railway.profiles[id(part)]
+        np.testing.assert_allclose(top(np.array([1070.0, 1080.0, 1090.0]), np.full(3, 2080.0)), 3.6, atol=0.05)
+        # The same deck without the track comes down to its streets.
+        self.assertTrue(plan.ends[id(deck)])
+
+
+def _bbox():
+    from src.geo import BBox
+
+    return BBox(1000.0, 2000.0, 1160.0, 2160.0)
+
+
+class QuayCornerTests(unittest.TestCase):
+    def test_a_quay_corner_stays_down_and_a_pit_comes_up(self):
+        """An end's chain 0-1-2-3 at 5.0 m. Vertex 0 is a corner of the quay
+        at 0.9 m among ground as low: raised, its footpath face spanned 4.4 m.
+        Vertex 3 is a pit in the street at 2.9 m among ground at 5.0 m."""
+        from src.decks import _off_the_quay
+
+        z = np.array([0.9, 5.0, 5.0, 2.9, 0.9, 0.86, 5.05, 5.1])
+        faces = [[0, 4, 5], [0, 1, 5], [3, 6, 7], [2, 3, 7]]
+        sizes = np.array([3, 3, 3, 3])
+        sheet = types.SimpleNamespace(
+            z=z, loops=np.concatenate(faces), sizes=sizes,
+            starts=np.concatenate([[0], np.cumsum(sizes)[:-1]]),
+        )
+        keep = _off_the_quay(sheet, np.array([0, 1, 2, 3]), np.full(4, 5.0))
+        self.assertEqual((keep.start, keep.stop), (1, 4))
+
+
 class WeldTests(unittest.TestCase):
     def test_corners_millimetres_apart_are_one(self):
         """Two areas on a deck met with corners a few millimetres apart, and on

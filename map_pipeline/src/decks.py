@@ -51,6 +51,8 @@ STREET_GRADE = 0.2
 # A vertex of the ground at an end further than this off the street's line
 # is a pit in it, and the end takes the line.
 END_FIX_M = 0.15
+# A corner of an end this far under it, among ground as low, is a quay's.
+QUAY_M = 0.5
 # A railing stands this far in from the edge, where the water is at least
 # `RAILING_WATER_M` out past it or the ground there `RAILING_DROP_M` under the
 # deck; and none within `RAILING_CLEAR_M` of an end or another deck.
@@ -344,8 +346,40 @@ def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = No
             line_z = street_heights(xy, outward, sheet=sheet, ground_at=ground_at, wet=wet,
                                     others=others)
             off = np.isfinite(line_z) & (np.abs(z - line_z) > END_FIX_M)
-            ends.append(DeckEnd(sign, outward, vertices, xy, np.where(off, line_z, z)))
+            z = np.where(off, line_z, z)
+            if sheet is not None and len(vertices) and (vertices >= 0).all():
+                keep = _off_the_quay(sheet, vertices, z)
+                vertices, xy, z = vertices[keep], xy[keep], z[keep]
+            if len(xy):
+                ends.append(DeckEnd(sign, outward, vertices, xy, z))
     return ends
+
+
+def _off_the_quay(sheet: Sheet, chain: np.ndarray, z: np.ndarray) -> slice:
+    """The part of an end's `chain` to raise to the end's heights `z`: less
+    a corner at either end of it that stands `QUAY_M` under its height among
+    ground as low as itself, the quay beside the street and not a pit in the
+    street. Raised, a footpath's face spanned 4.4 m from the deck's end down
+    to the quay, and its kerb climbed the wall."""
+    first, last = 0, len(chain)
+
+    def quay(k) -> bool:
+        v = int(chain[k])
+        if z[k] - sheet.z[v] <= QUAY_M:
+            return False
+        at = np.flatnonzero(sheet.loops == v)
+        faces = np.searchsorted(sheet.starts, at, side="right") - 1
+        near = np.unique(np.concatenate([
+            sheet.loops[sheet.starts[f]: sheet.starts[f] + sheet.sizes[f]] for f in faces
+        ])) if len(faces) else np.zeros(0, dtype=np.int64)
+        near = near[~np.isin(near, chain)]
+        return bool(len(near)) and float(np.median(sheet.z[near])) < z[k] - QUAY_M
+
+    while first < last and quay(first):
+        first += 1
+    while last > first and quay(last - 1):
+        last -= 1
+    return slice(first, last)
 
 
 def deck_profile(polygon, level: float, ends: list[DeckEnd], *, wet=None, lift: float = 0.0):
