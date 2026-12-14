@@ -227,6 +227,18 @@ def bridges_and_tunnels(run) -> None:
         buildings=buildings,
     )
     if len(structures.tris):
+        import numpy as np
+
+        from ..decks import deck_paving
+        from ..structures import KIND_DECK
+
+        # The decks' tops in the paving of the streets they carry.
+        structures.tri_paving = np.full(len(structures.tris), -1, dtype=np.int64)
+        on_deck = np.flatnonzero(structures.tri_kind == KIND_DECK)
+        structures.tri_paving[on_deck] = deck_paving(
+            structures.tris[on_deck], surfaces.areas, ground_layers,
+        )
+        structures.counts["deck_paved_triangles"] = int((structures.tri_paving >= 0).sum())
         save_structures(structures, work_dir / "structures.npz")
         table_set(run, "M_structure")
         if structures.counts.get("bridge_bodies"):

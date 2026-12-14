@@ -133,5 +133,48 @@ class StreetOnADeckTests(unittest.TestCase):
             self.assertLess(float(points[:, 0].max()), 1089.6)
 
 
+class WeldTests(unittest.TestCase):
+    def test_corners_millimetres_apart_are_one(self):
+        """Two areas on a deck met with corners a few millimetres apart, and on
+        either side of a rounding step: Blender took them as one, and the kerbs
+        mitred off the hair-thin edge between them reached 0.28 m out."""
+        from src.deck_storey import WELD_M, _weld
+
+        points = np.array([
+            [0.0, 0.0], [0.003, 0.0],  # within the reach
+            [5.0000049, 1.0], [5.0000051, 1.0],  # astride a rounding step
+            [9.0, 9.0], [9.0 + 2.5 * WELD_M, 9.0],  # apart
+        ])
+        number = _weld(points, WELD_M)
+        self.assertEqual(number[0], number[1])
+        self.assertEqual(number[2], number[3])
+        self.assertNotEqual(number[4], number[5])
+        self.assertEqual(len(np.unique(number)), 4)
+
+
+class DeckPavingTests(unittest.TestCase):
+    def test_a_deck_over_land_wears_its_streets_paving(self):
+        """A deck over land is its BGT areas' planes, and stood in concrete
+        once the one paving for every deck went. Its top wears the area it is;
+        its sides and underside stay concrete."""
+        from src.decks import deck_paving
+        from src.layered import MATERIAL_NAMES, ROAD, WALKWAY, GroundArea
+
+        areas = [
+            GroundArea([_rect_ring(0.0, 0.0, 10.0, 5.0)], ROAD, "Bakstenen", level=1),
+            GroundArea([_rect_ring(0.0, 5.0, 10.0, 8.0)], WALKWAY, "Tegels", level=1),
+            GroundArea([_rect_ring(20.0, 0.0, 30.0, 5.0)], ROAD, "Asfalt"),  # on the ground
+        ]
+        up = np.array([[2, 2, 5.0], [3, 2, 5.0], [2, 3, 5.0]])
+        tris = np.array([
+            up,  # the road's top
+            up + [0, 4, 0],  # the walkway's
+            up[[0, 2, 1]] - [0, 0, 0.8],  # its underside, facing down
+            up + [20, 0, 0],  # over the street on the ground: no area above it
+        ], dtype=float)
+        got = deck_paving(tris, areas)
+        self.assertEqual(got.tolist(), [MATERIAL_NAMES.index("Bakstenen"), MATERIAL_NAMES.index("Tegels"), -1, -1])
+
+
 if __name__ == "__main__":
     unittest.main()

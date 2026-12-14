@@ -656,11 +656,68 @@ def under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: fl
     return z, changed
 
 
+# A deck's triangle facing up at least this much is its top, which is paved.
+PAVED_FACING = 0.7
+
+
+def deck_paving(tris, areas, layers=None) -> np.ndarray:
+    """The paving of every deck triangle's top: an index into
+    `layered.MATERIAL_NAMES`, -1 for the concrete (`M_structure`).
+
+    The BGT road, path or square above the ground the triangle lies in; where
+    none does, the ground's paving under it (`layers`), the street the deck
+    carries over. A deck over land is built from those areas as its own
+    planes (`raised`), and stood in plain concrete since the one paving for
+    every deck went.
+    """
+    import shapely
+
+    from .layered import MATERIAL_NAMES
+
+    tris = np.asarray(tris, dtype=np.float64).reshape(-1, 3, 3)
+    out = np.full(len(tris), -1, dtype=np.int64)
+    if not len(tris):
+        return out
+    normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    length = np.maximum(np.linalg.norm(normal, axis=1), 1e-12)
+    up = np.flatnonzero(normal[:, 2] / length >= PAVED_FACING)
+    if not len(up):
+        return out
+    centre = tris[up, :, :2].mean(axis=1)
+    polygons, materials = [], []
+    for area in areas or ():
+        if area.level < 1 or area.material not in MATERIAL_NAMES:
+            continue
+        rings = [np.asarray(r, dtype=np.float64)[:, :2] for r in area.rings if len(r) >= 4]
+        if not rings:
+            continue
+        polygon = shapely.make_valid(shapely.Polygon(rings[0], rings[1:]))
+        if not polygon.is_empty:
+            polygons.append(polygon)
+            materials.append(MATERIAL_NAMES.index(area.material))
+    if polygons:
+        tree = shapely.STRtree(np.array(polygons, dtype=object))
+        point, area = tree.query(shapely.points(centre), predicate="within")
+        found = np.full(len(up), -1, dtype=np.int64)
+        found[point] = np.asarray(materials)[area]
+        out[up] = found
+    if layers is not None:
+        missing = np.flatnonzero(out[up] < 0)
+        if len(missing):
+            sheet = Sheet(layers)
+            face = sheet.face_at(centre[missing])
+            paved = (face >= 0) & sheet.paved_faces()[np.maximum(face, 0)]
+            under = np.asarray(layers.face_material, dtype=np.int64)
+            out[up[missing]] = np.where(paved, under[np.maximum(face, 0)], -1)
+    return out
+
+
 __all__ = [
     "DeckEnd",
     "Sheet",
     "across_streets",
     "deck_ends",
+    "deck_paving",
     "deck_profile",
     "deck_railings",
     "end_lines",

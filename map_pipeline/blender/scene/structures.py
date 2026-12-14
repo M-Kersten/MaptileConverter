@@ -503,6 +503,8 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
     local[:, :, 1] -= origin_y
     local[:, :, 2] -= z_offset
     kinds = data["tri_kind"]
+    paving = data["tri_paving"].astype(np.int64) if "tri_paving" in data.files else None
+    paving_names = [str(n) for n in data["paving_names"]] if "paving_names" in data.files else []
 
     objects = []
     for code in sorted(set(int(k) for k in kinds)):
@@ -539,7 +541,12 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
             own = table_material(TUNNEL_ROAD_MATERIAL)
             paving = (scene.get("_paving") or {}).get(TUNNEL_ROAD_MATERIAL) or {}
             tile = float(paving.get("tile_m", tile))
-        uvs = _face_uv(corners[indices].reshape(-1, 3, 3), tile)
+        slots, slot, tiles = [own], np.zeros(n_triangles, dtype=np.int64), np.full(n_triangles, tile)
+        if label == "deck" and paving is not None:
+            # Its top in the paving of the street it carries (`decks.deck_paving`),
+            # at that paving's size on the street.
+            slots, slot, tiles = _deck_slots(scene, paving[kinds == code], paving_names, own, tile)
+        uvs = _face_uv(corners[indices].reshape(-1, 3, 3), 1.0) / np.repeat(tiles, 3)[:, None]
         objects.append(
             build_mesh_object(
                 f"Structures_{label}",
@@ -548,14 +555,31 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
                 np.arange(0, n_triangles * 3, 3),
                 np.full(n_triangles, 3),
                 uvs,
-                np.zeros(n_triangles),
-                [own],
+                slot,
+                slots,
                 shade_smooth=False,
             )
         )
         log(f"structures: {label}, {n_triangles} triangles")
 
     return objects
+
+
+def _deck_slots(scene: dict, paving: np.ndarray, names: list, concrete, tile: float):
+    """The materials of a deck's triangles: the concrete first, then each
+    paving its tops wear that the ground has made; per triangle its slot and
+    its tile in metres."""
+    slots, slot, tiles = [concrete], np.zeros(len(paving), dtype=np.int64), np.full(len(paving), tile)
+    for code in sorted(set(int(c) for c in paving if c >= 0)):
+        name = names[code] if code < len(names) else ""
+        made = bpy.data.materials.get(name)
+        if made is None:
+            continue
+        mine = paving == code
+        slot[mine] = len(slots)
+        tiles[mine] = float(((scene.get("_paving") or {}).get(name) or {}).get("tile_m", 2.0))
+        slots.append(made)
+    return slots, slot, tiles
 
 
 def set_tile(scene: dict, name: str, default: float = 1.0) -> float:

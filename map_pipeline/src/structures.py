@@ -164,6 +164,9 @@ class StructureSet:
     # Built once the terrain and the surface model are known.
     tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     tri_kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
+    # A deck's top in its street's paving (`decks.deck_paving`): an index into
+    # `layered.MATERIAL_NAMES` per triangle, -1 for the concrete.
+    tri_paving: np.ndarray | None = None
     counts: dict[str, int] = field(default_factory=dict)
     stats_by_collection: dict[str, str] = field(default_factory=dict)
     # Deck heights, keyed by the part index they came from, so roads and rails
@@ -2138,8 +2141,14 @@ def write_bridge_list(
 
 def save_structures(structures: StructureSet, path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    from .layered import MATERIAL_NAMES
+
+    paving = structures.tri_paving
+    if paving is None or len(paving) != len(structures.tris):
+        paving = np.full(len(structures.tris), -1, dtype=np.int64)
     np.savez_compressed(
-        path, tris=structures.tris, tri_kind=structures.tri_kind
+        path, tris=structures.tris, tri_kind=structures.tri_kind,
+        tri_paving=np.asarray(paving, dtype=np.int16), paving_names=np.array(MATERIAL_NAMES),
     )
     LOG.info("wrote %s (%d triangles)", path, len(structures.tris))
     return path

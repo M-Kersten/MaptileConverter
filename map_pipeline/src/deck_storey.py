@@ -26,9 +26,12 @@ GRID_M = 1e-4
 # A gap narrower than this between two areas on a deck, or between an area and
 # the deck's end, is two surveys disagreeing: it goes to the area beside it.
 SLIVER_M = 0.4
-# A vertex of the street on a deck this close to one of the ground's at an end
-# is that vertex; this close to an edge there, it splits the edge.
-WELD_M = 0.002
+# A vertex of the street on a deck this close to another of its own, or to
+# one of the ground's at an end, is that vertex; this close to an edge there,
+# it splits the edge. The pieces of two areas on a deck met a few millimetres
+# apart: Blender counted such corners as one, and the kerbs mitred off the
+# edges between them reached 0.28 m out and 0.75 m up.
+WELD_M = 0.005
 # The ground under a deck stays at least this far under its top, out of sight;
 # A face of the ground this much under a deck is under it. A walkway's
 # kerbs are raised off the walkways laid flat, so one that overlaps the
@@ -148,6 +151,35 @@ def _triangles(region, span, cuts) -> np.ndarray:
     area2 = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
     tris[area2 < 0] = tris[area2 < 0][:, ::-1]
     return tris[np.abs(area2) > 1e-10]
+
+
+def _weld(points: np.ndarray, reach: float) -> np.ndarray:
+    """For each point, the number of the vertex it is: points within `reach`
+    of each other, through any chain of them, are one."""
+    parent = np.arange(len(points))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    cell = np.floor(points / reach).astype(np.int64)
+    bins: dict = {}
+    for i, key in enumerate(map(tuple, cell.tolist())):
+        bins.setdefault(key, []).append(i)
+    for (cx, cy), members in bins.items():
+        near = [j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in bins.get((cx + dx, cy + dy), ())]
+        near = np.asarray(near)
+        for i in members:
+            close = near[np.hypot(*(points[near] - points[i]).T) <= reach]
+            for j in close.tolist():
+                a, b = root(i), root(j)
+                if a != b:
+                    parent[max(a, b)] = min(a, b)
+    roots = np.array([root(i) for i in range(len(points))])
+    _, number = np.unique(roots, return_inverse=True)
+    return number.ravel()
 
 
 # ---------------------------------------------------------------------------
@@ -372,10 +404,9 @@ def build_storeys(plan, areas, layers) -> dict:
     material = np.concatenate([np.full(len(p[0]), p[2]) for p in pieces])
     owner = np.concatenate([np.full(len(p[0]), p[3]) for p in pieces])
     points = tris.reshape(-1, 2)
-    _, first, index = np.unique(np.round(points / 1e-5).astype(np.int64), axis=0,
-                                return_index=True, return_inverse=True)
-    index = index.ravel()
-    own = points[first]
+    index = _weld(points, WELD_M)
+    own = np.zeros((int(index.max()) + 1, 2))
+    own[index] = points
 
     # Which of the storey's vertices are the ground's: an end's vertex, or a
     # point on the edge between two of them, which splits that edge.
