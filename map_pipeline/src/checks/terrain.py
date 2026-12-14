@@ -127,9 +127,14 @@ def check_built_terrain(report: CheckReport, work_dir: Path, terrain) -> None:
     want_others = len(mesh.face_sizes) - want_quads
     # The streets on the bridge decks are the ground's too: triangles over the
     # sheet, on vertices of their own where they are not the street's.
+    # Blender counts a vertex once per place on the map, so one of theirs
+    # straight over one of the sheet's is the same vertex to it.
     storey = getattr(getattr(terrain, "layers", terrain), "storey", None)
-    if storey is not None:
-        want_vertices += len(storey.vertices)
+    if storey is not None and len(storey.vertices):
+        def places(xy):
+            return {tuple(p) for p in np.rint(np.asarray(xy)[:, :2] * 1000.0).astype(np.int64).tolist()}
+
+        want_vertices += len(places(storey.vertices) - places(mesh.vertices))
         want_others += len(storey.faces)
     plan = (
         f"a mesh of {want_vertices} vertices, {want_quads} quads and "
