@@ -42,7 +42,7 @@ import math
 
 import numpy as np
 
-from .rails import DECK_EDGE_M, KIND_METRO, KIND_TRAIN, KIND_TRAM, PROFILES
+from .rails import KIND_METRO, KIND_TRAIN, KIND_TRAM, PROFILES
 
 LOG = logging.getLogger(__name__)
 
@@ -79,9 +79,14 @@ WEIGHT_DSM = 0.5
 WEIGHT_FILL = 0.1
 WEIGHT_PIN = 100.0
 # On a viaduct the deck as planned (`structures.DeckPlan.at`) outweighs what
-# the surface model reads there; not within `rails.DECK_EDGE_M` of a track's
-# ends.
+# the surface model reads there; not within DECK_EDGE_M of a track's ends, on
+# the outline, where the next deck begins ...
 WEIGHT_DECK = 10.0
+DECK_EDGE_M = 1.0
+# ... and not where it is further than this off what the survey reads on it:
+# a deck eased down to the street at its end (`decks.deck_profile`) where the
+# railway runs on level.
+DECK_OFF_M = 0.2
 # Pieces whose ends are this close, and that turn no more than this there, are
 # one run: through a switch, the line that runs on straightest.
 JOIN_M = 1.0
@@ -444,7 +449,7 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
         shapely.prepare(zone)
     done = []  # (LineString of a fitted run, along it, top)
     counts = {"runs": 0, "readings_terrain": 0, "readings_surface": 0, "readings_deck": 0,
-              "readings_left_out": 0, "runs_on_the_grid": 0, "runs_joined_at_a_switch": 0}
+              "readings_left_out": 0, "readings_deck_off_the_survey": 0, "runs_on_the_grid": 0, "runs_joined_at_a_switch": 0}
 
     pieces = runs(lines)
     geometry = []
@@ -483,7 +488,7 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
         kind = lines[run[0][0]].kind
 
         read = np.full(len(s), np.nan)
-        source = np.zeros(len(s), dtype=np.int8)  # 1 terrain, 2 surface under a hole, 3 surface on a deck, 4 the deck as planned
+        source = np.zeros(len(s), dtype=np.int8)  # 1 terrain, 2 surface under a hole, 3 surface on a deck, 4 the deck as planned, -1 a deck off the survey
         if dtm is not None:
             ground = level == 0
             read[ground] = np.asarray(dtm(at[ground, 0], at[ground, 1]), dtype=np.float64)
@@ -497,8 +502,14 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
             on = np.isfinite(planned)
             read[on] = planned[on] + np.array([PROFILES[lines[run[p][0]].kind].ballast_lift for p in piece[on]])
             source[on] = 4
+            if dsm is not None and on.any():
+                seen = np.full(len(s), np.nan)
+                seen[on] = _window_low(dsm, at[on], tangent[on])
+                off = on & np.isfinite(seen) & (np.abs(read - seen) > DECK_OFF_M)
+                read[off], source[off] = np.nan, -1
+                counts["readings_deck_off_the_survey"] += int(off.sum())
         if dsm is not None:
-            want = ~np.isfinite(read)
+            want = ~np.isfinite(read) & (source == 0)
             if want.any():
                 read[want] = _window_low(dsm, at[want], tangent[want])
                 source[want & np.isfinite(read)] = np.where(level[want & np.isfinite(read)] > 0, 3, 2)
@@ -578,9 +589,11 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
     out.counts = counts
     LOG.info(
         "track profiles: %d tracks in %d runs, %d joined at a switch; %d readings of the "
-        "terrain model, %d of the surface model, %d left out (a roof or a train over the track)",
+        "terrain model, %d of the surface model, %d left out (a roof or a train over the track); "
+        "%d of the decks, %d left out (off the survey)",
         counts["tracks"], counts["runs"], counts["runs_joined_at_a_switch"],
         counts["readings_terrain"], counts["readings_surface"], counts["readings_left_out"],
+        counts["readings_deck"], counts["readings_deck_off_the_survey"],
     )
     return out
 

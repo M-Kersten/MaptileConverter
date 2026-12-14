@@ -113,8 +113,8 @@ class TestDecksOverLand(unittest.TestCase):
         lines = [RailLine(line, KIND_TRAIN, 1), RailLine(line + [0.0, 10.0], KIND_TRAIN, 0)]
         rails = RailSet(lines=lines)
         profiles = plan_profiles(lines, dtm=dtm, dsm=dsm, deck_at=deck)
-        build_track_geometry(rails, profiles, street=trench, deck_at=deck)
-        self.assertEqual(rails.counts.get("tracks_on_a_deck"), 1)
+        build_track_geometry(rails, profiles, street=trench)
+        self.assertGreater(profiles.counts["readings_deck_off_the_survey"], 4)  # the train
         self.assertLess(abs(float(rails.drawn[0][2][0]) - (4.4 + 0.32)), 0.05)
         tris = rails.ballast_tris
         up = tris[:, :, 1].max(axis=1) < 5.0

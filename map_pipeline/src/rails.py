@@ -78,9 +78,6 @@ PROFILES: dict[int, TrackProfile] = {
 # How far apart points along a track may be, so the track as drawn follows the
 # curves of its bed (`track_profile`) rather than cutting across them.
 DEFAULT_STEP_M = 4.0
-# A track on a viaduct ends on the deck's outline, where the next deck begins:
-# the deck is read no nearer its ends than this.
-DECK_EDGE_M = 1.0
 
 # A miter join at a sharp vertex would run away to infinity, so the widening is
 # capped. Rail curves are gentle, so this almost never binds.
@@ -364,7 +361,6 @@ def build_track_geometry(
     street=None,
     step_m: float = DEFAULT_STEP_M,
     tunnel_floor=None,
-    deck_at=None,
 ) -> None:
     """Turn centrelines into ballast and rail geometry, each on its bed.
 
@@ -373,11 +369,9 @@ def build_track_geometry(
     of track: drawn vertex by vertex on the ground, a track went down into
     every hole the survey had and up every step.
 
-    On a viaduct the deck as it is built wins (`deck_at(x, y)`, NaN off the
-    decks: `structures.DeckPlan.at`); the profiles were planned with it, so
-    a track's ends past the deck's outline carry on from the deck rather
-    than dropping into the trench cut under it for the road beneath, and
-    meet the next track without a step. Below ground a track runs on
+    On a viaduct too the profile alone: it was planned with the deck
+    (`track_profile`), and drawn on the deck point by point a track stepped
+    where the deck eases down to the street at its end. Below ground a track runs on
     its tunnel's floor (`tunnel_floor(x, y)`), and without one is left out.
 
     `street(x, y)` is the ground as built. A street tram is set in the paving
@@ -420,16 +414,6 @@ def build_track_geometry(
             ground = profiles.ground_on(index, points)
             read = profiles.read_on(index, points)
             _count(rails, "tracks_on_a_profile")
-            if line.level > 0 and deck_at is not None:
-                planned = np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64)
-                # Not at the ends, on the outline, where the next deck begins.
-                inner = (along > DECK_EDGE_M) & (along < along[-1] - DECK_EDGE_M)
-                on_deck = np.isfinite(planned) & inner
-                if on_deck.any():
-                    # The profile came through the deck (`track_profile`): on it, on it exactly.
-                    ground = np.where(on_deck, planned, ground)
-                    read = np.where(on_deck, planned, read)
-                    _count(rails, "tracks_on_a_deck")
 
         if profile.ballast_half_width > 0.0:
             tris, uv = _ribbon(
@@ -543,11 +527,9 @@ def draw_rails(
     terrain,
     profiles=None,
     tunnel_floor=None,
-    deck_at=None,
 ) -> RailSet:
     """Draw the tracks `build_rails` fetched: on their `profiles`, on the
-    decks as built (`deck_at`) and on the tunnels' floors (`tunnel_floor`),
-    a street tram on `terrain` as built (`build_track_geometry`)."""
+    tunnels' floors (`tunnel_floor`), a street tram on `terrain` as built (`build_track_geometry`)."""
     if not result.lines:
         return result
     build_track_geometry(
@@ -556,7 +538,6 @@ def draw_rails(
         street=terrain.surface,
         step_m=float(rails_cfg.get("step_m", DEFAULT_STEP_M)),
         tunnel_floor=tunnel_floor,
-        deck_at=deck_at,
     )
 
     LOG.info(
