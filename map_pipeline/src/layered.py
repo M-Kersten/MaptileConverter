@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .decks import under_decks
+from .decks import under_decks as ground_under_decks
 from .terrain_mesh import GRID_SIZE, TerrainMesh, _parts, _polygonal, _regions
 
 LOG = logging.getLogger(__name__)
@@ -554,7 +554,7 @@ def build_layered_ground(
             near = [n for n in near if n[0] <= reach_m]
             return min(near)[1] if near else None
 
-        z, shaded = under_decks(
+        z, shaded = ground_under_decks(
             points + [ox, oy], z, loops, sizes, np.asarray(codes) == WATER_CODE,
             under_decks, ground_at if ground_at is not None else terrain.sample,
             water_level_at=water_level_at,
