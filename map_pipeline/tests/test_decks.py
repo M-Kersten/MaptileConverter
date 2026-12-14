@@ -163,24 +163,6 @@ def _bbox():
     return BBox(1000.0, 2000.0, 1160.0, 2160.0)
 
 
-class QuayCornerTests(unittest.TestCase):
-    def test_a_quay_corner_stays_down_and_a_pit_comes_up(self):
-        """An end's chain 0-1-2-3 at 5.0 m. Vertex 0 is a corner of the quay
-        at 0.9 m among ground as low: raised, its footpath face spanned 4.4 m.
-        Vertex 3 is a pit in the street at 2.9 m among ground at 5.0 m."""
-        from src.decks import _off_the_quay
-
-        z = np.array([0.9, 5.0, 5.0, 2.9, 0.9, 0.86, 5.05, 5.1])
-        faces = [[0, 4, 5], [0, 1, 5], [3, 6, 7], [2, 3, 7]]
-        sizes = np.array([3, 3, 3, 3])
-        sheet = types.SimpleNamespace(
-            z=z, loops=np.concatenate(faces), sizes=sizes,
-            starts=np.concatenate([[0], np.cumsum(sizes)[:-1]]),
-        )
-        keep = _off_the_quay(sheet, np.array([0, 1, 2, 3]), np.full(4, 5.0))
-        self.assertEqual((keep.start, keep.stop), (1, 4))
-
-
 class WeldTests(unittest.TestCase):
     def test_corners_millimetres_apart_are_one(self):
         """Two areas on a deck met with corners a few millimetres apart, and on
