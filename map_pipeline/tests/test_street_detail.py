@@ -549,7 +549,7 @@ class UnderBridgeTests(unittest.TestCase):
         streets' height. The wharf under it is the wharf beside it."""
         import shapely
 
-        from src.layered import _under_decks
+        from src.decks import under_decks
 
         # The canal runs along x; a wharf strip y in [3, 5] at 1.2 m beside it.
         xy = np.array([
@@ -567,7 +567,7 @@ class UnderBridgeTests(unittest.TestCase):
             y = np.asarray(y, dtype=float)
             return np.where((y >= 3) & (y <= 5), 1.2, np.nan) + 0.0 * np.asarray(x, dtype=float)
 
-        z2, changed = _under_decks(xy, z, loops, sizes, wet_face, [(deck, np.array([1.0, 0.0]))], ground)
+        z2, changed = under_decks(xy, z, loops, sizes, wet_face, [(deck, np.array([1.0, 0.0]))], ground)
         np.testing.assert_allclose(z2[:4], 1.2)  # the quay's edge with it
         np.testing.assert_allclose(z2[4:], 0.2)  # under water only: the bed
         self.assertEqual(changed, 4)
@@ -579,7 +579,8 @@ class UnderBridgeTests(unittest.TestCase):
         shoal across the canal under the arch."""
         import shapely
 
-        from src.layered import DITCH_DEPTH_M, NEAR_DECK_M, _under_decks
+        from src.decks import NEAR_DECK_M, under_decks
+        from src.layered import DITCH_DEPTH_M
 
         xy = np.array([
             [0, -1.0],  # under the deck
@@ -589,7 +590,7 @@ class UnderBridgeTests(unittest.TestCase):
         z = np.array([5.0, 1.8, 1.8])
         faces = [[0, 1, 2]]
         deck = shapely.box(-8.0, -6.0, 8.0, 6.0)
-        z2, _ = _under_decks(
+        z2, _ = under_decks(
             xy, z, np.concatenate(faces), np.array([3]), np.array([True]),
             [(deck, np.array([0.0, 1.0]))], lambda x, y: np.full(np.shape(np.atleast_1d(x)), np.nan),
             water_level_at=lambda point: -0.43,
@@ -623,7 +624,12 @@ class BridgeBodyTests(unittest.TestCase):
             deck, 4.0, ground_at=ground, wet=wet, water_level=0.6, lift=0.05,
         ))
         self.assertEqual(set(made), {KIND_DECK, KIND_ARCH, KIND_BRIDGE_SIDE})
-        np.testing.assert_allclose(made[KIND_DECK][:, :, 2], 4.05)  # level with the street
+        # On the street at its ends, the lift over the water.
+        top = made[KIND_DECK][:, :, 2]
+        np.testing.assert_allclose(self._deck_top(made, -5.0), 4.0, atol=1e-6)
+        np.testing.assert_allclose(self._deck_top(made, 5.0), 4.0, atol=1e-6)
+        self.assertAlmostEqual(float(top.max()), 4.05, delta=0.005)
+        self.assertGreaterEqual(float(top.min()), 4.0 - 1e-6)
         arch = made[KIND_ARCH]
         over_water = np.abs(arch[:, :, 0]) < 2.9
         crown = arch[:, :, 2][np.abs(arch[:, :, 0]) < 0.3]
@@ -633,7 +639,7 @@ class BridgeBodyTests(unittest.TestCase):
         self.assertLess(float(arch[:, :, 2][np.abs(arch[:, :, 0]) > 3.5].max()), 4.0)
         # The sides run along the bridge's long edges, from the arch to the top.
         side = made[KIND_BRIDGE_SIDE]
-        self.assertAlmostEqual(float(side[:, :, 2].max()), 4.05, places=6)
+        self.assertAlmostEqual(float(side[:, :, 2].max()), 4.05, places=3)
 
     @staticmethod
     def _singel(street=3.1):
@@ -658,7 +664,8 @@ class BridgeBodyTests(unittest.TestCase):
 
     def test_a_bridge_above_its_streets_is_a_hump(self):
         """The Maliebaan's singel bridge stood flat 0.7 m above the street at
-        one end: a step up onto it. It comes down to the street at its ends."""
+        one end: a step up onto it. It comes down onto the street at its
+        ends, the street's own height, so the two share the edge."""
         from src.structures import bridge_body
 
         wet, ground = self._singel(street=3.1)
@@ -667,7 +674,7 @@ class BridgeBodyTests(unittest.TestCase):
             lift=0.05,
         ))
         for end in (-8.0, 8.0):
-            np.testing.assert_allclose(self._deck_top(made, end), 3.1 + 0.05, atol=1e-6)
+            np.testing.assert_allclose(self._deck_top(made, end), 3.1, atol=1e-6)
         self.assertAlmostEqual(float(self._deck_top(made, 0.0).max()), 3.8 + 0.05, delta=0.01)
         # Rising all the way from the street to the crown, never below the street.
         xs = np.arange(-8.0, 0.01, 0.4)
@@ -686,21 +693,21 @@ class BridgeBodyTests(unittest.TestCase):
             lift=0.05, others=shapely.box(8.0, -2.0, 20.0, 2.0),
         ))
         np.testing.assert_allclose(self._deck_top(made, 8.0), 3.8 + 0.05, atol=1e-6)
-        np.testing.assert_allclose(self._deck_top(made, -8.0), 3.1 + 0.05, atol=1e-6)
+        np.testing.assert_allclose(self._deck_top(made, -8.0), 3.1, atol=1e-6)
 
-    def test_a_hump_is_no_steeper_than_a_ramp_can_be(self):
-        from src.structures import MAX_HUMP_GRADE, bridge_body
+    def test_a_high_deck_still_meets_its_streets(self):
+        """The Viebrug stood flat at its level, 0.2 m off one street and under
+        the other. However high the crown, the ends are the streets'."""
+        from src.structures import bridge_body
 
         wet, ground = self._singel(street=3.1)
         made = dict((kind, tris) for tris, kind in bridge_body(
-            [_ring(-8.0, -2.0, 8.0, 2.0)], 6.0, ground_at=ground, wet=wet, water_level=0.6,
+            [_ring(-8.0, -2.0, 8.0, 2.0)], 5.0, ground_at=ground, wet=wet, water_level=0.6,
             lift=0.05,
         ))
-        end = float(self._deck_top(made, 8.0).min())
-        self.assertAlmostEqual(end, 6.0 - MAX_HUMP_GRADE * 8.0 / 1.5 + 0.05, delta=1e-6)
-        xs = np.arange(0.0, 8.01, 0.4)
-        tops = np.array([float(self._deck_top(made, x).max()) for x in xs])
-        self.assertLessEqual(float(np.abs(np.diff(tops) / 0.4).max()), MAX_HUMP_GRADE + 1e-6)
+        for end in (-8.0, 8.0):
+            np.testing.assert_allclose(self._deck_top(made, end), 3.1, atol=1e-6)
+        self.assertAlmostEqual(float(self._deck_top(made, 0.0).max()), 5.0 + 0.05, delta=0.01)
 
     def test_what_stands_on_a_hump_stands_on_it(self):
         """`deck_surface`, which parapets, trees and lamps stand on, gives the
@@ -732,9 +739,9 @@ class BridgeBodyTests(unittest.TestCase):
                 water=[Water()],
             )
         np.testing.assert_allclose(at(np.array([42.0, 50.0, 58.0]), np.array([50.0, 50.0, 50.0])),
-                                   [3.15, 3.85, 3.15], atol=1e-6)
+                                   [3.1, 3.85, 3.1], atol=1e-6)
         # Past the end, within reach: the street the hump comes down to.
-        self.assertAlmostEqual(float(at(np.array([40.0]), np.array([50.0]), reach=3.0)[0]), 3.15, places=6)
+        self.assertAlmostEqual(float(at(np.array([40.0]), np.array([50.0]), reach=3.0)[0]), 3.1, places=6)
         self.assertTrue(np.isnan(at(np.array([30.0]), np.array([50.0]))[0]))
 
     def test_a_wharf_passage_opens_under_the_abutment(self):

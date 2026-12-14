@@ -2052,7 +2052,7 @@ caught the railings, the gantries, the trees leaning over it and whatever was
 driving across when it was flown, all of it above the deck.
 
 **A canal bridge is a hump.** A deck over water that stands higher than the
-street beyond an end comes down to that street (`structures.deck_profile`):
+street beyond an end comes down to that street (`decks.deck_profile`):
 its crown at the deck's height over the middle of the water, each side easing
 down to the street at its end, never steeper than 15%. The singel bridge at
 the Maliebaan stood flat 0.7 m and 0.9 m above the streets at its two ends,

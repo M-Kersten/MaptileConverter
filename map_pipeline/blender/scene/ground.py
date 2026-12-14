@@ -286,8 +286,14 @@ def build_layered(scene: dict, work_dir: Path, aerial_material) -> dict:
     material_names = [str(n) for n in data["material_names"]]
     bbox_local = scene["aerial"]["bbox_local"]
     prefix = str(cfg.get("prefix") or "Area")
+    # The roads and walkways on the bridge decks are faces of the same layers,
+    # over the sheet (`src/deck_storey.py`): the summary reads them apart.
+    on_deck = (
+        data["face_deck"].astype(np.int64) >= 0 if "face_deck" in data.files
+        else np.zeros(len(sizes), dtype=bool)
+    )
     _GROUND.clear()
-    _GROUND.update(vertices=vertices, loops=loops, starts=starts, sizes=sizes)
+    _GROUND.update(vertices=vertices, loops=loops, starts=starts, sizes=sizes, deck=on_deck)
 
     paving = scene.get("_paving") or {}
     materials = {

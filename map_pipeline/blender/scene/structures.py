@@ -498,14 +498,6 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
     names = scene.get("structures", {}).get("kind_names", {})
-    entry = scene.get("structures", {})
-    # A bridge's deck in the street's own paving.
-    deck_material, deck_tile = None, 2.0
-    paving = (scene.get("_paving") or {}).get(entry.get("deck_paving") or "")
-    if paving:
-        deck_material = bpy.data.materials.get(entry["deck_paving"])
-        deck_tile = float(paving.get("tile_m", 2.0))
-
     local = triangles.copy()
     local[:, :, 0] -= origin_x
     local[:, :, 1] -= origin_y
@@ -535,8 +527,6 @@ def build_structures(scene: dict, work_dir: Path, material, brick=None):
         own, tile = material, set_tile(scene, "M_structure")
         if label in ("bridge_side", "arch") and brick is not None:
             own, tile = brick, set_tile(scene, "M_bridge_brick")
-        elif label == "deck" and deck_material is not None:
-            own, tile = deck_material, deck_tile
         elif label == "railing":
             # A railing is painted steel, not the concrete of the deck it is on.
             own = table_material(RAILING_MATERIAL)

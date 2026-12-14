@@ -13,6 +13,7 @@ import logging
 from pathlib import Path
 
 from ..barriers import build_barriers
+from ..deck_storey import build_storeys
 from ..elevation import ensure_dsm, raster_sampler
 from ..atlases import (
     generate_fence_texture,
@@ -52,9 +53,11 @@ def decks(run) -> None:
     """The bridge decks as the bridges stage will build them, for the things
     that stand on one, and for the bridges themselves, built at the heights
     planned here. Run between the ground and the trees, with the surface
-    model's sampler on the run; sets `deck_plan` and `deck_at`."""
+    model's sampler on the run; sets `deck_plan` and `deck_at`. The roads and
+    walkways on the decks go into the layered ground (`deck_storey`), which
+    is changed to meet them and saved again."""
     config, terrain, surfaces, buildings = run.config, run.terrain, run.surfaces, run.buildings
-    surface_at = run.surface_at
+    surface_at, ground_layers = run.surface_at, run.ground_layers
     if run.want.structures and config.structures.get("bridges", True):
         try:
             deck_plan = plan_decks(
@@ -74,6 +77,10 @@ def decks(run) -> None:
         except Exception as exc:  # noqa: BLE001 - what stands on a deck stays on the ground
             LOG.warning("could not plan the bridge decks (%s); they are read again "
                         "when the bridges are built", exc)
+            return
+        if ground_layers is not None:
+            build_storeys(deck_plan, surfaces.areas, ground_layers)
+            ground_layers.save(run.work_dir)
 
 
 def tree_free_railway(config, work_dir: Path) -> list:  # noqa: ARG001 - the trees stage's call
@@ -179,23 +186,6 @@ def walls_and_fences(run) -> None:
     run.barriers = barriers
 
 
-def _deck_paving(surfaces) -> str | None:
-    """What the streets on the bridges are paved with: the BGT's road parts
-    above the ground, by the area of each material."""
-    import numpy as np
-
-    areas = [a for a in getattr(surfaces, "areas", None) or () if a.level >= 1]
-    if not areas:
-        return None
-    total: dict[str, float] = {}
-    for area in areas:
-        ring = np.asarray(area.rings[0], dtype=np.float64)
-        x, y = ring[:, 0], ring[:, 1]
-        size = 0.5 * abs(float((x * np.roll(y, -1) - y * np.roll(x, -1)).sum()))
-        total[area.material] = total.get(area.material, 0.0) + size
-    return max(total, key=total.get) if total else None
-
-
 def bridges_and_tunnels(run) -> None:
     """The bridges and tunnels stage. Sets `structures`."""
     config, work_dir, out_dir, terrain = run.config, run.work_dir, run.out_dir, run.terrain
@@ -241,7 +231,6 @@ def bridges_and_tunnels(run) -> None:
         table_set(run, "M_structure")
         if structures.counts.get("bridge_bodies"):
             table_set(run, "M_bridge_brick")
-        run.deck_paving = _deck_paving(surfaces)
     if structures.bridges or structures.locks or structures.weirs:
         write_bridge_list(structures, config.geo, out_dir)
 

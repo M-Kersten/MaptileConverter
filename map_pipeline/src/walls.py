@@ -316,7 +316,7 @@ class WallSurvey:
 
     def deck_near(self, x, y):
         """The deck within `WING_REACH_M`; past its end, the street its hump
-        comes down to (`structures.deck_profile`). NaN off every deck."""
+        comes down to (`decks.deck_profile`). NaN off every deck."""
         try:
             return self.deck_at(x, y, reach=WING_REACH_M)
         except TypeError:  # a plain f(x, y), as in the tests
