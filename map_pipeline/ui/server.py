@@ -1770,7 +1770,7 @@ class Handler(BaseHTTPRequestHandler):
         if route in ("/", "/index.html"):
             self.serve_file(UI_DIR / "index.html", UI_DIR)
             return
-        if route in ("/icon.svg", "/logo-dark.svg", "/logo-light.svg", "/viewer.js"):
+        if route in ("/icon.svg", "/logo-dark.svg", "/logo-light.svg", "/contours.svg", "/viewer.js"):
             self.serve_file(UI_DIR / route.lstrip("/"), UI_DIR)
             return
 

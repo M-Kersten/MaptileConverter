@@ -61,14 +61,26 @@
     background: var(--bg-100); color: var(--text-primary);
     font: 16px/24px var(--font-text); font-variant-numeric: lining-nums;
   }
-  /* A quiet dot grid behind everything, fading out toward the edges. On a pseudo-element
-     so the mask fades only the dots, never the content. */
+  /* Quiet contour lines behind everything, fading out toward the edges. contours.svg
+     (made by tools/make_contours.py) is a mask: it gives the shape, background-color
+     the colour and strength. On a pseudo-element so the mask never touches content. */
   body::before {
     content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-    background-image: radial-gradient(rgba(255, 255, 255, .06) 1px, transparent 1.2px);
-    background-size: 22px 22px;
-    -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
-            mask-image: radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+    background-color: rgba(255, 255, 255, .055);
+    -webkit-mask: url(contours.svg) 0 0 / 800px 800px repeat,
+                  radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+    -webkit-mask-composite: source-in;
+            mask: url(contours.svg) 0 0 / 800px 800px repeat,
+                  radial-gradient(ellipse at 50% 30%, #000 30%, transparent 80%);
+            mask-composite: intersect;
+  }
+  /* The same lines, a little stronger, where a place has nothing to show yet:
+     an empty list, a model without a picture. */
+  .empty, .noimg { position: relative; isolation: isolate; overflow: hidden; }
+  .empty::before, .noimg::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    border-radius: inherit; background-color: rgba(255, 255, 255, .09);
+    -webkit-mask: url(contours.svg) 0 0 / 480px 480px repeat; mask: url(contours.svg) 0 0 / 480px 480px repeat;
   }
   [hidden] { display: none !important; }
   h1, h2, h3 { margin: 0; }
