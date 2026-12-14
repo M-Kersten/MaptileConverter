@@ -48,7 +48,7 @@ from .bgt import fetch_current, polygon_rings
 from .geo import BBox
 from .rails import clip_line_to_bbox, densify, offset_normals
 from .surfaces import clip_ring_to_bbox
-from .walls import PARAPET_M, WALL_CLASSES, WallSurvey, outline, summary
+from .walls import PARAPET_M, WALL_CLASSES, WallSurvey, is_post, outline, summary
 
 LOG = logging.getLogger(__name__)
 
@@ -1358,8 +1358,10 @@ def build_barriers(
             wall = plain is not None and plain.name == "wall"
             if not raised and wall and survey.is_wing(geometry):
                 # A wing wall: a parapet over the street the bridge comes
-                # down to, its foot down the bank to the ground under it.
-                raised, ground, base = True, survey.wing_top, terrain.surface
+                # down to, its foot down the bank to the ground under it;
+                # a post beside the bridge's end stands on the street.
+                small = is_post(shapely.geometry.shape(geometry))
+                raised, ground, base = True, survey.wing_top, None if small else terrain.surface
                 counts["wing_walls"] = counts.get("wing_walls", 0) + 1
             on_the_ground = wall and not raised
 

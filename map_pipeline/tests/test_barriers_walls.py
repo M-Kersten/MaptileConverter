@@ -105,6 +105,7 @@ class TestWallHeights(unittest.TestCase):
         )
         points = np.array([[0.0, 0.0], [10.0, 0.0]])
         style, ground, base = survey.stand(shapely.LineString(points), self._style(line=True))
+        self.assertEqual(style.name, "step_wall")
         self.assertAlmostEqual(style.height_m, 1.0, places=3)
         vertices, _, _ = _sweep_line(points, ground, style, base=base)
         self.assertAlmostEqual(float(vertices[:, 2].max()), 4.0, places=3)
@@ -295,30 +296,53 @@ class TestWallClasses(unittest.TestCase):
         self.assertAlmostEqual(float(vertices[:, 2].max()), 3.9, places=3)
         self.assertAlmostEqual(float(vertices[:, 2].min()), 0.5 - 0.15, places=3)
 
-    def test_a_post_at_a_step_stands_over_the_street(self):
-        """A post on the edge of a wharf's wall, the street 4 m over the
-        wharf: 0.6 m over the street, its foot down to the wharf on the side
-        that hangs over it. On the ground under it, it took the middle of the
-        step for its ground and stood 2 m over the street."""
-        from src.barriers import _extrude_rings
+    @staticmethod
+    def _at_a_wharf(on_top):
+        """A survey of a wharf's edge: the street at 5 m for y over 0, the
+        wharf at 1 m under it, `on_top` read over the wall across y = 0."""
         from src.walls import WallSurvey
 
         def bare(x, y):
             return np.where(np.abs(y) < 0.4, NAN, np.where(y > 0.0, 5.0, 1.0))
 
-        survey = WallSurvey(
+        return WallSurvey(
             Terrain(lambda x, y: np.where(y >= 0.0, 5.0, 1.0)),
-            surface_at=raster(lambda x, y: np.where(np.abs(y) < 0.4, 5.6, bare(x, y))),
+            surface_at=raster(lambda x, y: np.where(np.abs(y) < 0.4, on_top, bare(x, y))),
             survey_at=raster(bare),
         )
-        post = shapely.box(0.0, -0.3, 0.6, 0.3)
-        style, ground, base = survey.stand(post, self._style())
+
+    def test_a_wall_at_a_step_stands_over_its_higher_side(self):
+        """A wall along a wharf's edge, the street 4 m over the wharf: 0.6 m
+        over the street, its foot down to the wharf where it hangs over it.
+        On the ground under it, it took the middle of the step for its
+        ground and stood 2 m over the street."""
+        from src.barriers import _extrude_rings
+
+        survey = self._at_a_wharf(5.6)
+        wall = shapely.box(0.0, -0.3, 6.0, 0.3)
+        style, ground, base = survey.stand(wall, self._style())
         self.assertEqual(style.name, "step_wall")
         self.assertAlmostEqual(style.height_m, 0.6, places=3)
         self.assertAlmostEqual(survey.records[-1].model_top_nap, 5.6, places=3)
-        vertices, _, _ = _extrude_rings([np.asarray(post.exterior.coords)], ground, style, base=base)
+        vertices, _, _ = _extrude_rings([np.asarray(wall.exterior.coords)], ground, style, base=base)
         self.assertAlmostEqual(float(vertices[:, 2].max()), 5.6, places=3)
         self.assertAlmostEqual(float(vertices[:, 2].min()), 1.0 - 0.15, places=3)
+
+    def test_a_post_at_a_step_stands_on_the_street(self):
+        """A 0.6 m post on the same edge, the survey over it reading a crown
+        at 8.4 m: a post no taller than a railing's, on the street, not a
+        column from the wharf up."""
+        from src.barriers import _extrude_rings
+        from src.walls import WALL_CLASSES
+
+        survey = self._at_a_wharf(8.4)
+        post = shapely.box(0.0, -0.3, 0.6, 0.3)
+        style, ground, base = survey.stand(post, self._style())
+        self.assertEqual(style.name, "post")
+        self.assertAlmostEqual(style.height_m, WALL_CLASSES["post"].highest_m, places=3)
+        vertices, _, _ = _extrude_rings([np.asarray(post.exterior.coords)], ground, style, base=base)
+        self.assertAlmostEqual(float(vertices[:, 2].max()), 5.0 + 1.2, places=3)
+        self.assertAlmostEqual(float(vertices[:, 2].min()), 5.0 - 0.15, places=3)
 
     def test_a_wall_over_a_tunnel_stays_a_wall(self):
         """A road part below the ground with no fall beside the wall is a
