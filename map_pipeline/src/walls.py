@@ -167,8 +167,10 @@ RETAINING_DROP_M = 1.0
 # walls the survey sees on ground falling less, 96 in 100 have their top
 # within 0.3 m of it stood on the ground under them.
 STEP_M = 0.5
-# A side of a wall: the highest or the lowest ground this far round a point.
+# A side of a wall: the highest or the lowest ground this far round a point,
+# read for this many points at a time.
 SIDE_REACH_M = 1.5
+SIDE_CHUNK = 2000
 
 
 @dataclass
@@ -202,9 +204,10 @@ def side_ground(sampler, pick):
     each point and the ground round it to `SIDE_REACH_M`. The higher side of
     a wall is the street it holds up; the lower, the floor beside it.
 
-    All the points in one call: each call of the ground as drawn costs 20 ms
+    The points in few calls: each call of the ground as drawn costs 20 ms
     however few points it reads, and one call per offset made this half the
-    walls stage."""
+    walls stage. Not all in one, though: a wide wall is 14,000 points, and
+    25 readings round each ran a build out of memory."""
     angles = np.radians(np.arange(0.0, 360.0, 45.0))
     radii = np.arange(0.5, SIDE_REACH_M + 1e-9, 0.5)
     dx = np.concatenate([[0.0], np.outer(radii, np.cos(angles)).ravel()])
@@ -213,9 +216,12 @@ def side_ground(sampler, pick):
     def at(x, y):
         x = np.atleast_1d(np.asarray(x, dtype=np.float64))
         y = np.atleast_1d(np.asarray(y, dtype=np.float64))
-        z = sampler((x.reshape(-1, 1) + dx).ravel(), (y.reshape(-1, 1) + dy).ravel())
-        z = np.asarray(z, dtype=np.float64).reshape(x.size, len(dx))
-        return pick.reduce(z, axis=1).reshape(x.shape)
+        out = np.empty(x.size)
+        for i in range(0, x.size, SIDE_CHUNK):
+            cx, cy = x.ravel()[i:i + SIDE_CHUNK, None], y.ravel()[i:i + SIDE_CHUNK, None]
+            z = np.asarray(sampler((cx + dx).ravel(), (cy + dy).ravel()), dtype=np.float64)
+            out[i:i + SIDE_CHUNK] = pick.reduce(z.reshape(len(cx), len(dx)), axis=1)
+        return out.reshape(x.shape)
 
     return at
 
