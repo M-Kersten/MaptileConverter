@@ -234,7 +234,9 @@ class StreetObjectTests(unittest.TestCase):
         by_kind = {o.kind: o for o in kept}
         flat = by_kind[KIND_SHOP_SIGN]
         self.assertAlmostEqual(flat.y, 10.06, delta=0.05)  # on the wall's face
-        self.assertAlmostEqual(abs(np.cos(flat.spin)), 1.0, delta=1e-6)  # along it
+        # Along it, its local Y (-sin, cos) out to the street, north: the
+        # face its name goes on.
+        np.testing.assert_allclose((-np.sin(flat.spin), np.cos(flat.spin)), (0.0, 1.0), atol=1e-9)
         hanging = by_kind[KIND_HANGING_SIGN]
         self.assertAlmostEqual(hanging.x, 10.7, delta=0.05)  # out on its bracket
         self.assertIn(KIND_WALL_LAMP, by_kind)

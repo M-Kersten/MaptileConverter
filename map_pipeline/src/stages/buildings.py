@@ -219,15 +219,18 @@ def facade_textures(run) -> None:
     """The facade textures stage: every wall cut along its openings on its
     table material, each opening set back by its reveal and closed by its
     glass, the parts standing on them (frames, sills, door leaves, shop
-    fronts, gutters, roof trims, plinths), every pitched roof on its tiles,
-    their texture sets, and the files Blender reads. Sets `facades`,
-    `wall_plan`, `walls` and `parts`."""
+    fronts, gutters, roof trims, plinths), the shops' names on their sign
+    boards and signs, every pitched roof on its tiles, their texture sets,
+    and the files Blender reads. Sets `facades`, `wall_plan`, `walls` and
+    `parts`, and the furniture's `name_uv`."""
     from ..buildings import save_buildings
     from ..doors import road_index
     from ..facades.parts import build_parts
     from ..facades.roofs import plan_roofs
     from ..facades.sets import write_sets
     from ..facades.walls import cut_walls, plan_walls
+    from ..furniture import save_furniture
+    from ..shop_names import NAMES_FILE, name_shops
 
     config, work_dir, buildings = run.config, run.work_dir, run.buildings
     origin = (float(config.geo.origin_x), float(config.geo.origin_y))
@@ -243,6 +246,9 @@ def facade_textures(run) -> None:
     walls = cut_walls(buildings, plan, origin=origin)
     parts = build_parts(buildings, plan, walls, faces, origin=origin,
                         ground_at=terrain.sample if terrain is not None else None)
+    furniture = getattr(run, "furniture", None)
+    names = name_shops(run.street_osm, buildings, walls, parts, furniture, work_dir)
+    parts = names.parts
     run.wall_plan, run.walls, run.parts, run.wall_faces = plan, walls, parts, faces
     roof_rows, roof_material, roof_uv, roof_stats = plan_roofs(
         buildings, run.roof_colours, origin=origin)
@@ -251,14 +257,21 @@ def facade_textures(run) -> None:
         size_px=int(config.facade.get("texture_px", 512)),
         photo=bool(config.facade.get("photo_textures", True)),
     )
+    if names.material is not None:
+        # The names' sheet is the map of their material's plain row.
+        entries[walls.materials.index(names.material)]["colour"] = NAMES_FILE
     save_buildings(
         buildings, work_dir / "buildings.npz", walls=walls, parts=parts,
         roofs=(roof_material, roof_uv), photo_textures=textures,
     )
+    if names.stats["signs_named"]:
+        furniture.name_uv = names.sign_uv
+        save_furniture(furniture, work_dir / "furniture.npz")
     n_walls = len(walls.materials)
     run.facades = {
         "walls": entries[:n_walls],
         "roofs": entries[n_walls:],
+        "names": names.material.name if names.material is not None else None,
         "stats": {
             "walls": dict(plan.counts),
             "wall_m2": {k: round(v, 1) for k, v in sorted(walls.area_m2.items())},
@@ -266,6 +279,7 @@ def facade_textures(run) -> None:
             **opening_stats(plan, walls, buildings, faces),
             "part_triangles": parts.counts,
             "roofs": roof_stats,
+            "shop_names": names.stats,
         },
     }
     LOG.info(
@@ -388,6 +402,9 @@ def scene(run) -> dict:
         },
         # Windmill sails, wind turbines and solar panels, as triangles.
         "landmarks": {"file": landmark_file.name} if landmark_file is not None else {},
+        # The material the shops' names wear, one of the walls', which the
+        # shop signs' named faces wear too (`src/shop_names.py`).
+        "shop_names": {"material": facades["names"]} if facades.get("names") else {},
     }
 
 
@@ -446,6 +463,11 @@ def metadata(run) -> dict:
                 "(Goot_Zink), roof trims (Daktrim) and plinths (Plint), tinted to the "
                 "layout's colours, UV in metres"
             ),
+            "shop names": (
+                "M_shop_names: the names OpenStreetMap gives the shops, each drawn once "
+                "on shop_names.png; on a sign board a quad 5 mm in front of it, on a "
+                "shop sign its face, UV into the name's cell"
+            ),
         },
         "landmarks": dict(getattr(buildings, "landmark_stats", {}) or {}),
         "building_function": usage.stats(),
@@ -467,8 +489,10 @@ def credits(run) -> set[str]:
     stats = getattr(run.buildings, "landmark_stats", {}) or {}
     landmarks = run.landmarks
     used = set()
-    # The buildings' kinds and ground floors read OpenStreetMap too.
-    if stats.get("from_osm") or stats.get("ground_floors"):
+    # The buildings' kinds and ground floors read OpenStreetMap too, and the
+    # shops' names are its.
+    named = (getattr(run, "facades", None) or {}).get("names")
+    if stats.get("from_osm") or stats.get("ground_floors") or named:
         used.add("osm")
     if stats.get("typed"):
         used.add("top10nl")
