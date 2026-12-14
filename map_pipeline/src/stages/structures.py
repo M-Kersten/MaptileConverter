@@ -384,8 +384,8 @@ def railways(run) -> None:
             fetch_kwargs=_rail_fetch(config),
             osm=station_osm if config.rails.get("osm", True) else None,
         )
-    # Track on a viaduct lies on the deck as it is built, and the run it is
-    # part of carries on from it.
+    # Track on a viaduct is planned with the deck as it is built, and the run
+    # it is part of carries on from it.
     on_deck = (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
     if on_deck is not None and run.track_profiles is not None:
         counts = run.track_profiles.counts
@@ -393,7 +393,7 @@ def railways(run) -> None:
         run.track_profiles.counts = {**counts, **run.track_profiles.counts}
     rails = draw_rails(
         rails, rails_cfg=config.rails, terrain=terrain, profiles=run.track_profiles,
-        tunnel_floor=tunnel_floor, deck_at=on_deck,
+        tunnel_floor=tunnel_floor,
     )
     if len(rails.ballast_tris) or len(rails.rail_tris):
         save_rails(rails, work_dir / "rails.npz")
