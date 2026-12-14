@@ -361,10 +361,14 @@ def paving_textures(run) -> None:
         from ..layered import MATERIAL_NAMES
         from ..paving import aerial_colours, build_paving_textures, scene_entry, target_colours
 
+        # And the decks' streets: on the ground's layers, and on the decks'
+        # tops (`decks.deck_paving`).
         storey = getattr(ground_layers.storey, "material", ())
+        decks = getattr(run.structures, "tri_paving", None)
+        decks = () if decks is None else decks
         used = [
             MATERIAL_NAMES[m]
-            for m in sorted({int(v) for v in [*ground_layers.face_material, *storey] if v >= 0})
+            for m in sorted({int(v) for v in [*ground_layers.face_material, *storey, *decks] if v >= 0})
         ]
         targets = target_colours(
             used,
