@@ -144,10 +144,6 @@ UNDER_NEAR_M = 15.0
 UNDER_REACH_M = 40.0
 UNDER_EASE_PASSES = 60
 # What the BGT lays at ground level, under a deck and beside it.
-# A road below ground with no tunnel part over it, of at least this much, is
-# a ramp into a car park (`_plan_tunnels`); unless it is one of these.
-MIN_RAMP_M2 = 4.0
-NOT_DRIVEN = ("spoor", "fiets", "voet", "ruiter", "berm", "trap")
 GROUND_COLLECTIONS = (
     "wegdeel", "ondersteunendwegdeel", "onbegroeidterreindeel", "begroeidterreindeel",
 )
@@ -1611,7 +1607,7 @@ def build_structures(
     before this one stood their parapets and trees on it. None plans the
     decks here, the same way, with `buildings` for the roofs over them.
 
-    `tunnels`, a TunnelPlan from `plan_area_tunnels`, is used as it is rather
+    `tunnels`, a TunnelPlan (`tunnel_ground.plan_area_tunnels`), is used as it is rather
     than planned again: the layered ground is built round the mouths, so it
     needs them first.
 
@@ -1655,10 +1651,10 @@ def build_structures(
         # Planned already, before the ground was built round their mouths.
         result.tunnels = tunnels
     elif want_tunnels and terrain is not None:
+        from .tunnel_ground import plan_area_tunnels
+
         # With no tunnel part there may still be a ramp into a car park.
-        result.tunnels = _plan_tunnels(
-            bbox, tunnel_polygons, terrain, structures_cfg, fetch_kwargs, water=water,
-        )
+        result.tunnels = plan_area_tunnels(bbox, structures_cfg, terrain, water=water)
 
     if (not result.parts and not waterworks and not len(result.tunnels)) or terrain is None:
         if not result.parts and not len(result.tunnels):
@@ -1714,34 +1710,6 @@ def _tunnel_parts(bbox: BBox, fetch_kwargs: dict):
     return parts, polygons, stats
 
 
-def plan_area_tunnels(bbox: BBox, structures_cfg: dict, terrain, water=None):
-    """Every tunnel in the area, its mouths and its floor, ahead of the rest
-    of the structures (`build_structures`, `tunnels`).
-
-    The layered ground is cut away behind each mouth as it is built, so the
-    mouths have to be known first. All this reads is the survey, the water
-    and the BGT, which are all in by then; the ground as built does not come
-    into it (`TerrainResult.sample` is the survey's grid).
-    """
-    from .tunnels import TunnelPlan
-
-    if terrain is None or not bool(structures_cfg.get("tunnels", True)):
-        return TunnelPlan()
-    fetch_kwargs = _fetch_kwargs(structures_cfg)
-    _, polygons, _ = _tunnel_parts(bbox, fetch_kwargs)
-    # With no tunnel part at all there may still be a ramp into a car park.
-    return _plan_tunnels(bbox, polygons, terrain, structures_cfg, fetch_kwargs, water=water)
-
-
-def lift_area_tunnels(terrain, plan, water=None) -> dict:
-    """The terrain grid over each tunnel up to what stands on it, before the
-    ground is built (`tunnels.lift_over_tunnels`); in place."""
-    from .tunnels import lift_over_tunnels
-
-    wet, _ = _wet(water)
-    return lift_over_tunnels(terrain, plan, survey=_survey_of(terrain), wet=wet)
-
-
 def _wet(water):
     """The water as one shapely geometry, and `f(point)` for its level there."""
     import shapely
@@ -1778,95 +1746,6 @@ def _survey_of(terrain):
     from .elevation import raster_sampler
 
     return raster_sampler(Path(path))
-
-
-def _plan_tunnels(bbox: BBox, polygons, terrain, structures_cfg: dict, fetch_kwargs: dict,
-                  water=None):
-    """Each tunnel's mouths and floor (`tunnels.plan_tunnels`).
-
-    What runs through a tunnel decides how high and how steep it is, and
-    what lies in front of a mouth is a road, a path or a track: both come
-    from the BGT parts the surface stage has already read, from the cache.
-    A road below ground that no tunnel part covers is a ramp into a car park
-    (`structures.car_park_ramps`): a tunnel of its own, where it has a mouth.
-    """
-    import shapely
-
-    from .rails import PROFILES, RAIL_FUNCTIONS
-    from .tunnels import WATER_DEPTH_M, plan_tunnels, track_beds
-
-    below, at_ground, tracks, on_ballast, ramps = [], [], [], [], []
-    want_ramps = bool(structures_cfg.get("car_park_ramps", True))
-    for collection in ("wegdeel", "ondersteunendwegdeel"):
-        try:
-            features, _ = fetch_current(collection, bbox, class_field="functie", **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - a tunnel without them is a road tunnel
-            LOG.warning("could not read BGT %s for the tunnels: %s", collection, exc)
-            continue
-        for feature in features:
-            properties = feature.get("properties") or {}
-            try:
-                level = int(properties.get("relatieve_hoogteligging") or 0)
-            except (TypeError, ValueError):
-                level = 0
-            try:
-                geometry = shapely.make_valid(shapely.geometry.shape(feature.get("geometry")))
-            except Exception:  # noqa: BLE001 - one bad outline is not fatal
-                continue
-            if geometry.is_empty:
-                continue
-            if level < 0:
-                function = str(properties.get("functie") or "")
-                below.append((geometry, function))
-                # Driven on: not a track, a cycle or foot path, nor a verge.
-                if (want_ramps and collection == "wegdeel" and geometry.area >= MIN_RAMP_M2
-                        and not any(w in function.lower() for w in NOT_DRIVEN)):
-                    ramps.append(geometry)
-            elif level == 0 and collection == "wegdeel":
-                at_ground.append(geometry)
-    try:
-        features, _ = fetch_current("spoor", bbox, class_field="functie", **fetch_kwargs)
-    except Exception as exc:  # noqa: BLE001
-        LOG.warning("could not read BGT spoor for the tunnels: %s", exc)
-        features = []
-    for feature in features:
-        properties = feature.get("properties") or {}
-        try:
-            level = int(properties.get("relatieve_hoogteligging") or 0)
-        except (TypeError, ValueError):
-            level = 0
-        geometry = feature.get("geometry") or {}
-        if geometry.get("type") != "LineString":
-            continue
-        line = shapely.LineString(np.asarray(geometry.get("coordinates"), dtype=np.float64)[:, :2])
-        function = str(properties.get("functie") or "")
-        if level < 0:
-            tracks.append((line, function))
-        elif level == 0:
-            # A track bed in front of a mouth is as good as a road.
-            at_ground.append(line.buffer(1.5))
-            # And one over a tunnel is on a deck, which the tunnel is under.
-            kind = RAIL_FUNCTIONS.get(function.strip().lower())
-            if kind is not None and PROFILES[kind].ballast_half_width > 0.0:
-                on_ballast.append((line, PROFILES[kind].ballast_half_width))
-    if on_ballast and polygons:
-        outline = shapely.union_all(np.array(list(polygons), dtype=object))
-        on_ballast = [(line, half) for line, half in on_ballast if shapely.dwithin(outline, line, half)]
-    survey = _survey_of(terrain)
-
-    return plan_tunnels(
-        polygons,
-        ground=terrain.sample,
-        survey=survey,
-        area=shapely.box(*bbox.as_list()),
-        water=water or (),
-        roads=below,
-        tracks=tracks,
-        surface_roads=at_ground,
-        water_depth_m=float(structures_cfg.get("tunnel_water_depth_m", WATER_DEPTH_M)),
-        beds=track_beds(on_ballast, survey),
-        ramps=ramps,
-    )
 
 
 def _railing_cover(bbox: BBox, water, fetch_kwargs: dict):
@@ -2364,7 +2243,6 @@ __all__ = [
     "StructurePart",
     "StructureSet",
     "build_structures",
-    "plan_area_tunnels",
     "deck_height",
     "deck_surface",
     "extrude_ring",

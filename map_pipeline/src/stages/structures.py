@@ -8,6 +8,7 @@ pipeline writes.
 
 from __future__ import annotations
 
+import functools
 import logging
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from ..furniture import save_furniture
 from ..platforms import (
     StationPlan,
     build_platforms,
+    fetch_outlines as platform_outlines,
     no_trees as railway_without_trees,
     plan_stations,
     save_platforms,
@@ -30,9 +32,20 @@ from ..platforms import (
 )
 from ..rails import build_rails, draw_rails, save_rails
 from ..structures import build_structures, plan_decks, save_structures, write_bridge_list
+from ..track_profile import lay_rail_beds, plan_profiles, rail_areas
 from ..waterworks import fetch_waterworks
 
 LOG = logging.getLogger(__name__)
+
+
+def _rail_fetch(config) -> dict:
+    """How the railway's BGT collections are read: the rails' settings."""
+    return {
+        "page_limit": int(config.rails.get("page_limit", 1000)),
+        "timeout": float(config.rails.get("timeout_s", 180)),
+        "max_retries": int(config.rails.get("max_retries", 4)),
+        "max_pages": int(config.rails.get("max_pages", 200)),
+    }
 
 
 def decks(run) -> None:
@@ -63,7 +76,7 @@ def decks(run) -> None:
                         "when the bridges are built", exc)
 
 
-def tree_free_railway(config, work_dir: Path) -> list:
+def tree_free_railway(config, work_dir: Path) -> list:  # noqa: ARG001 - the trees stage's call
     """Where the tree detector keeps off the railway (`platforms.no_trees`).
 
     Read ten stages before the railway is built, and whether or not it is:
@@ -73,17 +86,8 @@ def tree_free_railway(config, work_dir: Path) -> list:
     they were.
     """
     try:
-        tracks = build_rails(config.bbox, work_dir, rails_cfg=config.rails, terrain=None)
-        return railway_without_trees(
-            config.bbox,
-            tracks,
-            fetch_kwargs={
-                "page_limit": int(config.rails.get("page_limit", 1000)),
-                "timeout": float(config.rails.get("timeout_s", 180)),
-                "max_retries": int(config.rails.get("max_retries", 4)),
-                "max_pages": int(config.rails.get("max_pages", 200)),
-            },
-        )
+        tracks = build_rails(config.bbox, rails_cfg=config.rails)
+        return railway_without_trees(config.bbox, tracks, fetch_kwargs=_rail_fetch(config))
     except Exception as exc:  # noqa: BLE001 - the trees do not stand or fall by it
         LOG.warning(
             "the railway could not be read for the trees (%s); a canopy peak on a "
@@ -302,24 +306,71 @@ def concrete_texture(run) -> Path:
     return table_set(run, "M_structure")
 
 
+def rail_beds(run):
+    """The tracks' beds, ahead of the tunnels and the ground (`track_profile`):
+    one smooth profile along every run of track at or above ground, read off
+    the survey, and the railway's own ground laid to it.
+
+    Run by the ground stage, before the tunnels under the tracks are planned
+    and the ground is built. Sets `rails`, fetched and not yet drawn (the
+    railways stage draws them), and `track_profiles`. Returns the terrain
+    grid's nodes it laid, or None.
+    """
+    config, work_dir, terrain, surfaces = run.config, run.work_dir, run.terrain, run.surfaces
+    try:
+        rails = build_rails(config.bbox, rails_cfg=config.rails)
+        outlines, _ = platform_outlines(config.bbox, _rail_fetch(config))
+    except Exception as exc:  # noqa: BLE001 - the railways stage reads them again
+        LOG.warning("the railway could not be read for its beds (%s); the ground "
+                    "is built as surveyed", exc)
+        return None
+    run.rails = rails
+    if not rails.lines:
+        return None
+    dtm = work_dir / "ahn_dtm.tif"
+    dsm = run.level_dsm or ensure_dsm(
+        terrain.bbox,
+        work_dir,
+        wcs_url=str(config.terrain["wcs_url"]),
+        resolution_m=float(config.terrain["resolution_m"]),
+        timeout=float(config.terrain["timeout_s"]),
+        max_retries=int(config.terrain["max_retries"]),
+    )
+    # Planned again by the railways stage, with the decks.
+    run.plan_tracks = functools.partial(
+        plan_profiles,
+        rails.lines,
+        dtm=raster_sampler(dtm) if dtm.is_file() else None,
+        dsm=raster_sampler(dsm) if dsm else None,
+        fallback=terrain.sample,
+        platforms=outlines,
+    )
+    profiles = run.plan_tracks()
+    laid_stats, laid = lay_rail_beds(terrain, profiles, rail_areas(surfaces.areas))
+    profiles.counts.update({f"ground_{key}": value for key, value in laid_stats.items()})
+    LOG.info(
+        "ground on the tracks' beds: %d grid nodes laid, %d raised (at most %.2f m), "
+        "%d lowered (at most %.2f m)",
+        laid_stats["nodes_laid"], laid_stats["nodes_raised"], laid_stats["largest_raise_m"],
+        laid_stats["nodes_lowered"], laid_stats["largest_drop_m"],
+    )
+    run.track_profiles = profiles
+    return laid
+
+
 def railways(run) -> None:
-    """The railways stage. Sets `rails`, and for the platforms stage the
-    stations planned along them."""
+    """The railways stage: the tracks drawn on their beds (`rail_beds`), the
+    decks as built and the tunnels' floors. Sets `rails`, and for the
+    platforms stage the stations planned along them."""
     config, work_dir, terrain, structures = run.config, run.work_dir, run.terrain, run.structures
     want_platforms, osm, deck_at = run.want.platforms, run.osm, run.deck_at
     station = StationPlan()
-    station_ground = None
     # Track below ground runs on its tunnel's floor.
     tunnel_floor = structures.tunnels.floor_at if len(structures.tunnels) else None
-    rails = build_rails(
-        config.bbox, work_dir, rails_cfg=config.rails, terrain=None,
-        tunnel_floor=tunnel_floor,
+    rails = run.rails if run.track_profiles is not None else build_rails(
+        config.bbox, rails_cfg=config.rails,
     )
     if want_platforms and rails.lines:
-        # Beside a platform the track is laid on the survey along its
-        # own centreline, not on the ground as drawn: on the layered
-        # ground's squares the platform's bump spills into the bed.
-        # So the platforms are found before the track is drawn.
         survey_dtm = work_dir / "ahn_dtm.tif"
         # OpenStreetMap numbers the platforms and says where trains
         # stop: the street details' download where there was one.
@@ -341,48 +392,41 @@ def railways(run) -> None:
             config.bbox,
             rails,
             raster_sampler(survey_dtm) if survey_dtm.is_file() else None,
-            fetch_kwargs={
-                "page_limit": int(config.rails.get("page_limit", 1000)),
-                "timeout": float(config.rails.get("timeout_s", 180)),
-                "max_retries": int(config.rails.get("max_retries", 4)),
-                "max_pages": int(config.rails.get("max_pages", 200)),
-            },
+            fetch_kwargs=_rail_fetch(config),
             osm=station_osm if config.rails.get("osm", True) else None,
         )
-        if len(station) and len(station.survey_z):
-            station_ground = station.ground_at(terrain.surface)
+    # Track on a viaduct lies on the deck as it is built, and the run it is
+    # part of carries on from it.
+    on_deck = (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
+    if on_deck is not None and run.track_profiles is not None:
+        counts = run.track_profiles.counts
+        run.track_profiles = run.plan_tracks(deck_at=on_deck)
+        run.track_profiles.counts = {**counts, **run.track_profiles.counts}
     rails = draw_rails(
-        rails, work_dir, rails_cfg=config.rails, terrain=terrain,
-        tunnel_floor=tunnel_floor, ground_at=station_ground,
-        # Track on a viaduct lies on the deck as it is built.
-        deck_at=(
-            (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
-        ),
+        rails, rails_cfg=config.rails, terrain=terrain, profiles=run.track_profiles,
+        tunnel_floor=tunnel_floor, deck_at=on_deck,
     )
     if len(rails.ballast_tris) or len(rails.rail_tris):
         save_rails(rails, work_dir / "rails.npz")
         run.rail_texture = generate_rail_texture(work_dir)
-    run.rails, run.station, run.station_ground = rails, station, station_ground
+    run.rails, run.station = rails, station
 
 
 def station_platforms(run) -> None:
     """The station platforms stage. Sets `platforms`; sets the furniture
     on them on their top, and saves the ground again."""
     config, out_dir, work_dir, terrain = run.config, run.out_dir, run.work_dir, run.terrain
-    station, station_ground, rails = run.station, run.station_ground, run.rails
+    station, rails = run.station, run.rails
     structures, furniture, ground_layers = run.structures, run.furniture, run.ground_layers
     # Built up to the rail beside them, not read off the survey: a
     # platform built after the AHN was flown is not in it. After the
     # rails, whose rail tops they stand on; and the ground gives way
-    # where the survey's old bump would show, and under the ballast the
-    # station profile moved, so it is saved again.
+    # where the survey's old bump would show, so it is saved again.
     platforms = build_platforms(
         station,
         rails,
         terrain,
-        ground_at=station_ground,
         above_rail_m=float(config.rails.get("platform_above_rail_m", 0.76)),
-        rail_step_m=float(config.rails.get("step_m", 4.0)),
         # The ground under the ballast stops at a tunnel's ceiling.
         tunnels=structures.tunnels if len(structures.tunnels) else None,
     )
@@ -407,6 +451,7 @@ __all__ = [
     "bridges_and_tunnels",
     "concrete_texture",
     "decks",
+    "rail_beds",
     "railways",
     "station_platforms",
     "table_set",

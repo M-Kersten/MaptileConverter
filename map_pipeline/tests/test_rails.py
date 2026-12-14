@@ -145,12 +145,12 @@ class TestRailways(unittest.TestCase):
         flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
 
         train = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
-        build_track_geometry(train, flat)
+        build_track_geometry(train, street=flat)
         self.assertGreater(len(train.ballast_tris), 0)
         self.assertGreater(len(train.rail_tris), 0)
 
         tram = RailSet(lines=[RailLine(line, KIND_TRAM, 0)])
-        build_track_geometry(tram, flat)
+        build_track_geometry(tram, street=flat)
         self.assertEqual(len(tram.ballast_tris), 0)
         self.assertGreater(len(tram.rail_tris), 0)
 
@@ -163,7 +163,7 @@ class TestRailways(unittest.TestCase):
         line = np.array([[0.0, 0.0], [40.0, 0.0]])
         flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
         rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
-        build_track_geometry(rails, flat)
+        build_track_geometry(rails, street=flat)
 
         ys = rails.rail_tris.reshape(-1, 3)[:, 1]
         gauge = PROFILES[KIND_TRAIN].gauge
@@ -179,7 +179,7 @@ class TestRailways(unittest.TestCase):
         line = np.array([[0.0, 0.0], [40.0, 0.0]])
         flat = lambda x, y: np.full_like(np.asarray(x, dtype=float), 5.0)  # noqa: E731
         rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
-        build_track_geometry(rails, flat)
+        build_track_geometry(rails, street=flat)
 
         self.assertGreater(
             rails.rail_tris[:, :, 2].min(), rails.ballast_tris[:, :, 2].max()
@@ -191,7 +191,7 @@ class TestRailways(unittest.TestCase):
         line = np.array([[0.0, 0.0], [100.0, 0.0]])
         ramp = lambda x, y: 0.05 * np.asarray(x, dtype=float)  # noqa: E731
         rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
-        build_track_geometry(rails, ramp, step_m=4.0)
+        build_track_geometry(rails, street=ramp, step_m=4.0)
 
         z = rails.ballast_tris[:, :, 2]
         self.assertGreater(z.max() - z.min(), 4.0)
@@ -202,12 +202,40 @@ class TestRailways(unittest.TestCase):
         line = np.array([[0.0, 0.0], [40.0, 0.0]])
         flat = lambda x, y: np.zeros_like(np.asarray(x, dtype=float))  # noqa: E731
         rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
-        build_track_geometry(rails, flat)
+        build_track_geometry(rails, street=flat)
 
         # V is distance along the track, so it reaches the track's length.
         self.assertAlmostEqual(rails.ballast_uv[:, 1].max(), 40.0, places=6)
         self.assertAlmostEqual(rails.ballast_uv[:, 0].min(), 0.0, places=6)
         self.assertAlmostEqual(rails.ballast_uv[:, 0].max(), 1.0, places=6)
+
+    def test_the_grade_check_holds_the_track_to_its_survey(self):
+        """Drawn on the ground as the grid had it, a track climbed out of a
+        basin 3 m in 12 m; on its profile it does not, and a ramp the survey
+        climbs as well is steep by right."""
+        from src.checks import CheckReport
+        from src.checks.rails import check_rails
+        from src.rails import KIND_TRAIN, RailLine, RailSet, build_track_geometry
+        from src.track_profile import plan_profiles
+
+        line = np.array([[0.0, 0.0], [200.0, 0.0]])
+
+        def verdict(street=None, dtm=None):
+            rails = RailSet(lines=[RailLine(line, KIND_TRAIN, 0)])
+            profiles = plan_profiles(rails.lines, dtm=dtm) if dtm is not None else None
+            build_track_geometry(rails, profiles, street=street)
+            report = CheckReport()
+            check_rails(report, rails, None)
+            return {c.name: c for c in report.checks}["rails_climb_no_steeper_than_the_survey"]
+
+        def basin(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where((x > 80.0) & (x < 120.0), 1.0, 4.0)
+
+        self.assertFalse(verdict(street=basin).passed)
+        self.assertTrue(verdict(dtm=lambda x, y: np.full(np.shape(x), 4.0)).passed)
+        ramp = lambda x, y: 0.02 * np.asarray(x, dtype=float)  # noqa: E731
+        self.assertTrue(verdict(dtm=ramp).passed)
 
     def test_only_rail_functions_are_kept(self):
         from src.rails import RAIL_FUNCTIONS

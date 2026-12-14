@@ -7,6 +7,10 @@ import numpy as np
 from tests.helpers import _rect_ring
 
 
+def _x(values):
+    return np.asarray(values, dtype=float)
+
+
 class TestTunnels(unittest.TestCase):
     """A tunnel's mouths are measured; between them its floor is drawn.
 
@@ -340,7 +344,8 @@ class TestTunnels(unittest.TestCase):
 
         from src.elevation import TerrainResult
         from src.geo import BBox
-        from src.tunnels import MIN_ROOF_M, lift_over_tunnels
+        from src.tunnel_ground import lift_over_tunnels
+        from src.tunnels import MIN_ROOF_M
 
         plan = self._plan()
         tunnel = plan.tunnels[0]
@@ -387,12 +392,11 @@ class TestTunnels(unittest.TestCase):
         """Under Utrecht Centraal the passages were planned under the highest
         ground around them, which at a station is the platforms, a metre over
         the track: the ceiling came out level with the ballast. A track over
-        a tunnel is read along its own centreline, bridged over the gap the
-        deck leaves in the survey, and the ceiling stays a deck under it. The
-        measured mouths still hold."""
+        a tunnel lies on its bed as its profile has it (`track_profile`), and
+        the ceiling stays a deck under it. The measured mouths still hold."""
         import shapely
 
-        from src.tunnels import RAIL_DECK_M, plan_tunnels, track_beds
+        from src.tunnels import RAIL_DECK_M, TrackBed, plan_tunnels
 
         bed_top = 2.0  # the street round it, the platforms, at +4
 
@@ -404,10 +408,7 @@ class TestTunnels(unittest.TestCase):
             return np.where(on_track, bed_top, out)
 
         track = shapely.LineString([(50.0, -40.0), (50.0, 40.0)])
-        beds = track_beds([(track, 1.95)], survey)
-        self.assertEqual(len(beds), 1)
-        # Bridged over the tunnel, where the survey saw nothing.
-        np.testing.assert_allclose(np.interp(40.0, beds[0].along, beds[0].top), bed_top)
+        beds = [TrackBed(track, np.array([0.0, 80.0]), np.full(2, bed_top), 1.95)]
 
         def plan(**kwargs):
             return plan_tunnels([self._tunnel()], ground=self._ground, survey=survey,
@@ -485,10 +486,103 @@ class TestTunnels(unittest.TestCase):
         tunnel = self._plan().tunnels[0]
         rails = RailSet()
         rails.lines = [RailLine(np.array([[10.0, 0.0], [90.0, 0.0]]), KIND_METRO, -1)]
-        build_track_geometry(rails, self._ground, tunnel_floor=tunnel.floor_at)
+        build_track_geometry(rails, street=self._ground, tunnel_floor=tunnel.floor_at)
         self.assertTrue(len(rails.rail_tris))
         top = rails.rail_tris[:, :, 2].max()
         self.assertLess(top, 4.0 - tunnel.clearance_m)
+
+    def test_a_ramp_is_covered_from_where_the_survey_steps_up_to_the_street(self):
+        """A ramp into a car park in Utrecht's centre: its BGT outline begins
+        4 m before the roof, and the headwall stood over the open ramp. The
+        survey reads the ramp's floor there, three metres under the street."""
+        import shapely
+
+        from src.tunnels import covered_part
+
+        x0, y0 = 136278.0, 455775.0  # in RD, as found
+
+        def survey(x, y):
+            return np.where((_x(y) < y0 + 4.0) & (np.abs(_x(x) - x0 - 3.0) < 3.0), 0.4, 3.7)
+
+        ramp = shapely.box(x0, y0, x0 + 6.0, y0 + 12.0)
+        covered = covered_part(ramp, survey)
+        self.assertAlmostEqual(covered.bounds[1], y0 + 4.0, delta=0.5)
+        self.assertAlmostEqual(covered.bounds[3], y0 + 12.0, delta=1e-6)
+        # Open all along: no tunnel; nowhere open: as drawn.
+        self.assertIsNone(covered_part(ramp, lambda x, y: np.where(ramp.contains(shapely.points(_x(x), _x(y))), 0.4, 3.7)))
+        self.assertTrue(covered_part(ramp, lambda x, y: np.full(np.shape(x), 3.7)).equals(ramp))
+
+    def test_over_a_tunnel_under_the_tracks_the_ground_is_their_deck(self):
+        """Over the passage under Utrecht Centraal the grid was lifted to the
+        highest ground round the hole: the platforms, a metre over the
+        tracks, in a strip across the yard. Under a railway the ground the
+        survey missed is the deck, `RAIL_DECK_M` over the ceiling; where the
+        beds were laid already it stays as laid."""
+        import shapely
+
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.tunnel_ground import lift_over_tunnels
+        from src.tunnels import RAIL_DECK_M, TrackBed, plan_tunnels
+
+        bed_top = 2.0
+        track = shapely.LineString([(50.0, -40.0), (50.0, 40.0)])
+        beds = [TrackBed(track, np.array([0.0, 80.0]), np.full(2, bed_top), 1.95)]
+        xs = np.arange(-40.0, 140.0 + 1e-9, 2.0)
+        ys = np.arange(-40.0, 40.0 + 1e-9, 2.0)
+
+        def grid():
+            gx, gy = np.meshgrid(xs, ys)
+            heights = self._survey(gx.ravel(), gy.ravel()).reshape(gx.shape)
+            heights = np.where(np.isfinite(heights), heights, 0.0).astype(np.float32)
+            return TerrainResult(
+                heights=heights.copy(), xs=xs, ys=ys, bbox=BBox(-40.0, -40.0, 140.0, 40.0),
+                center_z_nap=4.0, nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+                coverage_id="t", resolution_m=2.0, measured=heights.copy(),
+            )
+
+        def at(terrain, x, y):
+            return float(terrain.measured[np.flatnonzero(ys == y)[0], np.flatnonzero(xs == x)[0]])
+
+        plan = plan_tunnels([self._tunnel()], ground=self._ground, survey=self._survey,
+                            area=shapely.box(-200.0, -100.0, 300.0, 100.0), beds=beds)
+        tunnel = plan.tunnels[0]
+        terrain = grid()
+        laid = np.zeros(terrain.heights.shape, dtype=bool)
+        row, col = np.flatnonzero(ys == 2.0)[0], np.flatnonzero(xs == 50.0)[0]
+        terrain.heights[row, col] = terrain.measured[row, col] = bed_top - 0.12
+        laid[row, col] = True
+        stats = lift_over_tunnels(terrain, plan, survey=self._survey, laid=laid)
+        self.assertGreater(stats["nodes_lifted_to_a_deck"], 0)
+        deck = float(tunnel.floor_at(50.0, 0.0)[0]) + tunnel.clearance_m + RAIL_DECK_M
+        self.assertAlmostEqual(at(terrain, 50.0, 0.0), deck, places=4)
+        self.assertLessEqual(at(terrain, 50.0, 0.0), bed_top + 0.06)
+        self.assertAlmostEqual(at(terrain, 50.0, 2.0), bed_top - 0.12, places=5)
+        # Under no railway, what stands round it: the street.
+        terrain = grid()
+        lift_over_tunnels(terrain, self._plan(), survey=self._survey)
+        self.assertAlmostEqual(at(terrain, 50.0, 0.0), 4.0, delta=1e-6)
+
+    def test_no_wing_wall_where_the_bgt_has_a_wall(self):
+        """The barriers stage builds the BGT's walls along a cutting; a wing
+        wall there stood beside it, or through it."""
+        import shapely
+
+        from src.tunnels import tunnel_geometry
+
+        area = shapely.box(-200, -100, 300, 100)
+        wall = shapely.LineString([(-6.0, -5.8), (0.0, -5.8)])
+
+        def front(built, south):
+            centre = built.tube.mean(axis=1)
+            side = centre[:, 1] < -5.0 if south else centre[:, 1] > 5.0
+            return int(((centre[:, 0] < -0.5) & side).sum())
+
+        plain = tunnel_geometry(self._plan().tunnels[0], area=area, top=self._ground)
+        walled = tunnel_geometry(self._plan(walls=[wall]).tunnels[0], area=area, top=self._ground)
+        self.assertGreater(front(plain, True), 0)
+        self.assertEqual(front(walled, True), 0)
+        self.assertEqual(front(walled, False), front(plain, False))
 
     def test_the_old_profile_settings_say_what_replaced_them(self):
         from src.config import _retired_keys
