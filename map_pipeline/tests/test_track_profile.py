@@ -71,6 +71,33 @@ class TestTrackProfiles(unittest.TestCase):
         beside = (along > 130.0) & (along < 170.0)
         self.assertLessEqual(float(np.abs(grade[beside]).max()), PLATFORM_GRADE + 1e-6)
 
+    def test_a_deck_eased_down_to_the_street_does_not_bend_the_track(self):
+        """A short railway deck in the yard, 4.2 m, eased down at its east end
+        to the path beyond it at 2.7 m (`decks.deck_profile`), while the survey
+        reads the ballast running on level: the rails dipped 1.7 m there and
+        climbed 27% back to the next track."""
+        from src.rails import KIND_TRAIN, PROFILES, RailLine, RailSet, build_track_geometry
+        from src.track_profile import GRADE, plan_profiles
+
+        def deck(x, y):
+            x = _x(x)
+            eased = 4.2 - 1.5 * np.clip((x - 20.0) / 6.0, 0.0, 1.0)
+            return np.where((x > 0.0) & (x < 26.0), eased, np.nan)
+
+        dsm = lambda x, y: np.full(np.shape(x), 4.2 + PROFILES[KIND_TRAIN].ballast_lift)  # noqa: E731
+        lines = [RailLine(np.array([[0.0, 0.0], [26.0, 0.0]]), KIND_TRAIN, 1),
+                 RailLine(np.array([[26.0, 0.0], [60.0, 0.0]]), KIND_TRAIN, 0)]
+        dtm = lambda x, y: np.where(_x(x) < 26.0, np.nan, 4.2 + PROFILES[KIND_TRAIN].ballast_lift)  # noqa: E731
+        profiles = plan_profiles(lines, dtm=dtm, dsm=dsm, deck_at=deck)
+        self.assertGreater(profiles.counts["readings_deck"], 4)
+        self.assertGreater(profiles.counts["readings_deck_off_the_survey"], 0)
+        rails = RailSet(lines=lines)
+        build_track_geometry(rails, profiles, street=deck)
+        for _, points, top in rails.drawn:
+            np.testing.assert_allclose(top - PROFILES[KIND_TRAIN].rail_height, 4.2 + 0.12, atol=0.05)
+            grade = np.abs(np.diff(top) / np.diff(points[:, 0]))
+            self.assertLessEqual(float(grade.max()), GRADE[KIND_TRAIN] + 1e-6)
+
     def test_a_run_goes_straight_through_a_switch_and_the_turnout_starts_on_it(self):
         from src.rails import KIND_TRAIN, RailLine
         from src.track_profile import plan_profiles, runs
