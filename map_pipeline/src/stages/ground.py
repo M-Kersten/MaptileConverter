@@ -40,10 +40,9 @@ from ..structures import (
     deck_outlines,
     fill_approaches,
     fill_under_decks,
-    lift_area_tunnels,
-    plan_area_tunnels,
 )
 from ..surfaces import build_surfaces, write_land_cover
+from ..tunnel_ground import lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
 
 LOG = logging.getLogger(__name__)
@@ -71,9 +70,10 @@ def start(run) -> None:
     run.table_sets = {}
     run.deck_paving = None
     run.rails = RailSet()
+    # The tracks' beds, planned with the ground (`structures.rail_beds`).
+    run.track_profiles = None
     run.rail_texture = None
     run.station = StationPlan()
-    run.station_ground = None
     run.platforms = PlatformSet()
     run.paving_entry = {}
 
@@ -173,6 +173,13 @@ def terrain_and_layers(run) -> None:
     dtm_tif = work_dir / f"ahn_{str(config.terrain['ahn_model']).lower()}.tif"
     if str(config.terrain["ahn_model"]).upper() != "DTM":
         dtm_tif = work_dir / "ahn_dtm.tif"
+    # The tracks' beds, before the tunnels under them and the ground:
+    # the railway's own ground is laid to them.
+    laid = None
+    if run.want.rails:
+        from .structures import rail_beds
+
+        laid = rail_beds(run)
     # The tunnels' mouths, before the ground: it is cut away behind
     # each as it is built (`tunnels.mouth_holes`), not bent into
     # shape afterwards. Read off the survey, so the same mouths the
@@ -183,13 +190,15 @@ def terrain_and_layers(run) -> None:
         early_tunnels = plan_area_tunnels(
             config.bbox, config.structures, terrain,
             water=surfaces.water,
+            # A tunnel under the tracks stays a deck under their beds.
+            beds=run.track_profiles.beds() if run.track_profiles is not None else (),
         )
         mouth_list = mouths(early_tunnels, area=shapely.box(*config.bbox.as_list()))
         # Over an underpass the survey saw a deck, not ground, and
         # the grid filled the gap from the cutting floors: through
         # the tunnel's roof. Up to what stands on it, first.
         lifted = lift_area_tunnels(
-            terrain, early_tunnels, water=surfaces.water,
+            terrain, early_tunnels, water=surfaces.water, laid=laid,
         )
         if lifted["nodes_lifted"]:
             LOG.info(
@@ -243,6 +252,7 @@ def terrain_and_layers(run) -> None:
             "mouth_points_left_at_survey": seated["points_left"],
             "mouth_seat_largest_m": seated["largest_move_m"],
             "grid_nodes_lifted_over_tunnels": lifted["nodes_lifted"],
+            "grid_nodes_lifted_to_a_rail_deck": lifted["nodes_lifted_to_a_deck"],
             "grid_lift_over_tunnels_largest_m": lifted["largest_lift_m"],
         }
         LOG.info(
@@ -487,7 +497,11 @@ def metadata(run) -> dict:
         "surfaces": surfaces.stats(),
         "barriers": barriers.stats(),
         **({"guardrails": guardrails.stats()} if len(guardrails) else {}),
-        "railways": rails.stats(),
+        "railways": {
+            **rails.stats(),
+            # How the beds were read and laid (`track_profile`).
+            **({"profiles": run.track_profiles.counts} if run.track_profiles is not None else {}),
+        },
         **({"platforms": platforms.stats()} if len(platforms) else {}),
         "structures": {
             **structures.stats(),

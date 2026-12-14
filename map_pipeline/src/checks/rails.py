@@ -6,6 +6,46 @@ import numpy as np
 
 from .report import CheckReport
 
+# No track at or above ground climbs steeper than this between two points as
+# drawn, unless the survey under it climbs as steeply there: within
+# GRADE_SUPPORT_M along the track, to within GRADE_TOLERANCE. A street tram
+# follows the street, and a track below ground its tunnel's floor.
+GRADE_LIMIT = 0.03
+GRADE_SUPPORT_M = 10.0
+GRADE_TOLERANCE = 0.01
+# Before the profiles, 105 of Utrecht Centraal's 335 tracks had a stretch
+# steeper than 5% and 77 steeper than 20%; the check says how many now do.
+GRADE_STEPS = (0.05, 0.20)
+
+
+def track_grades(rails) -> list[tuple[int, float, bool]]:
+    """Each drawn track at or above ground that is not a street tram: (index
+    into `lines`, its steepest climb between two points, whether the survey
+    under it climbs as steeply wherever it is steeper than `GRADE_LIMIT`)."""
+    from ..rails import KIND_TRAM
+
+    out = []
+    for (index, points, top), read in zip(rails.drawn, rails.read):
+        line = rails.lines[index]
+        if line.level < 0 or line.kind == KIND_TRAM or len(points) < 2:
+            continue
+        along = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+        step = np.maximum(np.diff(along), 1e-6)
+        grade = np.diff(top) / step
+        supported = True
+        for j in np.flatnonzero(np.abs(grade) > GRADE_LIMIT):
+            middle = 0.5 * (along[j] + along[j + 1])
+            near = (np.abs(along - middle) <= GRADE_SUPPORT_M) & np.isfinite(read)
+            if near.sum() < 3 or np.ptp(along[near]) < 2.0:
+                supported = False
+                break
+            survey = np.polyfit(along[near], read[near], 1)[0]
+            if survey * grade[j] <= 0 or abs(survey) < abs(grade[j]) - GRADE_TOLERANCE:
+                supported = False
+                break
+        out.append((index, float(np.abs(grade).max()), supported))
+    return out
+
 
 def check_rails(report: CheckReport, rails, terrain) -> None:
     """Track is on the ground, the right gauge, and the right way up."""
@@ -68,6 +108,23 @@ def check_rails(report: CheckReport, rails, terrain) -> None:
             bool(np.isfinite(ground).all()),
             f"{len(at_grade)} tracks at grade, ground under them running "
             f"{ground.min():.2f} to {ground.max():.2f} m NAP",
+        )
+
+    grades = track_grades(rails)
+    if grades:
+        steep = [(index, grade) for index, grade, _ in grades if grade > GRADE_LIMIT]
+        unsupported = [(index, grade) for index, grade, ok in grades if grade > GRADE_LIMIT and not ok]
+        worst = max(grades, key=lambda g: g[1])
+        report.add(
+            "rails_climb_no_steeper_than_the_survey",
+            not unsupported,
+            f"{len(steep)} of {len(grades)} tracks climb steeper than {100 * GRADE_LIMIT:.0f}% "
+            f"somewhere, {len(unsupported)} of them where the survey does not; "
+            + ", ".join(
+                f"{sum(1 for _, g, _ in grades if g > limit)} steeper than {100 * limit:.0f}%"
+                for limit in GRADE_STEPS
+            )
+            + f"; steepest {100 * worst[1]:.1f}% ({rails.lines[worst[0]].ident[-8:] or worst[0]})",
         )
 
     elevated = int(rails.counts.get("tracks_elevated", 0))

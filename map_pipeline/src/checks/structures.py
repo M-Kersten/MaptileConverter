@@ -141,9 +141,50 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
         )
 
 
+def check_tracks_over_tunnels(report: CheckReport, rails, plan, profiles) -> None:
+    """Every rail head over a tunnel lies on its track's bed as planned
+    (`track_profile`), and the tunnel stays a deck under it.
+
+    The reason this exists: over the passage under Utrecht Centraal the
+    tracks were laid on the ground as drawn, which the passage's roof had
+    lifted a metre over them in a strip across the yard.
+    """
+    from ..rails import PROFILES
+    from ..tunnels import MIN_ROOF_M
+
+    if rails is None or plan is None or not len(plan) or profiles is None:
+        return
+    off, deck, points = 0.0, np.inf, 0
+    for index, xy, top in rails.drawn:
+        line = rails.lines[index]
+        if line.level != 0 or not profiles.has(index):
+            continue
+        ceiling = plan.ceiling_at(xy[:, 0], xy[:, 1])
+        over = np.isfinite(ceiling)
+        if not over.any():
+            continue
+        shape = PROFILES[line.kind]
+        bed = profiles.ground_on(index, xy[over]) + shape.ballast_lift
+        off = max(off, float(np.abs(top[over] - shape.rail_height - bed).max()))
+        deck = min(deck, float((bed - ceiling[over]).min()))
+        points += int(over.sum())
+    if not points:
+        return
+    report.add(
+        "tracks_over_tunnels_on_their_beds",
+        off < 0.01 and deck >= MIN_ROOF_M,
+        f"{points} points of track over a tunnel, at most {off:.3f} m off their bed as "
+        f"planned, with at least {deck:.2f} m of deck between the bed and the ceiling",
+    )
+
+
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (190, lambda report, run: check_structures(
         report, run.structures if run.want.structures else None, run.terrain
+    )),
+    (191, lambda report, run: check_tracks_over_tunnels(
+        report, run.rails if run.want.rails else None,
+        run.structures.tunnels if run.want.structures else None, run.track_profiles,
     )),
 )

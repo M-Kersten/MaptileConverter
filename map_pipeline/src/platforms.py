@@ -9,19 +9,14 @@ three platforms stand 0.95 to 1.0 m over the track in the DTM; the third,
 
 So the platform's height is not read off the survey; the track's is.
 
-**The station track profile.** Beside a platform the ground the model draws
-is no measure of the track: on the layered ground's 2 m squares the survey's
-platform bump spills into the bed, and over Oldenzaal the rail heads beside
-the platforms stood a median 0.37 m over the DTM, against 0.32 m of bed and
-rail, and up to 0.87 m; where the passenger tunnel's stairs open the ground
-between the tracks they dipped by 2 m. The survey along the track's own
-centreline has neither fault. What it sees there is the top of the ballast,
-so within `ZONE_M` of a platform the bed's top is laid on it: the median of
-the DTM along the centrelines within `SURVEY_R_M`, bridged across a gap (a
-bridge over the tunnel, which the DTM leaves out) from within `SURVEY_GAP_M`.
-Over the next `RAMP_M` the track eases back onto the ground as drawn.
-`plan_stations` finds the platforms and makes the profile before the rails
-are drawn; the rails stage takes it as `ground_at`.
+**The track beside a platform** lies on its profile (`track_profile`): the
+survey along its own centreline, which sees the top of the ballast there,
+fitted no steeper than `track_profile.PLATFORM_GRADE` along the platform. Not
+on the ground as drawn: on the layered ground's squares the survey's platform
+bump spilled into the bed, and over Oldenzaal the rail heads beside the
+platforms stood a median 0.37 m over the DTM, against 0.32 m of bed and rail,
+and up to 0.87 m; where the passenger tunnel's stairs open the ground between
+the tracks they dipped by 2 m.
 
 **The platform** stands `ABOVE_RAIL_M` over the top of the rail beside it, the
 Dutch standard: every vertex takes the rail top of the nearest of its own
@@ -37,7 +32,7 @@ it and the platform 0.96 m, which is where the survey has the old platforms.
   ground, and a bottom.
 * The **ground** gives way only where it would show: under the platform where
   the survey's bump rises through the top, between the edge and the track,
-  and under the ballast of every track the profile moved, where the ground
+  and under the ballast of the tracks along the platforms, where the ground
   as drawn rose through the bed. Behind the platform the forecourt is at
   platform height already, and stays.
 
@@ -66,6 +61,7 @@ import numpy as np
 
 from .bgt import fetch_current
 from .geo import BBox
+from .track_profile import JOIN_ANGLE_DEG, JOIN_M, PLATFORM_ZONE_M
 
 LOG = logging.getLogger(__name__)
 
@@ -102,27 +98,12 @@ STRIP_M = 1.5
 PROBE_M = 0.5
 # Smaller than this is a sliver where two surveys disagree, not a platform.
 MIN_AREA_M2 = 5.0
-
-# The station track profile: the bed's top on the survey within `ZONE_M` of a
-# platform, easing back onto the ground as drawn over the next `RAMP_M`. The
-# survey is read every `SURVEY_STEP_M` along the centrelines, and a point of
-# the profile is the median of what was read within `SURVEY_R_M` of it, or
-# failing any, within `SURVEY_GAP_M`.
-ZONE_M = 6.0
-RAMP_M = 40.0
-SURVEY_STEP_M = 1.0
-SURVEY_R_M = 3.0
-SURVEY_GAP_M = 15.0
 # OpenStreetMap's platforms belong to the outline they cover this share of,
 # or run this far along; a stop or a station counts this far from a platform.
 OSM_MATCH_SHARE = 0.3
 OSM_MATCH_M = 3.0
 STOP_REACH_M = 8.0
 STATION_REACH_M = 300.0
-# A track joins the next where their ends are this close and turn no more
-# than this: through a switch, the line that runs on straightest.
-JOIN_M = 1.0
-JOIN_ANGLE_DEG = 25.0
 # The path a train runs along is written at this spacing.
 PATH_STEP_M = 2.0
 
@@ -209,30 +190,21 @@ def _train_lines(rails):
     return [line for line in rails.lines if line.kind == KIND_TRAIN and line.level == 0]
 
 
-def _train_tracks(rails, ground_at, step_m: float) -> _Tracks:
-    """Every train track at grade, cut where the rails stage cut it, with the
-    rail top it was drawn at: the ground it was laid on there, plus the bed
-    and the rail. `ground_at` is the same ground the rails stage used."""
+def _train_tracks(rails) -> _Tracks:
+    """Every train track at grade as the rails stage drew it (`RailSet.drawn`),
+    with the rail top it was drawn at."""
     import shapely
 
-    from .rails import KIND_TRAIN, PROFILES, densify, simplify
+    from .rails import KIND_TRAIN
 
-    profile = PROFILES[KIND_TRAIN]
     lines, along, tops = [], [], []
-    for line in _train_lines(rails):
-        points = densify(simplify(line.points), step_m)
-        if len(points) < 2:
+    for index, points, top in rails.drawn:
+        line = rails.lines[index]
+        if line.kind != KIND_TRAIN or line.level != 0 or len(points) < 2:
             continue
-        ground = np.asarray(ground_at(points[:, 0], points[:, 1]), dtype=np.float64)
-        known = np.isfinite(ground)
-        if not known.any():
-            continue
-        distance = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-        if not known.all():
-            ground = np.interp(distance, distance[known], ground[known])
         lines.append(shapely.LineString(points))
-        along.append(distance)
-        tops.append(ground + profile.ballast_lift + profile.rail_height)
+        along.append(np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]))
+        tops.append(np.asarray(top, dtype=np.float64))
     return _Tracks(lines, along, tops)
 
 
@@ -363,31 +335,13 @@ def _edge(polygon, tracks: _Tracks):
     return shapely.line_merge(shapely.union_all(np.array(segments, dtype=object))), used
 
 
-def _group_median(query: np.ndarray, values: np.ndarray, n: int) -> np.ndarray:
-    """The median of `values` per index in `query`, NaN where there are none."""
-    out = np.full(n, np.nan)
-    if not len(query):
-        return out
-    order = np.lexsort((values, query))
-    query, values = query[order], values[order]
-    count = np.bincount(query, minlength=n)
-    start = np.concatenate([[0], np.cumsum(count)[:-1]])
-    has = count > 0
-    low = start[has] + (count[has] - 1) // 2
-    high = start[has] + count[has] // 2
-    out[has] = 0.5 * (values[low] + values[high])
-    return out
-
-
 @dataclass
 class StationPlan:
-    """The platforms with a train track along them, and the survey along the
-    tracks near them: what the rails need before they are drawn."""
+    """The platforms with a train track along them, found from the rails'
+    centrelines before they are drawn."""
 
     outlines: list = field(default_factory=list)  # cut every STEP_M
     counts: dict = field(default_factory=dict)
-    survey_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
-    survey_z: np.ndarray = field(default_factory=lambda: np.zeros(0))
     survey: object = None  # the DTM sampler, for the checks
     # From OpenStreetMap: each outline's numbers (the tracks it serves), the
     # points trains stop at, (ref, x, y), and the station's name and code.
@@ -397,66 +351,6 @@ class StationPlan:
 
     def __len__(self) -> int:
         return len(self.outlines)
-
-    def weight(self, x, y) -> np.ndarray:
-        """1 within ZONE_M of a platform, 0 from ZONE_M + RAMP_M, straight between."""
-        import shapely
-
-        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
-        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
-        if not self.outlines:
-            return np.zeros(len(x))
-        zone = shapely.union_all(np.array(self.outlines, dtype=object))
-        d = shapely.distance(shapely.points(np.column_stack([x, y])), zone)
-        return np.clip((ZONE_M + RAMP_M - d) / RAMP_M, 0.0, 1.0)
-
-    def survey_at(self, x, y) -> np.ndarray:
-        """The survey along the track centrelines near each point: the top of
-        the ballast there, or NaN with none read near enough."""
-        import shapely
-
-        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
-        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
-        out = np.full(len(x), np.nan)
-        if not len(self.survey_z) or not len(x):
-            return out
-        tree = shapely.STRtree(shapely.points(self.survey_xy))
-        points = shapely.points(np.column_stack([x, y]))
-        for radius in (SURVEY_R_M, SURVEY_GAP_M):
-            todo = np.flatnonzero(~np.isfinite(out))
-            if not len(todo):
-                break
-            pairs = tree.query(points[todo], predicate="dwithin", distance=radius)
-            found = _group_median(pairs[0], self.survey_z[pairs[1]], len(todo))
-            out[todo] = found
-        return out
-
-    def ground_at(self, sampler):
-        """What the rails lay the bed on: the station profile where there is
-        one, eased onto `sampler` (the ground as drawn) towards its ends;
-        NaN elsewhere, for the rails to read the ground as before."""
-        from .rails import KIND_TRAIN, PROFILES
-
-        lift = PROFILES[KIND_TRAIN].ballast_lift
-
-        def ground(x, y):
-            x = np.atleast_1d(np.asarray(x, dtype=np.float64))
-            y = np.atleast_1d(np.asarray(y, dtype=np.float64))
-            out = np.full(len(x), np.nan)
-            w = self.weight(x, y)
-            near = w > 0.0
-            if not near.any():
-                return out
-            bed_top = self.survey_at(x[near], y[near])
-            base = np.asarray(sampler(x[near], y[near]), dtype=np.float64)
-            known = np.isfinite(bed_top) & np.isfinite(base)
-            wn = w[near][known]
-            value = np.full(int(near.sum()), np.nan)
-            value[known] = wn * (bed_top[known] - lift) + (1.0 - wn) * base[known]
-            out[near] = value
-            return out
-
-        return ground
 
 
 def _natural(ref: str):
@@ -555,17 +449,15 @@ def plan_stations(
     fetch_kwargs: dict | None = None,
     osm=None,
 ) -> StationPlan:
-    """Which platforms have a train track along them, and the survey along
-    the tracks near them, from the rails' centrelines before they are drawn.
+    """Which platforms have a train track along them, from the rails'
+    centrelines before they are drawn.
 
-    `survey(x, y)` reads the AHN DTM at its own half metre; without one the
-    plan has no profile and the rails lie on the ground as drawn. `osm` (an
-    `osm.OsmSet`) gives the platforms their numbers and the trains their
-    stops; without it they are numbered in turn and nobody stops.
+    `survey(x, y)` reads the AHN DTM at its own half metre, for the checks to
+    hold the track beside each platform to. `osm` (an `osm.OsmSet`) gives the
+    platforms their numbers and the trains their stops; without it they are
+    numbered in turn and nobody stops.
     """
     import shapely
-
-    from .rails import densify
 
     plan = StationPlan(survey=survey)
     lines = _train_lines(rails) if rails is not None else []
@@ -592,22 +484,6 @@ def plan_stations(
     plan.station = _osm_station(osm, plan.outlines)
     plan.counts["numbered_from_osm"] = sum(1 for r in plan.refs if r)
     plan.counts["stops_from_osm"] = len(plan.stops)
-    if not plan.outlines or survey is None:
-        return plan
-
-    reach = ZONE_M + RAMP_M + SURVEY_GAP_M
-    zone = shapely.union_all(np.array(plan.outlines, dtype=object))
-    xy = []
-    for line in lines:
-        points = densify(np.asarray(line.points, dtype=np.float64), SURVEY_STEP_M)
-        near = shapely.distance(shapely.points(points), zone) <= reach
-        xy.append(points[near])
-    xy = np.concatenate(xy) if xy else np.zeros((0, 2))
-    z = np.asarray(survey(xy[:, 0], xy[:, 1]), dtype=np.float64) if len(xy) else np.zeros(0)
-    known = np.isfinite(z)
-    plan.survey_xy, plan.survey_z = xy[known], z[known]
-    plan.counts["survey_points"] = int(known.sum())
-    plan.counts["survey_points_missing"] = int((~known).sum())
     return plan
 
 
@@ -772,9 +648,10 @@ def _grid_inside(region, spacing: float) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 2))
 
 
-def _under_the_ballast(tracks: _Tracks, plan: StationPlan, bed_below_top: float):
-    """Points across the ballast of every track the profile moved, and the
-    top of the ballast there: the ground as drawn rose through it."""
+def _under_the_ballast(tracks: _Tracks, zone, bed_below_top: float):
+    """Points across the ballast of every track within `zone` (shapely), and
+    the top of the ballast there: the ground as drawn may rise through it,
+    where the survey's platform bump spilled into the bed."""
     import shapely
 
     from .rails import KIND_TRAIN, PROFILES
@@ -785,7 +662,7 @@ def _under_the_ballast(tracks: _Tracks, plan: StationPlan, bed_below_top: float)
     for k, line in enumerate(tracks.lines):
         steps = np.arange(0.0, line.length + 1e-9, 1.0)
         centre = shapely.get_coordinates(shapely.line_interpolate_point(line, steps))
-        moved = plan.weight(centre[:, 0], centre[:, 1]) > 0.0
+        moved = shapely.contains_xy(zone, centre[:, 0], centre[:, 1])
         if not moved.any():
             continue
         centre, steps = centre[moved], steps[moved]
@@ -843,19 +720,15 @@ def build_platforms(
     rails,
     terrain,
     *,
-    ground_at=None,
     above_rail_m: float = ABOVE_RAIL_M,
-    rail_step_m: float = 4.0,
     lower_ground: bool = True,
     tunnels=None,
 ) -> PlatformSet:
     """Every platform in `plan` as a body, beside the rails as drawn.
 
-    `rails` is the rails stage's RailSet, drawn on `terrain` as it stands
-    with `ground_at` (the plan's `ground_at(terrain.surface)`) as the ground
-    beside the platforms; `rail_step_m` the step it cut the tracks at. So the
-    rail tops read here are the ones it drew. The ground is lowered where
-    the platforms and the moved track need it, in `terrain` itself: save it
+    `rails` is the rails stage's RailSet, drawn: the rail tops read here are
+    the ones it drew (`RailSet.drawn`). The ground is lowered where the
+    platforms and the track along them need it, in `terrain` itself: save it
     again afterwards. Not into a tunnel under them (`tunnels`, the
     TunnelPlan; see `_give_way`).
     """
@@ -868,14 +741,7 @@ def build_platforms(
     if plan is None or not len(plan) or rails is None or not len(rails.lines):
         return result
 
-    def drawn(x, y):
-        base = np.asarray(terrain.surface(x, y), dtype=np.float64)
-        if ground_at is None:
-            return base
-        moved = np.asarray(ground_at(x, y), dtype=np.float64)
-        return np.where(np.isfinite(moved), moved, base)
-
-    tracks = _train_tracks(rails, drawn, rail_step_m)
+    tracks = _train_tracks(rails)
     if not len(tracks):
         return result
     profile = PROFILES[KIND_TRAIN]
@@ -902,12 +768,12 @@ def build_platforms(
         beside = _grid_inside(strip, PROBE_M)
         probe_xy.append(beside)
         probe_limit.append(own.rail_top(beside) - profile.rail_height - BED_CLEAR_M)
-    if ground_at is not None:
-        bed_xy, bed_top = _under_the_ballast(tracks, plan, profile.rail_height)
+    if plans:
+        under = shapely.union_all(np.array([p for p, _, _ in plans], dtype=object))
+        bed_xy, bed_top = _under_the_ballast(tracks, under.buffer(PLATFORM_ZONE_M), profile.rail_height)
         # Not under a platform: a track's ballast runs a little way under the
         # platform's edge, and the platform's own limit holds there.
         if len(bed_xy):
-            under = shapely.union_all(np.array([p for p, _, _ in plans], dtype=object))
             outside = ~shapely.contains_xy(under, bed_xy[:, 0], bed_xy[:, 1])
             probe_xy.append(bed_xy[outside])
             probe_limit.append(bed_top[outside] - BED_CLEAR_M)

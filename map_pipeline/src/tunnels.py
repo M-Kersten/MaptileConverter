@@ -132,6 +132,9 @@ class Tunnel:
     stats: dict = field(default_factory=dict)
     # A road down into a car park, not a tunnel part in the BGT (`plan_tunnels`).
     ramp: bool = False
+    # The BGT's walls beside it, shapely, None for none: a mouth has no wing
+    # wall where one of them stands (`_mouth`).
+    walls: object = None
 
     @property
     def kind(self) -> str:
@@ -700,43 +703,15 @@ def water_top(points: np.ndarray, water, frame=None, max_depth_m: float = WATER_
 
 @dataclass
 class TrackBed:
-    """A railway at grade: the top of its bed, along its centreline."""
+    """A railway at grade: the top of its bed, along its centreline, as its
+    profile has it (`track_profile.TrackProfiles.beds`). Not the highest
+    ground around, which at a station is the platforms: a metre over the
+    track at Utrecht Centraal."""
 
     line: object  # shapely LineString, RD
     along: np.ndarray  # metres along `line`
     top: np.ndarray  # the bed's top there, NAP
     half_width: float  # of the bed
-
-
-def track_beds(lines, survey, *, step_m: float = 1.0) -> list[TrackBed]:
-    """The top of the bed along each railway at grade over the ground.
-
-    `lines` are `(LineString, half_width)` pairs, `survey(x, y)` the raw
-    terrain model. Along a track's centreline the survey sees the top of the
-    ballast. Over an underpass it sees nothing -- the deck is a structure, left
-    out of the bare-earth model -- and the bed there is bridged along the
-    track itself from where it was seen either side. Not the highest ground
-    around, which at a station is the platforms: a metre over the track at
-    Utrecht Centraal.
-    """
-    import shapely
-
-    beds = []
-    if survey is None:
-        return beds
-    for line, half_width in lines:
-        if line.length < step_m:
-            continue
-        along = np.append(np.arange(0.0, line.length, step_m), line.length)
-        xy = shapely.get_coordinates(shapely.line_interpolate_point(line, along))
-        top = np.asarray(survey(xy[:, 0], xy[:, 1]), dtype=np.float64)
-        seen = np.isfinite(top)
-        if not seen.any():
-            continue
-        if not seen.all():
-            top = np.interp(along, along[seen], top[seen])
-        beds.append(TrackBed(line, along, top, float(half_width)))
-    return beds
 
 
 def bed_over(beds, x, y) -> np.ndarray:
@@ -765,7 +740,7 @@ def plan_floor(tunnel: Tunnel, *, ground, area, water=(), frame=None,
                beds=()) -> None:
     """Give a tunnel its floor (`tunnel.floor`), within `area`.
 
-    `beds` are the railways at grade (`track_beds`): where one runs over the
+    `beds` are the railways at grade (`TrackBed`): where one runs over the
     tunnel, its ceiling stays `RAIL_DECK_M` under the bed's top.
     """
     import shapely
@@ -911,92 +886,81 @@ def top_reader(ground, survey=None, reach_m: float = 20.0):
     return top
 
 
-def lift_over_tunnels(terrain, plan: TunnelPlan, *, survey=None, wet=None) -> dict:
-    """Lift the terrain grid over each tunnel to what stands on it, in place.
+# The BGT lays a road down into a car park below ground over its whole length,
+# the open cutting as well as the covered end. A stretch of it is open where the
+# survey reads its floor, `OPEN_DROP_M` or more under the street round it (read
+# within `STREET_AT_M` of it); the ramp is cut straight across where that stops,
+# every `COVER_STEP_M`. What is left smaller than `MIN_COVERED_M2` is no tunnel.
+OPEN_DROP_M = 1.5
+STREET_AT_M = (1.0, 3.0)
+COVER_STEP_M = 0.5
+MIN_COVERED_M2 = 4.0
 
-    Over an underpass the survey sees no ground: the railway or the road
-    over it is on a deck, a structure, which the bare-earth model leaves out.
-    The grid fills such a gap from all round (`elevation._fill_holes`), and
-    all round includes the cutting floors at both mouths: over the station
-    underpass at Oldenzaal the ground came out 3.7 m under the tunnel's roof,
-    through its ceiling, and into the tube.
 
-    The floor was planned under what `top_reader` says stands on the tunnel;
-    the grid takes the same, wherever the survey saw nothing, and is nowhere
-    lower than a roof (`MIN_ROOF_M`) over the tunnel's ceiling. Only lifted,
-    never lowered. Not under water, which the ground carves to its own bed,
-    and not within a grid square of a mouth: the road in front reads the grid
-    between its nodes, and would climb towards the roof before the mouth.
-    Before the ground is built, so the ground is built to it.
+def covered_part(polygon, survey):
+    """The covered part of a ramp into a car park, or None where none of it
+    is covered; the whole where the survey cannot tell.
 
-    `survey(x, y)` is the raw terrain model, NaN where it saw nothing;
-    without it only the roof holds. `wet` is the water, one shapely geometry.
-    `heights` and `measured` both change: the ground is built from them.
+    A ramp into a car park in Utrecht's centre has its BGT outline begin 4 m
+    before the roof over it: built from the outline, the headwall stood over
+    the open ramp, with a cap and a hole in the street behind it. The cut is
+    straight across the ramp, where the open stretch at one end stops; open
+    at both ends or only in the middle, the outline stays as it is.
     """
     import shapely
 
-    stats = {"nodes_lifted": 0, "largest_lift_m": 0.0, "median_lift_m": 0.0}
-    if not len(plan.tunnels):
-        return stats
-    xs = np.asarray(terrain.xs, dtype=np.float64)
-    ys = np.asarray(terrain.ys, dtype=np.float64)
-    step = float(xs[1] - xs[0]) if len(xs) > 1 else 1.0
-    top = top_reader(terrain.sample, survey)
+    if survey is None or polygon.area < MIN_COVERED_M2:
+        return polygon
+    corners = np.asarray(polygon.minimum_rotated_rectangle.exterior.coords)[:3]
+    sides = np.diff(corners, axis=0)
+    axis = max(sides, key=lambda d: float(np.hypot(*d)))
+    axis = axis / max(float(np.hypot(*axis)), 1e-9)
 
-    measured = terrain.measured if terrain.measured is not None else terrain.heights
-    # All read before any is written: `top` reads the grid, and one tunnel's
-    # lift is not what stands on the next.
-    lifts = []
-    for tunnel in plan.tunnels:
-        if not tunnel.floor.size:
-            continue
-        x0, y0, x1, y1 = tunnel.polygon.bounds
-        cols = np.flatnonzero((xs >= x0) & (xs <= x1))
-        rows = np.flatnonzero((ys >= y0) & (ys <= y1))
-        if not len(cols) or not len(rows):
-            continue
-        gx, gy = np.meshgrid(xs[cols], ys[rows])
-        inside = shapely.contains_xy(tunnel.polygon, gx, gy)
-        if wet is not None:
-            inside &= ~shapely.contains_xy(wet, gx, gy)
-        lines = [shapely.LineString(p.points) for p in tunnel.portals if len(p.points) > 1]
-        if lines:
-            inside &= ~shapely.dwithin(
-                shapely.union_all(np.array(lines, dtype=object)), shapely.points(gx, gy), step,
-            )
-        if not inside.any():
-            continue
-        r, c = rows[np.nonzero(inside)[0]], cols[np.nonzero(inside)[1]]
-        x, y = xs[c], ys[r]
-        now = measured[r, c].astype(np.float64)
-        want = now.copy()
-        if survey is not None:
-            unseen = ~np.isfinite(np.asarray(survey(x, y), dtype=np.float64))
-            if unseen.any():
-                want[unseen] = np.fmax(np.asarray(top(x[unseen], y[unseen]), dtype=np.float64), now[unseen])
-        roof = tunnel.floor_at(x, y) + tunnel.clearance_m + MIN_ROOF_M
-        want = np.fmax(want, roof)
-        up = want - now > 1e-3
-        if up.any():
-            lifts.append((r[up], c[up], want[up]))
-    if lifts:
-        r = np.concatenate([lift[0] for lift in lifts])
-        c = np.concatenate([lift[1] for lift in lifts])
-        want = np.concatenate([lift[2] for lift in lifts])
-        # Two tunnels on one node: the higher.
-        flat = r * len(xs) + c
-        order = np.lexsort((-want, flat))
-        first = np.r_[True, flat[order][1:] != flat[order][:-1]]
-        r, c, want = r[order][first], c[order][first], want[order][first]
-        lifted = want - measured[r, c].astype(np.float64)
-        for grid in {id(terrain.heights): terrain.heights, id(measured): measured}.values():
-            grid[r, c] = np.fmax(grid[r, c], want).astype(grid.dtype)
-        stats = {
-            "nodes_lifted": int(len(lifted)),
-            "largest_lift_m": round(float(lifted.max()), 2),
-            "median_lift_m": round(float(np.median(lifted)), 2),
-        }
-    return stats
+    def cells(region):
+        x0, y0, x1, y1 = region.bounds
+        gx, gy = np.meshgrid(np.arange(x0 + COVER_STEP_M / 2, x1, COVER_STEP_M),
+                             np.arange(y0 + COVER_STEP_M / 2, y1, COVER_STEP_M))
+        inside = shapely.contains_xy(region, gx, gy)
+        return gx[inside], gy[inside]
+
+    hx, hy = cells(polygon.buffer(STREET_AT_M[1]).difference(polygon.buffer(STREET_AT_M[0])))
+    street = np.asarray(survey(hx, hy), dtype=np.float64)
+    street = street[np.isfinite(street)]
+    px, py = cells(polygon)
+    if not len(street) or not len(px):
+        return polygon
+    z = np.asarray(survey(px, py), dtype=np.float64)
+    low = np.isfinite(z) & (z < float(np.percentile(street, 75)) - OPEN_DROP_M)
+    u = px * axis[0] + py * axis[1]
+    start = float(u.min())
+    k = ((u - start) / COVER_STEP_M).astype(np.int64)
+    n = int(k.max()) + 1
+    count = np.bincount(k, minlength=n)
+    opened = np.bincount(k, low.astype(np.float64), n) >= 0.5 * np.maximum(count, 1)
+    filled = np.flatnonzero(count > 0)
+    ends = opened[filled[0]], opened[filled[-1]]
+    if not opened[filled].any():
+        return polygon
+    if opened[filled].all():
+        return None
+    if ends[0] == ends[1]:
+        return polygon
+    # The cut: where the run of open slices from the open end stops.
+    run = filled if ends[0] else filled[::-1]
+    shut = int(run[np.argmax(~opened[run])])
+    cut = start + COVER_STEP_M * (shut if ends[0] else shut + 1)
+    normal = np.array([-axis[1], axis[0]])
+    across = float(np.dot(np.asarray(polygon.centroid.coords[0]), normal))
+    reach = 2.0 * float(np.hypot(*(np.asarray(polygon.bounds[2:]) - polygon.bounds[:2]))) + 10.0
+    far = cut + (reach if ends[0] else -reach)
+    half = shapely.Polygon([a * axis + (across + b) * normal for a, b in
+                            ((cut, -reach), (far, -reach), (far, reach), (cut, reach))])
+    parts = [p for p in shapely.get_parts(shapely.make_valid(polygon.intersection(half)))
+             if p.geom_type == "Polygon"]
+    if not parts:
+        return None
+    part = max(parts, key=lambda p: p.area)
+    return part if part.area >= MIN_COVERED_M2 else None
 
 
 def plan_tunnels(
@@ -1012,15 +976,17 @@ def plan_tunnels(
     water_depth_m: float = WATER_DEPTH_M,
     beds=(),
     ramps=(),
+    walls=(),
 ) -> TunnelPlan:
     """Group the BGT tunnel parts into tunnels, find their mouths, and draw
     each one's floor.
 
     `ramps` are roads the BGT lays below ground with no tunnel part over
-    them: the way down into a car park under a street or a square. Each is a
-    tunnel of its own where at least one mouth is found on it, so it gets a
-    headwall, a cap and a short tube into the dark; otherwise it is left as
-    it was, a road the ground is drawn over.
+    them: the way down into a car park under a street or a square. The
+    covered part of each (`covered_part`) is a tunnel of its own where at
+    least one mouth is found on it, so it gets a headwall, a cap and a short
+    tube into the dark; otherwise it is left as it was, a road the ground is
+    drawn over.
 
     `ground` is the gridded terrain and `survey` the raw terrain model, NaN
     where it saw no ground, each `f(x, y)` in RD (see `top_reader`).
@@ -1031,7 +997,9 @@ def plan_tunnels(
     what a tunnel carries and so how high and how steep it is;
     `surface_roads` the geometries of those at ground level, which is what a
     mouth opens onto. `beds` are the railways at grade over the ground
-    (`track_beds`), which a tunnel stays a deck under.
+    (`TrackBed`), which a tunnel stays a deck under. `walls` are the BGT's
+    walls at and over the ground, which the barriers stage builds: no wing
+    wall of a mouth is built beside one (`_mouth`).
     """
     import shapely
 
@@ -1043,6 +1011,7 @@ def plan_tunnels(
         g for g in group_parts(ramps)
         if covered is None or g.intersection(covered).area < 0.5 * g.area
     ] if ramps else []
+    ramp_groups = [part for part in (covered_part(g, survey) for g in ramp_groups) if part is not None]
     if not groups and not ramp_groups:
         return plan
     water_polygons = []
@@ -1074,9 +1043,13 @@ def plan_tunnels(
 
     frame = area if area is not None else None
     top = top_reader(ground, survey)
+    standing = [shapely.make_valid(w) for w in walls or ()]
     for polygon, ramp in [*((g, False) for g in groups), *((g, True) for g in ramp_groups)]:
         kinds = _kinds_inside(polygon, roads, tracks)
         tunnel = Tunnel(polygon=polygon, kinds=kinds, ramp=ramp)
+        beside = [w for w in standing if shapely.dwithin(w, polygon, MOUTH_REACH_M + 1.0)]
+        if beside:
+            tunnel.walls = shapely.union_all(np.array(beside, dtype=object))
         tunnel.clearance_m = max(CLEARANCE_M[k] for k in kinds)
         tunnel.grade = min(GRADE[k] for k in kinds)
         tunnel.portals = consistent(find_portals(
@@ -1124,6 +1097,10 @@ SKIRT_M = 0.3
 # stands this far over the ground on the tunnel.
 WING_M = 0.6
 PARAPET_M = 0.3
+# A wing wall whose middle is this near a wall of the BGT's (a `scheiding` of
+# one of these types, at or over the ground) is that wall.
+WALL_BESIDE_M = 1.0
+WALL_TYPES = ("muur", "kademuur", "damwand")
 # The ground is cut open across a mouth; the apron in front of it and the cap
 # over it reach this far from the mouth, past any face that was cut.
 MOUTH_REACH_M = 6.0
@@ -1389,9 +1366,14 @@ def _mouth(portal: Portal, line, tunnel: Tunnel, floor_z, top, clearance: float)
     apron = _facing_up(_quad_strip(np.column_stack([outer, far_z]), np.column_stack([wide, near_z])))
     # Wing walls down both sides of the apron, from below it to above the
     # ground beside the cutting: they hide the cut ends. Both faces, as the
-    # cutting side and the street side both show.
+    # cutting side and the street side both show. Not where the BGT has a
+    # wall of its own along the cutting, which the barriers stage builds.
     for end in (0, len(wide) - 1):
         side = np.array([wide[end], outer[end]])
+        if tunnel.walls is not None and shapely.dwithin(
+            tunnel.walls, shapely.Point(side.mean(axis=0)), WALL_BESIDE_M,
+        ):
+            continue
         beside = (
             np.asarray(top(*side.T), dtype=np.float64) if top is not None
             else np.array([wide_cap[end], wide_cap[end]])
@@ -1599,14 +1581,13 @@ __all__ = [
     "TrackBed",
     "TunnelGeometry",
     "bed_over",
+    "covered_part",
     "hole_lid",
-    "lift_over_tunnels",
     "mouth_hole",
     "mouth_holes",
     "mouths",
     "seat_mouths",
     "top_reader",
-    "track_beds",
     "tunnel_geometry",
     "GRADE",
     "Portal",
