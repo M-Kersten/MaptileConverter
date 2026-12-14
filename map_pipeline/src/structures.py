@@ -1857,7 +1857,10 @@ def _bridge_record(outline, level, water_nap, register, made, movable) -> dict:
     """One bridge over water for waterworks.json: its deck, the water, and
     the room under it, from the register where it has the bridge."""
     inside = outline.representative_point()
-    bottom = min(float(t[:, :, 2].min()) for t, kind in made if kind in (KIND_ARCH, KIND_DECK))
+    # A bridge whose top is all street (`deck_storey`) and no arch has none
+    # of either: its level then.
+    bottom = min((float(t[:, :, 2].min()) for t, kind in made if kind in (KIND_ARCH, KIND_DECK)),
+                 default=float(level))
     under = [t for t, kind in made if kind == KIND_ARCH]
     crown = max(float(t[:, :, 2].max()) for t in under) if under else bottom
     record = {
