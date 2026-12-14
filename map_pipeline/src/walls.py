@@ -32,7 +32,7 @@ Its shape says what some walls are, and each class is a row of
 * a wall along a sunken road part -- a ramp down to a garage -- holds the
   street up: its top over the street, its foot on the ramp floor beside it;
 * any other wall at a step in the ground stands over its higher side, its
-  foot on the ground under it.
+  foot on the ground under it, and a post there stands on the higher side.
 
 Below a metre a wall is stone, from a metre up brick (`MATERIAL_BY_HEIGHT`).
 
@@ -140,6 +140,12 @@ WALL_CLASSES: dict[str, WallClass] = {
     # the ground falls a metre or more, 37 in 100 had their top within 0.3 m
     # of it.
     "step_wall": WallClass(0.1, 3.5, 0.8, "", "higher side", "ground"),
+    # A post at a step -- on the coping of a wharf's wall, at a ramp's
+    # edge: on the higher side, its foot under its top, no taller than a
+    # railing's post. The survey's few cells over it read the crown or the
+    # sign beside it: one on the Oudegracht stood 3.5 m of brick from the
+    # wharf to over the street, with a no-parking sign on it.
+    "post": WallClass(0.1, 1.2, 0.6, "", "higher side"),
 }
 
 # Below a metre a wall is stone; from a metre up, brick. Read top down.
@@ -167,6 +173,9 @@ RETAINING_DROP_M = 1.0
 # walls the survey sees on ground falling less, 96 in 100 have their top
 # within 0.3 m of it stood on the ground under them.
 STEP_M = 0.5
+# A post: a wall smaller than this, an outline or a line.
+POST_M2 = 1.0
+POST_LENGTH_M = 1.5
 # A side of a wall: the highest or the lowest ground this far round a point,
 # read for this many points at a time.
 SIDE_REACH_M = 1.5
@@ -262,6 +271,13 @@ def _lattice(geometry, step: float):
             return gx[inside], gy[inside]
     point = geometry.representative_point()
     return np.array([point.x]), np.array([point.y])
+
+
+def is_post(shape) -> bool:
+    """A wall too small to be anything but a post (`POST_M2`)."""
+    if shape.geom_type in ("LineString", "MultiLineString"):
+        return shape.length < POST_LENGTH_M
+    return shape.area < POST_M2
 
 
 def material_for(row: WallClass, height_m: float) -> str:
@@ -492,6 +508,8 @@ class WallSurvey:
                 return "water_rim", level
         bare = np.concatenate(sides) if sides else np.zeros(0)
         fall = float(np.percentile(bare, 90) - np.percentile(bare, 10)) if len(bare) else 0.0
+        if fall >= STEP_M and is_post(shape):
+            return "post", np.nan
         if (
             self.sunken is not None and fall >= RETAINING_DROP_M
             and shapely.dwithin(self.sunken, footprint, SUNKEN_REACH_M)
@@ -552,6 +570,7 @@ __all__ = [
     "WallClass",
     "WallRecord",
     "WallSurvey",
+    "is_post",
     "material_for",
     "outline",
     "side_ground",
