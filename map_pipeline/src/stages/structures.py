@@ -159,6 +159,10 @@ def walls_and_fences(run) -> None:
             raster_sampler(work_dir / "ahn_dtm.tif")
             if (work_dir / "ahn_dtm.tif").is_file() else None
         ),
+        # A wall's top is read clear of the crowns, and its kind told by
+        # the water and the sunken roads beside it.
+        trees=run.trees,
+        surfaces=surfaces,
     )
     # Shares the furniture atlas: the same eight flat patches cover a
     # brick wall and a wooden bench, and one texture is one material.

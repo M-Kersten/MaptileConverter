@@ -1618,13 +1618,13 @@ Bicycles are capped at `furniture.max_bicycles` (1500): near a station
 OpenStreetMap counts racks by the thousand, and every bicycle is about eighty
 triangles.
 
-**Nothing here carries a height.** The BGT surveys where a wall is and never how
-tall, so heights come from a table by type in `barriers.LINE_STYLES` and
-`AREA_STYLES`, overridable per type under `barriers.heights`. That is an
-assumption and it is kept in one place rather than spread through the geometry.
-AHN cannot help: a fence is thinner than the half-metre height grid can see, and
-a wall against a building takes the building's height — the same trap the tree
-heights had to be dug out of.
+**A fence carries no height; a wall does.** The BGT surveys where a barrier is
+and never how tall. A fence is thinner than the half-metre height grid can see,
+so its height comes from a table by type in `barriers.LINE_STYLES` and
+`AREA_STYLES`. A wall on the ground is measured off the AHN (`src/walls.py`):
+the surface model over its footprint less the bare earth round it, and a row of
+`walls.WALL_CLASSES` for a tree bench, a pond rim, a ramp's retaining wall or a
+wall at a step. `barriers.heights` overrides any of them by name.
 
 Three things about the geometry are worth knowing:
 

@@ -4,7 +4,21 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..walls import WALL_CLASSES
 from .report import CheckReport
+
+# A wall's drawn top this near the survey's matches it, and this share of
+# the walls measured should match.
+WALL_TOP_TOLERANCE_M = 0.3
+WALL_TOP_SHARE = 0.9
+# A wall the survey could not see is drawn no taller than this.
+UNMEASURED_WALL_MAX_M = 1.2
+# The walls whose foot goes down past the ground beside them, as it should:
+# a retaining wall's to the ramp floor, a pond rim's into the water.
+REACHING_DOWN = tuple(
+    name for name, row in WALL_CLASSES.items()
+    if row.foot_on in ("lower side", "water") or row.top_over == "water"
+)
 
 
 def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mouths=None) -> None:
@@ -14,9 +28,11 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
     on the deck, so each vertex is measured from whichever of the deck and the
     ground it is nearer, not from the canal bed four metres down.
 
-    Height is the one thing the BGT does not survey for these, so it comes
-    from a table of assumptions -- which is exactly the sort of number that
-    gets edited to 30 in a config file and noticed three models later.
+    The BGT surveys no height for these. A fence's comes from a table of
+    assumptions -- exactly the sort of number that gets edited to 30 in a
+    config file and noticed three models later. A wall's on the ground is
+    read off the AHN (`walls`): its top should be where the survey sees it,
+    and one the survey could not see should be low.
     """
     if barriers is None or not len(barriers):
         report.add("barriers_present", True, "no walls or fences", severity="warning")
@@ -80,17 +96,23 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
             # beneath the deck, on the bed, and is measured from there.
             nearer = np.isfinite(on_deck) & (on_deck >= -0.30) & (np.abs(on_deck) < np.abs(above))
             above = np.where(nearer, on_deck, above)
+        names = [str(n) for n in getattr(barriers, "kind_names", [])]
+        kinds = getattr(barriers, "kind", None)
+
+        def all_but(left_out) -> np.ndarray:
+            """The vertices of every kind but those named."""
+            skip = [i for i, n in enumerate(names) if n in left_out]
+            out = np.ones(len(vertices), dtype=bool)
+            if skip and kinds is not None and len(kinds) == len(triangles):
+                out[:] = False
+                out[triangles[~np.isin(kinds, skip)].ravel()] = True
+            return out
+
         # An awning or a canopy is meant to be up in the air; everything else
         # is meant to be standing on the pavement, and 8 m of garden wall is a
         # mistake. The awnings used to be measured too, and one 8 m up over a
         # station forecourt sat exactly on the limit.
-        names = [str(n) for n in getattr(barriers, "kind_names", [])]
-        overhead = [i for i, n in enumerate(names) if n in ("awning", "canopy")]
-        standing = np.ones(len(vertices), dtype=bool)
-        kinds = getattr(barriers, "kind", None)
-        if overhead and kinds is not None and len(kinds) == len(triangles):
-            standing[:] = False
-            standing[triangles[~np.isin(kinds, overhead)].ravel()] = True
+        standing = all_but(("awning", "canopy"))
         tallest = float(above[standing].max()) if standing.any() else 0.0
         where_tall = vertices[np.flatnonzero(standing)[np.argmax(above[standing])]] if standing.any() else None
         report.add(
@@ -101,9 +123,11 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
             + (f", at RD {where_tall[0]:.1f}, {where_tall[1]:.1f}" if tallest > 8.0 else ""),
         )
         # Nothing should hang below its own embed depth, or a fence up a bank
-        # has sunk out of sight.
-        deepest = float(-above.min())
-        where_deep = vertices[int(np.argmin(above))]
+        # has sunk out of sight; but a retaining wall reaches down to the
+        # ramp floor beside it, and a rim into the water.
+        sitting = all_but(REACHING_DOWN)
+        deepest = float(-above[sitting].min()) if sitting.any() else 0.0
+        where_deep = vertices[np.flatnonzero(sitting)[np.argmin(above[sitting])]] if sitting.any() else None
         report.add(
             "barriers_sit_on_the_ground",
             deepest <= 0.30,
@@ -112,6 +136,43 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
                f"{where_deep[2]:.2f} m NAP" if deepest > 0.30 else "")
             + (f" ({unread} points over a tunnel mouth not measured)" if unread else ""),
         )
+
+    walls = getattr(barriers, "walls", None) or []
+    if walls:
+        _check_walls(report, walls)
+
+
+def _check_walls(report: CheckReport, walls) -> None:
+    """The walls on the ground stand as tall as the survey sees them, and
+    none it could not see is drawn tall."""
+    measured = [
+        w for w in walls
+        if w.source == "survey" and np.isfinite(w.survey_top_nap) and np.isfinite(w.model_top_nap)
+    ]
+    if measured:
+        off = np.array([abs(w.model_top_nap - w.survey_top_nap) for w in measured])
+        share = float((off <= WALL_TOP_TOLERANCE_M).mean())
+        worst = measured[int(np.argmax(off))]
+        report.add(
+            "walls_stand_as_tall_as_the_survey_sees_them",
+            share >= WALL_TOP_SHARE,
+            f"{share:.0%} of {len(measured)} measured walls have their top within "
+            f"{WALL_TOP_TOLERANCE_M} m of the survey's; the furthest is {off.max():.2f} m "
+            f"off, at RD {worst.x:.1f}, {worst.y:.1f}",
+            severity="warning",
+        )
+    unmeasured = [w for w in walls if w.source == "default"]
+    tall = [w for w in unmeasured if w.height_m > UNMEASURED_WALL_MAX_M]
+    report.add(
+        "unmeasured_walls_are_low",
+        not tall,
+        f"{len(unmeasured)} walls the survey could not see, "
+        + (
+            f"{len(tall)} drawn over {UNMEASURED_WALL_MAX_M} m, the first at RD "
+            f"{tall[0].x:.1f}, {tall[0].y:.1f}" if tall
+            else f"none drawn over {UNMEASURED_WALL_MAX_M} m"
+        ),
+    )
 
 
 # How the pipeline runs these: (rank in validation.json, call with the run).
