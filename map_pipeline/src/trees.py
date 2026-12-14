@@ -969,10 +969,12 @@ def build_trees(
 
     if not result.trees:
         return result
-    # Nor on a tunnel's cap, over the hole behind its mouth (`TerrainMesh.lid`).
+    # Nor on a tunnel's cap, over the hole behind its mouth (`TerrainMesh.lid`),
+    # nor on its edge, where the ground is cut and nothing stands.
     lid = getattr(getattr(terrain, "mesh", None), "lid", None)
     if lid is not None:
         cap = np.isfinite(lid(np.array([t.x for t in result.trees]), np.array([t.y for t in result.trees])))
+        cap |= ~np.isfinite(np.array([t.ground_z_nap for t in result.trees], dtype=np.float64))
         result.kept_off += int(cap.sum())
         result.trees = [tree for tree, on in zip(result.trees, cap) if not on]
 
