@@ -737,9 +737,12 @@ def drop_covered_posts(furniture, signs: SignSet, *, radius_m: float = 3.0, sign
     if not covered.any():
         return 0
     keep = ~covered
-    furniture.xy = furniture.xy[keep]
-    furniture.kind = furniture.kind[keep]
-    furniture.ground_z_nap = furniture.ground_z_nap[keep]
+    # Every column of one row per object goes with it: a column left whole
+    # puts each later object's spin, size and height on the one before it.
+    for name in ("xy", "kind", "ground_z_nap", "spin", "size", "height_m", "z_m", "source", "name_uv"):
+        column = getattr(furniture, name, None)
+        if column is not None and len(column) == len(keep):
+            setattr(furniture, name, column[keep])
     return int(covered.sum())
 
 

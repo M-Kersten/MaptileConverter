@@ -334,6 +334,22 @@ class TestTrafficSigns(unittest.TestCase):
         self.assertEqual(furniture.kind.tolist(), [KIND_SIGN, KIND_LAMP])
         np.testing.assert_allclose(furniture.xy, [[10.0, 0.0], [0.5, 0.0]])
 
+    def test_a_dropped_post_takes_its_spin_and_size_with_it(self):
+        from src.furniture import KIND_LAMP, KIND_SIGN, FurnitureSet
+        from src.signs import SignSet, drop_covered_posts
+
+        furniture = FurnitureSet(
+            xy=np.array([[0.0, 0.0], [10.0, 0.0]]),
+            ground_z_nap=np.zeros(2),
+            kind=np.array([KIND_SIGN, KIND_LAMP], dtype=np.int32),
+            spin=np.array([0.5, 1.5]),
+            size=np.array([1.0, 2.0]),
+        )
+        drop_covered_posts(furniture, SignSet(pole_xy=np.array([[0.5, 0.0]])), sign_kind=KIND_SIGN)
+        # The lamp keeps its own spin and size, not the dropped post's.
+        self.assertEqual(furniture.spin.tolist(), [1.5])
+        self.assertEqual(furniture.size.tolist(), [2.0])
+
     def test_the_register_is_clipped_and_read_once_per_sign(self):
         from src.signs import parse_signs
 
