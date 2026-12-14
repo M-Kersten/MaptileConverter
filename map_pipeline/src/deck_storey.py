@@ -30,9 +30,12 @@ SLIVER_M = 0.4
 # is that vertex; this close to an edge there, it splits the edge.
 WELD_M = 0.002
 # The ground under a deck stays at least this far under its top, out of sight;
-# a face of the ground this much under a deck is under it.
+# A face of the ground this much under a deck is under it. A walkway's
+# kerbs are raised off the walkways laid flat, so one that overlaps the
+# walkway on a deck at all takes the kerb to the wrong one (0.75 m up in
+# Utrecht): it goes at a hundredth.
 UNDER_GAP_M = 0.3
-UNDER_SHARE = 0.25
+UNDER_SHARE = {"walkway": 0.01, "other": 0.25}
 # The street this far out from a deck's end is read against its line
 # (`decks.street_heights`): a vertex more than `PIT_M` under it is a pit.
 PIT_REACH_M = 2.0
@@ -263,7 +266,7 @@ def _seat(layers, shapes, tops) -> tuple[int, int]:
     import shapely
 
     from .decks import Sheet
-    from .layered import TERRAIN
+    from .layered import TERRAIN, WALKWAY
 
     sheet = Sheet(layers)
     mesh = layers.mesh
@@ -278,7 +281,8 @@ def _seat(layers, shapes, tops) -> tuple[int, int]:
         rings = [sheet.xy[sheet.loops[sheet.starts[f]: sheet.starts[f] + sheet.sizes[f]]] for f in layered]
         polygons = np.array([shapely.Polygon(r) for r in rings], dtype=object)
         share = shapely.area(shapely.intersection(polygons, covered)) / np.maximum(shapely.area(polygons), 1e-9)
-        under[layered[share >= UNDER_SHARE]] = True
+        limit = np.where(kind[layered] == WALKWAY, UNDER_SHARE["walkway"], UNDER_SHARE["other"])
+        under[layered[share >= limit]] = True
     made = under & (kind != TERRAIN)
     mesh.face_kind = np.where(made, TERRAIN, kind).astype(kind.dtype)
     layers.face_material = np.where(made, -1, layers.face_material)

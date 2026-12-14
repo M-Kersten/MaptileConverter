@@ -125,6 +125,12 @@ def check_built_terrain(report: CheckReport, work_dir: Path, terrain) -> None:
     want_vertices = len(mesh.vertices)
     want_quads = int((mesh.face_sizes == 4).sum())
     want_others = len(mesh.face_sizes) - want_quads
+    # The streets on the bridge decks are the ground's too: triangles over the
+    # sheet, on vertices of their own where they are not the street's.
+    storey = getattr(getattr(terrain, "layers", terrain), "storey", None)
+    if storey is not None:
+        want_vertices += len(storey.vertices)
+        want_others += len(storey.faces)
     plan = (
         f"a mesh of {want_vertices} vertices, {want_quads} quads and "
         f"{want_others} triangles"
