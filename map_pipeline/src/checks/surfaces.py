@@ -61,4 +61,4 @@ def check_surfaces(report: CheckReport, surfaces, terrain) -> None:
 
 
 # How the pipeline runs these: (rank in validation.json, call with the run).
-CHECKS = ((100, lambda report, run: check_surfaces(report, run.surfaces, run.terrain)),)
+CHECKS = ((100, lambda report, run: check_surfaces(report, run.ground.surfaces, run.survey.terrain)),)

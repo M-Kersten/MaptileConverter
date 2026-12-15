@@ -380,7 +380,6 @@ class TestTrafficSigns(unittest.TestCase):
         lowest plate at the clearance, and a sign list that reads back."""
         import gzip
         import math
-        from unittest import mock
 
         from src.geo import GeoContext
         from src.signs import build_signs, save_signs, write_sign_list
@@ -415,12 +414,11 @@ class TestTrafficSigns(unittest.TestCase):
             (work.parent / "_ndw").mkdir(parents=True)
             with gzip.open(work.parent / "_ndw" / "GM0344.json.gz", "wt") as handle:
                 json.dump(features, handle)
-            # No walls to fix a pole to: the BGT is not asked.
-            with mock.patch("src.sign_poles.bgt_barriers", return_value=[]):
-                result = build_signs(
-                    bbox, work, terrain=Ground(), network=road,
-                    signs_cfg={"municipalities": ["GM0344"], "commons": False},
-                )
+            # No plan, so no walls to fix a pole to.
+            result = build_signs(
+                bbox, work, terrain=Ground(), network=road,
+                signs_cfg={"municipalities": ["GM0344"], "commons": False},
+            )
             path = save_signs(result, work / "signs.npz")
             listed = json.loads(write_sign_list(result, geo, Path(tmp) / "out").read_text())
             # Read whole, and closed, before the folder goes.

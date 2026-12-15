@@ -222,15 +222,9 @@ DEFAULTS: dict[str, Any] = {
     "trees": {
         "enabled": True,
         # BGT registers individual trees as points. Heights come from AHN.
-        "api_url": (
-            "https://api.pdok.nl/lv/bgt/ogc/v1/collections/"
-            "vegetatieobject_punt/items"
-        ),
         "wcs_url": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
-        "page_limit": 1000,
         "timeout_s": 180,
         "max_retries": 4,
-        "max_pages": 200,
         # A BGT point marks the trunk; the crown top is metres off it, so the
         # canopy height is the local maximum within this radius.
         "crown_search_m": 3.0,
@@ -336,10 +330,6 @@ DEFAULTS: dict[str, Any] = {
         # A ceiling on bicycles in racks, which are the one piece of
         # furniture that comes by the thousand near a station.
         "max_bicycles": 1500,
-        "page_limit": 1000,
-        "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
         "lamp_height_m": 5.0,
         "bollard_height_m": 0.9,
         "bench_length_m": 1.8,
@@ -410,10 +400,7 @@ DEFAULTS: dict[str, Any] = {
         "markings": True,
         # Manhole lids and gully grates from the BGT.
         "covers": True,
-        "page_limit": 1000,
         "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
         # How far paint lies above the road it is on. Enough to stay clear of
         # the surface in a depth buffer, too little to cast a shadow.
         "marking_lift_m": 0.03,
@@ -425,10 +412,6 @@ DEFAULTS: dict[str, Any] = {
         # over one square kilometre of Utrecht centre, 1563 separations drawn
         # as lines and 1450 more drawn as polygons.
         "enabled": True,
-        "page_limit": 1000,
-        "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
         # How finely a swept line is cut before the height profile is thinned.
         "step_m": 1.0,
         # How far a barrier may stray from the ground between vertices. Cutting
@@ -500,10 +483,6 @@ DEFAULTS: dict[str, Any] = {
         # way down into a car park: where the survey shows its mouth, it gets
         # one too, a headwall, a cap and a short tube, as a tunnel does.
         "car_park_ramps": True,
-        "page_limit": 1000,
-        "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
     },
     "rails": {
         # BGT spoor: one centreline per running track, with the function that
@@ -521,10 +500,6 @@ DEFAULTS: dict[str, Any] = {
         # (railway=stop) from OpenStreetMap, written with the track through
         # each stop to output/<name>/station.json.
         "osm": True,
-        "page_limit": 1000,
-        "timeout_s": 180,
-        "max_retries": 4,
-        "max_pages": 200,
     },
     "usage": {
         # BAG building function, joined to 3DBAG on the building id.
@@ -675,7 +650,16 @@ DETAIL_PRESETS: dict[str, dict] = {
 # Settings that no longer do anything, and what took their place. A config
 # that still carries one loads, and says so, rather than failing or being
 # silently ignored.
+_READ_ONCE = "the BGT is read once, by the plan, with the surfaces' fetch settings"
+_FETCH = ("page_limit", "timeout_s", "max_retries", "max_pages")
 RETIRED: dict[str, str] = {
+    **{f"{section}.{key}": _READ_ONCE
+       for section, keys in (
+           ("barriers", _FETCH), ("structures", _FETCH), ("rails", _FETCH), ("furniture", _FETCH),
+           ("traffic", ("page_limit", "max_retries", "max_pages")),
+           ("trees", ("api_url", "page_limit", "max_pages")),
+       )
+       for key in keys},
     "terrain.mesh_vertices_per_side": "the terrain is a regular grid; set terrain.grid_m",
     "terrain.simplify_tolerance_m": "the terrain is a regular grid; set terrain.grid_m",
     "terrain.breaklines": "the terrain is a regular grid with the roads laid on top",

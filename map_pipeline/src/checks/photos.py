@@ -95,12 +95,12 @@ def check_photo_textures(report: CheckReport, textures, out_dir: Path, work_dir:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 def _street_photos(report: CheckReport, run) -> None:
     if run.want.photos:
-        check_street_photos(report, run.street_photos)
+        check_street_photos(report, run.survey.street_photos)
 
 
 def _photo_textures(report: CheckReport, run) -> None:
     if run.want.photos and not run.args.skip_blender:
-        check_photo_textures(report, run.photo_textures, run.out_dir, run.work_dir)
+        check_photo_textures(report, run.objects.photo_textures, run.out_dir, run.work_dir)
 
 
 CHECKS = ((210, _street_photos), (220, _photo_textures))

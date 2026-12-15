@@ -1397,6 +1397,11 @@ def save_buildings(
     return path
 
 
+def _bag_number(identifier: str) -> str:
+    """The BAG pand number in a 3DBAG id: ``NL.IMBAG.Pand.0344100000149167``."""
+    return str(identifier).rsplit(".", 1)[-1].split("-", 1)[0]
+
+
 def build_buildings(
     bbox: BBox,
     work_dir: Path,
@@ -1407,12 +1412,16 @@ def build_buildings(
     passage_areas=None,
     landmarks=None,
     osm=None,
+    not_buildings: set[str] | frozenset[str] = frozenset(),
 ) -> BuildingSet:
     """Fetch, clean and ground the buildings for `bbox`, and say what each is.
 
     `passage_areas`, the roads and water at ground level
     (`passages.fetch_passage_areas`), get a tunnel through every building
     they run under.
+
+    `not_buildings`, BAG pand numbers, are left out: what the BAG registers
+    as a pand but the plan says is something else (`plan.RULES`).
 
     `landmarks` (`landmarks.fetch_landmarks`) marks the churches, towers and
     rijksmonumenten before the facades are chosen; `osm` (`osm_ways`) gives
@@ -1434,6 +1443,10 @@ def build_buildings(
     )
     for note in notes:
         LOG.warning("%s", note)
+    if not_buildings:
+        kept = [b for b in result.buildings if _bag_number(b.identifier) not in not_buildings]
+        LOG.info("%d BAG pands left out as no building (stairs)", len(result.buildings) - len(kept))
+        result.buildings = kept
 
     if not result.buildings:
         raise ServiceError(

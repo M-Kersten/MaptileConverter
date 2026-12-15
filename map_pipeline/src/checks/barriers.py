@@ -180,11 +180,11 @@ def _barriers(report: CheckReport, run) -> None:
     # Against what they were placed on: the model's own surface, which
     # is the road where there is one and the terrain as drawn elsewhere.
     check_barriers(
-        report, run.barriers if run.want.barriers else None, run.terrain.surface,
-        deck_at=run.deck_at,
+        report, run.works.barriers if run.want.barriers else None, run.survey.terrain.surface,
+        deck_at=run.works.deck_at,
         # The ground at a tunnel mouth was reshaped after the barriers
         # were stood on it; what stands there says nothing about them.
-        mouths=getattr(getattr(run.terrain, "mesh", None), "mouths", None),
+        mouths=getattr(getattr(run.survey.terrain, "mesh", None), "mouths", None),
     )
 
 

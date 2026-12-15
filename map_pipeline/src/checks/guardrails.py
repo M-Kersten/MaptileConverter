@@ -130,7 +130,7 @@ def check_guardrails(report: CheckReport, guardrails, ground, work_dir: Path | N
 def _guardrails(report: CheckReport, run) -> None:
     if bool(run.config.layered.get("guardrails", True)):
         check_guardrails(
-            report, run.guardrails, run.ground_layers,
+            report, run.ground.guardrails, run.ground.ground_layers,
             work_dir=None if run.args.skip_blender else run.work_dir,
         )
 

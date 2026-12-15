@@ -98,6 +98,31 @@ class TestTrackProfiles(unittest.TestCase):
             grade = np.abs(np.diff(top) / np.diff(points[:, 0]))
             self.assertLessEqual(float(grade.max()), GRADE[KIND_TRAIN] + 1e-6)
 
+    def test_a_deck_carries_the_raised_track_and_not_the_tram_under_it(self):
+        """Under the viaduct by Utrecht Centraal a tram runs at grade, inside
+        the deck's outline: taken for the deck's beds, it brought a piece of
+        the deck down to the road."""
+        import shapely
+
+        from src.rails import KIND_TRAIN, KIND_TRAM, RailLine
+        from src.track_profile import plan_profiles
+
+        on_deck = RailLine(np.array([[0.0, 0.0], [40.0, 0.0]]), KIND_TRAIN, 1)
+        under = RailLine(np.array([[0.0, 5.0], [40.0, 5.0]]), KIND_TRAM, 0)
+        profiles = plan_profiles(
+            [on_deck, under],
+            dtm=lambda x, y: np.where(_x(y) > 2.5, 0.3, np.nan),
+            dsm=lambda x, y: np.full(np.shape(x), 5.6),
+        )
+        beds = profiles.bed_points(shapely.box(-1.0, -3.0, 41.0, 8.0))
+        self.assertGreater(len(beds), 30)
+        # A tram on a deck is set in its paving, with no bed.
+        tram = plan_profiles([RailLine(np.array([[0.0, 0.0], [40.0, 0.0]]), KIND_TRAM, 1)],
+                             dsm=lambda x, y: np.full(np.shape(x), 5.6))
+        self.assertEqual(len(tram.bed_points(shapely.box(-1.0, -3.0, 41.0, 8.0))), 0)
+        self.assertTrue((np.abs(beds[:, 1]) < 0.01).all())  # the raised track's only
+        self.assertGreater(float(beds[:, 2].min()), 5.0)
+
     def test_a_run_goes_straight_through_a_switch_and_the_turnout_starts_on_it(self):
         from src.rails import KIND_TRAIN, RailLine
         from src.track_profile import plan_profiles, runs

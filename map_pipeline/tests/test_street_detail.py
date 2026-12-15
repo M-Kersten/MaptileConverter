@@ -572,6 +572,57 @@ class UnderBridgeTests(unittest.TestCase):
         np.testing.assert_allclose(z2[4:], 0.2)  # under water only: the bed
         self.assertEqual(changed, 4)
 
+    def test_a_street_corner_just_inside_the_deck_stays_the_street(self):
+        """A corner of the footpath a few centimetres inside a deck's outline,
+        at a quay wall's top, took the wharf beside the deck and pulled the
+        path 4 m down to it. Only what lies under the deck alone moves."""
+        import shapely
+
+        from src.decks import under_decks
+
+        xy = np.array([
+            [0.1, 5.0],  # the street's corner, just inside the deck
+            [-3, 4], [-3, 6],  # the street beside the deck
+            [3, 4], [3, 6],  # under the deck alone
+        ], dtype=float)
+        z = np.full(5, 5.1)
+        faces = [[1, 0, 2], [0, 3, 4]]
+        deck = shapely.box(0.0, 0.0, 10.0, 10.0)
+
+        def ground(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where(x < 0, 5.1, np.where(x > 10, 1.2, np.nan))
+
+        z2, _ = under_decks(xy, z, np.concatenate(faces), np.array([3, 3]), np.array([False, False]),
+                            [(deck, np.array([1.0, 0.0]))], ground)
+        self.assertEqual(z2[0], 5.1)
+        np.testing.assert_allclose(z2[3:], 1.2)  # the lower side still wins under it
+
+    def test_a_path_under_a_long_deck_runs_from_one_end_to_the_other(self):
+        """The cycle path under the tracks west of Utrecht Centraal runs 115 m
+        under the railway's deck, from 1.3 m at one end to 0.3 m at the other.
+        Each half read only its own end, and the path stepped 1.1 m halfway.
+        Two ends a path can climb between, it climbs between them."""
+        import shapely
+
+        from src.decks import under_decks
+
+        x = np.array([10.0, 57.5, 100.0])
+        xy = np.column_stack([np.r_[x, x], np.r_[np.full(3, -1.0), np.full(3, 1.0)]])
+        z = np.full(6, 4.3)  # the deck, which the survey read as ground
+        faces = [[0, 1, 4, 3], [1, 2, 5, 4]]
+        deck = shapely.box(0.0, -3.0, 115.0, 3.0)
+
+        def ground(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where(x < 0, 1.3, np.where(x > 115, 0.3, np.nan))
+
+        z2, _ = under_decks(xy, z, np.concatenate(faces), np.array([4, 4]), np.array([False, False]),
+                            [(deck, np.array([1.0, 0.0]))], ground)
+        # Read 0.6 m past either end: from -0.6 to 115.6.
+        want = 1.3 - (x + 0.6) / 116.2
+        np.testing.assert_allclose(z2[:3], want, atol=1e-6)
+        np.testing.assert_allclose(z2[3:], want, atol=1e-6)
 
     def test_the_bed_beside_a_bridge_stays_under_the_water(self):
         """The survey's ridge under a bridge spills past the deck: a water
@@ -710,10 +761,8 @@ class BridgeBodyTests(unittest.TestCase):
         self.assertAlmostEqual(float(self._deck_top(made, 0.0).max()), 5.0 + 0.05, delta=0.01)
 
     def test_what_stands_on_a_hump_stands_on_it(self):
-        """`deck_surface`, which parapets, trees and lamps stand on, gives the
+        """`DeckPlan.at`, which parapets, trees and lamps stand on, gives the
         tops the bridges stage builds."""
-        from unittest import mock
-
         import src.structures as structures
         from src.geo import BBox
 
@@ -732,12 +781,13 @@ class BridgeBodyTests(unittest.TestCase):
 
             surface = sample
 
-        with mock.patch.object(structures, "fetch_current", lambda *a, **k: (rows, None)):
-            at = structures.deck_surface(
-                BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={}, terrain=Terrain(),
-                dsm_sampler=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.8),
-                water=[Water()],
-            )
+        from src.plan import Plan
+
+        at = structures.plan_decks(
+            BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={}, terrain=Terrain(),
+            dsm_sampler=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.8),
+            water=[Water()], bgt=Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"overbruggingsdeel": rows}),
+        ).at
         np.testing.assert_allclose(at(np.array([42.0, 50.0, 58.0]), np.array([50.0, 50.0, 50.0])),
                                    [3.1, 3.85, 3.1], atol=1e-6)
         # Past the end, within reach: the street the hump comes down to.
@@ -758,11 +808,51 @@ class BridgeBodyTests(unittest.TestCase):
         passage = shapely.box(3.0, -10.0, 5.0, 10.0)
         made = dict((kind, tris) for tris, kind in bridge_body(
             [_ring(-7.0, -2.0, 7.0, 2.0)], 4.0, ground_at=wharf, wet=wet, water_level=0.6,
-            passages=[passage],
+            passages=[(passage, 2.5)],
         ))
         arch = made[KIND_ARCH]
         inside = (arch[:, :, 0] > 3.3) & (arch[:, :, 0] < 4.7)
         np.testing.assert_allclose(arch[:, :, 2][inside], 1.0 + 2.5, atol=1e-6)
+
+    def test_a_path_under_a_railway_deck_runs_through_it(self):
+        """The cycle path under the tracks west of Utrecht Centraal runs 50 m
+        under the railway's deck, which also spans a canal. The deck over the
+        land was an abutment down into the ground, and the path ran into it.
+        It is a way through: a ceiling its clearance over the floor, walls
+        from the floor up to it along its sides, the abutment either side."""
+        import shapely
+
+        from src.structures import KIND_ARCH, KIND_BRIDGE_SIDE, bridge_body
+
+        wet = shapely.box(-3.0, -50.0, 3.0, 50.0)
+        path = shapely.box(10.0, -2.0, 70.0, 2.0)
+
+        def ground(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            on_path = shapely.contains_xy(path.buffer(0.01), x, y)
+            return np.where(np.abs(x) <= 3.0, -1.0, np.where(on_path, 0.5, 4.0))
+
+        made = dict((kind, tris) for tris, kind in bridge_body(
+            [_ring(-7.0, -10.0, 60.0, 10.0)], 4.5, ground_at=ground, wet=wet, water_level=0.6,
+            passages=[(path, 2.8)],
+        ))
+        under = made[KIND_ARCH]
+        x, y, z = under[..., 0], under[..., 1], under[..., 2]
+        # The ceiling over the path, and the abutment beside it, buried.
+        ceiling = ((x > 11) & (np.abs(y) < 1.9)).all(axis=1)
+        np.testing.assert_allclose(z[ceiling], 0.5 + 2.8, atol=1e-6)
+        beside = ((x > 11) & (np.abs(y) > 2.1)).all(axis=1)
+        np.testing.assert_allclose(z[beside], 4.0 - 0.3, atol=1e-6)
+        # Walls along both sides of the path, from under its floor to the ceiling.
+        sides = made[KIND_BRIDGE_SIDE]
+        for edge in (-2.0, 2.0):
+            wall = (np.abs(sides[..., 1] - edge) < 1e-6).all(axis=1) & (sides[..., 0] > 10).all(axis=1)
+            self.assertGreater(len(sides[wall]), 50)
+            self.assertAlmostEqual(float(sides[wall][..., 2].min()), 0.5 - 0.3, places=6)
+            self.assertAlmostEqual(float(sides[wall][..., 2].max()), 0.5 + 2.8, places=6)
+            # Facing into the path.
+            n = np.cross(sides[wall][:, 1] - sides[wall][:, 0], sides[wall][:, 2] - sides[wall][:, 0])
+            self.assertTrue((np.sign(n[:, 1]) == -np.sign(edge)).all())
 
     def test_a_pier_in_the_canal_splits_the_arch(self):
         """Two arches, quay to pier and pier to quay, landing on the pier: one

@@ -58,9 +58,6 @@ class TestStructures(unittest.TestCase):
             ],
         }
 
-        def fetch(collection, _bbox, **_kwargs):
-            return rows.get(collection, []), SimpleNamespace(summary=lambda: "")
-
         class Terrain:
             # The quays at the decks' height, the canal's bed under them.
             def sample(self, x, y):
@@ -68,10 +65,13 @@ class TestStructures(unittest.TestCase):
                 return np.where((y > 40.0) & (y < 60.0), -1.5, 2.0)
 
         dsm = lambda x, y: np.full(np.shape(np.atleast_1d(x)), 2.0)  # noqa: E731
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(structures, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
+            from src.plan import Plan
+
             built = structures.build_structures(
                 BBox(0.0, 0.0, 100.0, 100.0), Path(tmp), structures_cfg={"tunnels": False},
                 terrain=Terrain(), dsm_sampler=dsm, water=[canal],
+                bgt=Plan.of(BBox(0.0, 0.0, 100.0, 100.0), rows),
             )
         rail = built.tris[built.tri_kind == structures.KIND_RAILING].reshape(-1, 3)
         # Both sides of the first bridge, one side of the second: 3 x 20 m.
@@ -347,14 +347,14 @@ class TestDeckSlab(unittest.TestCase):
                 out[(x >= x0) & (x <= x1)] = z
             return out
 
-        def fetch(collection, _bbox, **_kwargs):
-            return (rows if collection == "overbruggingsdeel" else []), SimpleNamespace(summary=lambda: "")
+        from src.plan import Plan
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(structures, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             built = structures.build_structures(
                 BBox(-50.0, -50.0, 150.0, 150.0), Path(tmp),
                 structures_cfg={"tunnels": False, "railings": False, **(cfg or {})},
                 terrain=self._Flat(), dsm_sampler=dsm,
+                bgt=Plan.of(BBox(-50.0, -50.0, 150.0, 150.0), {"overbruggingsdeel": rows}),
             )
         return built
 

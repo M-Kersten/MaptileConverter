@@ -54,8 +54,7 @@ def check_trees(report: CheckReport, trees, bbox: BBox) -> None:
     report.add(
         "trees_present",
         len(trees) > 0,
-        f"{len(trees)} trees ({trees.superseded_dropped} superseded BGT "
-        f"versions dropped)",
+        f"{len(trees)} trees ({trees.twins_dropped} registered twice, dropped)",
     )
     report.add(
         "trees_inside_bbox",
@@ -119,6 +118,6 @@ def check_trees(report: CheckReport, trees, bbox: BBox) -> None:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (90, lambda report, run: check_trees(
-        report, run.trees if run.want.trees else None, run.config.bbox
+        report, run.objects.trees if run.want.trees else None, run.config.bbox
     )),
 )

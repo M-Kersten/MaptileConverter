@@ -108,6 +108,73 @@ class StreetOnADeckTests(unittest.TestCase):
         loops = np.asarray(fields["face_loops"])
         self.assertLess(int(loops.max()), len(fields["vertices"]))
 
+    def test_an_end_corner_on_the_path_along_the_water_takes_the_end(self):
+        """The corner of an end where the path along the water runs under the
+        deck, 2.7 m below it, with no street read past it: at its own height
+        a corner of the canal bridge by the station came down to it."""
+        import shapely
+
+        from src.decks import END_DROP_M, Sheet, deck_ends
+
+        ground, _, _, _, wet = _canal_street()  # before the storeys share its ends
+        sheet = Sheet(ground)
+        corner = int(np.flatnonzero(np.hypot(*(sheet.xy - [1070.0, 2075.0]).T) < 1e-6)[0])
+        sheet.mesh.vertices[corner, 2] = 0.3
+        # Past the corner, from 0.6 m on, the readings fall on the path's
+        # own wharf.
+        path = shapely.box(1060.0, 2074.5, 1069.4, 2075.5)
+        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet,
+                         wet=wet, others=path)
+        end = [e for e in ends if corner in e.vertices.tolist()][0]
+        # It takes its neighbour's along the end, and none is off the level
+        # by more than a street that runs onto a deck can be.
+        k = end.vertices.tolist().index(corner)
+        self.assertEqual(end.z[k], end.z[k - 1])
+        self.assertLessEqual(float(np.abs(end.z - 3.0).max()), END_DROP_M)
+
+    def test_an_end_corner_on_the_wharf_under_the_street_stays_out_of_the_end(self):
+        """The corner of a bridge's end over the wharf on the Oudegracht, 4.2 m
+        under the street past it: the end read the street and lifted the
+        wharf's corner to it, and the wharf beside the bridge sloped 4 m up
+        in 1.5. A deck's end joins only the street's own edge."""
+        import shapely
+
+        from src.decks import Sheet, deck_ends
+
+        ground, _, _, _, wet = _canal_street()
+        sheet = Sheet(ground)
+        corner = int(np.flatnonzero(np.hypot(*(sheet.xy - [1070.0, 2075.0]).T) < 1e-6)[0])
+        # Only the wharf's faces have the corner: the street past it is read
+        # as it was.
+        sheet.z_at = Sheet(_canal_street()[0]).z_at
+        sheet.mesh.vertices[corner, 2] = 0.3
+        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet, wet=wet)
+        west = [e for e in ends if (np.abs(e.xy[:, 0] - 1070.0) < 0.05).all()]
+        self.assertEqual(len(west), 1)
+        self.assertNotIn(corner, west[0].vertices.tolist())
+        np.testing.assert_allclose(west[0].z, 3.0, atol=0.05)
+
+    def test_a_pit_past_an_end_is_filled_and_the_wharf_below_is_not(self):
+        """A street vertex past an end a metre under the street is a pit, put
+        on it: at the Viebrug's corner a road face ran 2 m down to the foot of
+        the quay. The wharf beside a bridge on the Oudegracht, 4.3 m under the
+        street, is another level: lifted to the street, it sloped 4 m up."""
+        import shapely
+
+        from src.deck_storey import _fill_pits
+        from src.decks import Sheet, deck_ends
+
+        ground, _, _, _, wet = _canal_street()
+        sheet = Sheet(ground)
+        sheet.z_at = Sheet(_canal_street()[0]).z_at  # the street round them as it was
+        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet, wet=wet)
+        past = int(np.argmin(np.hypot(*(sheet.xy - [1068.0, 2080.0]).T)))
+        sheet.mesh.vertices[past, 0] = 1068.5  # 1.5 m past the end
+        for low, after in ((2.0, 3.0), (-1.3, -1.3)):
+            sheet.mesh.vertices[past, 2] = low
+            _fill_pits(sheet, ends, [])
+            self.assertAlmostEqual(float(sheet.mesh.vertices[past, 2]), after, delta=0.05)
+
     def test_no_railing_crosses_an_end(self):
         """Along the deck's sides over the canal, never across the street at
         its ends."""
@@ -134,13 +201,21 @@ class StreetOnADeckTests(unittest.TestCase):
 
 
 class RailwayDeckTests(unittest.TestCase):
-    def test_a_deck_that_carries_track_stays_level_to_its_ends(self):
+    def test_a_deck_that_carries_track_is_built_to_its_beds(self):
         """In the yard at Utrecht a railway deck came down 1.4 m to the paving
-        past its end, under rails that stayed level."""
+        past its end, under rails that stayed level; and, read off the survey
+        over the rails, its top stood up to 0.2 m into the ballast."""
+        import shapely
+
         from src.structures import KIND_DECK, StructurePart, plan_decks
 
         ground, areas, plan, deck, wet = _canal_street()
-        track = np.array([[1060.0, 2080.0], [1100.0, 2080.0]])
+        bed = np.column_stack([np.arange(1060.0, 1101.0), np.full(41, 2080.0), np.full(41, 3.45)])
+
+        class Beds:
+            def bed_points(self, outline):
+                return bed[shapely.contains_xy(outline, bed[:, 0], bed[:, 1])]
+
         part = StructurePart(rings=[_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], kind=KIND_DECK, level=1)
         railway = plan_decks(
             _bbox(), structures_cfg={"deck_planes": False}, terrain=types.SimpleNamespace(
@@ -148,11 +223,12 @@ class RailwayDeckTests(unittest.TestCase):
                 surface=ground.surface_at,
             ),
             dsm_sampler=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.6),
-            water=None, parts=[part], tracks=[track],
+            water=None, parts=[part], tracks=Beds(),
         )
         self.assertEqual(railway.ends[id(part)], [])
         top = railway.profiles[id(part)]
-        np.testing.assert_allclose(top(np.array([1070.0, 1080.0, 1090.0]), np.full(3, 2080.0)), 3.6, atol=0.05)
+        # At the beds, not at the 3.6 m the survey read over the rails.
+        np.testing.assert_allclose(top(np.array([1070.0, 1080.0, 1090.0]), np.full(3, 2080.0)), 3.45, atol=0.01)
         # The same deck without the track comes down to its streets.
         self.assertTrue(plan.ends[id(deck)])
 

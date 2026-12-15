@@ -48,4 +48,4 @@ def check_harbour(report: CheckReport, harbour) -> None:
 
 
 # How the pipeline runs these: (rank in validation.json, call with the run).
-CHECKS = ((110, lambda report, run: check_harbour(report, run.harbour)),)
+CHECKS = ((110, lambda report, run: check_harbour(report, run.ground.harbour)),)

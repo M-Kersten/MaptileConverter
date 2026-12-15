@@ -145,10 +145,10 @@ def check_bare_buildings(report: CheckReport, run) -> None:
     from ..facades.walls import OPEN_KINDS
     from ..kinds import PEOPLE_USES
 
-    walls, plan = getattr(run, "walls", None), getattr(run, "wall_plan", None)
+    walls, plan = run.objects.walls, run.objects.wall_plan
     if walls is None or plan is None:
         return
-    owners = run.buildings.buildings
+    owners = run.objects.buildings.buildings
     opened = {r.building for r in walls.openings}
     bare = sorted(
         i for i in {key[0] for key in plan.chosen} - opened
@@ -169,9 +169,9 @@ def check_bare_buildings(report: CheckReport, run) -> None:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (30, lambda report, run: check_buildings(
-        report, run.buildings, max_height_m=float(run.config.buildings["max_height_m"])
+        report, run.objects.buildings, max_height_m=float(run.config.buildings["max_height_m"])
     )),
-    (40, lambda report, run: check_buildings_on_terrain(report, run.buildings, run.terrain)),
-    (50, lambda report, run: check_passages(report, run.buildings)),
+    (40, lambda report, run: check_buildings_on_terrain(report, run.objects.buildings, run.survey.terrain)),
+    (50, lambda report, run: check_passages(report, run.objects.buildings)),
     (56, check_bare_buildings),
 )

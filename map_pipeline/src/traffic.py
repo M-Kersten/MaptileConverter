@@ -40,7 +40,6 @@ from typing import Callable
 import numpy as np
 
 from .geo import BBox
-from .http_util import short_error
 
 LOG = logging.getLogger(__name__)
 
@@ -1545,28 +1544,26 @@ def signs_from_set(sign_set) -> list[Sign]:
 
 
 def build_traffic(
-    bbox: BBox,
+    bgt,
     work_dir: Path,
     *,
     traffic_cfg: dict,
     terrain,
     deck_at: Callable | None = None,
     network=None,
-    fetch_bgt: Callable | None = None,
     osm=None,
     signs=None,
 ) -> TrafficSet:
-    """Fetch what is switched on and build the meshes.
+    """Build what is switched on over the plan's area (`bgt`, a `plan.Plan`).
 
     `osm` is an OpenStreetMap read already made (`osm_ways`); without one the
     stage reads its own when lines or lights need it. `signs` are the traffic
     signs the signs stage placed (`signs.SignSet`): drawn there, and read here
     only for the teeth painted under a give-way sign.
     """
-    from .bgt import fetch_current
     from .osm_ways import OsmData, fetch_osm_ways
 
-    fetch_bgt = fetch_bgt or fetch_current
+    bbox = bgt.bbox
     want_signals = bool(traffic_cfg.get("signals", True))
     want_markings = bool(traffic_cfg.get("markings", True))
     want_covers = bool(traffic_cfg.get("covers", True))
@@ -1578,22 +1575,6 @@ def build_traffic(
             deck = np.asarray(deck_at(x, y), dtype=np.float64)
             z = np.where(np.isfinite(deck) & (deck > z), deck, z)
         return z
-
-    def bgt(collection: str) -> list[dict]:
-        try:
-            features, _ = fetch_bgt(
-                collection,
-                bbox,
-                class_field="plus_type",
-                page_limit=int(traffic_cfg.get("page_limit", 1000)),
-                timeout=float(traffic_cfg.get("timeout_s", 180)),
-                max_retries=int(traffic_cfg.get("max_retries", 4)),
-                max_pages=int(traffic_cfg.get("max_pages", 200)),
-            )
-            return features
-        except Exception as exc:  # noqa: BLE001 - detail, not structure
-            LOG.warning("could not read BGT %s: %s", collection, short_error(exc))
-            return []
 
     if osm is None:
         osm = OsmData()
@@ -1619,7 +1600,7 @@ def build_traffic(
     road, cycle = Carriageway(), Carriageway()
     wegdeel: list[dict] = []
     if want_markings or want_signals:
-        wegdeel = bgt("wegdeel")
+        wegdeel = bgt.features("wegdeel")
         road, cycle = carriageways(wegdeel)
 
     roads = road_index(network, osm)
@@ -1639,7 +1620,7 @@ def build_traffic(
         poles = np.array(
             [
                 f["geometry"]["coordinates"][:2]
-                for f in bgt("paal")
+                for f in bgt.features("paal")
                 if (f.get("properties") or {}).get("plus_type") == "verkeersregelinstallatiepaal"
                 and (f.get("geometry") or {}).get("type") == "Point"
                 and bbox.xmin <= f["geometry"]["coordinates"][0] <= bbox.xmax
@@ -1708,7 +1689,7 @@ def build_traffic(
 
     if want_covers:
         paint = GroundPaint()
-        result.counts.update(paint_covers(paint, bgt("put"), bbox, roads))
+        result.counts.update(paint_covers(paint, bgt.features("put"), bbox, roads))
         paint.keep_inside(bbox)
         if len(paint):
             result.meshes["covers"] = paint.mesh(

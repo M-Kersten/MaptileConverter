@@ -141,25 +141,19 @@ def passage_kind(collection: str, properties: dict) -> str | None:
     return ROAD
 
 
-def fetch_passage_areas(bbox, fetch_current, fetch_kwargs: dict) -> list[PassageArea]:
+def passage_areas(plan) -> list[PassageArea]:
     """Every road, water, paved and platform polygon at ground level, whole,
-    over `bbox`.
+    over the plan's area.
 
     Not clipped to the area: a building on the edge is kept whole, and so is
-    the road under it. The surfaces stage has read the first three already,
-    so on a normal run only the platforms are fetched here.
+    the road under it.
     """
     import shapely
     from shapely.geometry import shape
 
     areas: list[PassageArea] = []
     for collection in ("wegdeel", "waterdeel", "onbegroeidterreindeel", "kunstwerkdeel_vlak"):
-        try:
-            features, _ = fetch_current(collection, bbox, **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - the buildings stay whole
-            LOG.warning("could not read BGT %s for passages under buildings: %s", collection, exc)
-            continue
-        for feature in features:
+        for feature in plan.features(collection):
             kind = passage_kind(collection, feature.get("properties") or {})
             if kind is None or not feature.get("geometry"):
                 continue
@@ -757,7 +751,7 @@ __all__ = [
     "ceiling",
     "cut_passages",
     "cut_roofs",
-    "fetch_passage_areas",
+    "passage_areas",
     "footprint",
     "lining",
     "open_walls",

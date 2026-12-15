@@ -59,17 +59,10 @@ from src.atlases import generate_furniture_texture, generate_tree_texture  # noq
 from src.kit_materials import build_kit_materials  # noqa: E402
 from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
 from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402
-from src.signs import (  # noqa: E402
-    SignSet,
-    build_signs,
-    drop_covered_posts,
-    save_signs,
-    write_sign_list,
-)
+from src.signs import build_signs, drop_covered_posts, save_signs, write_sign_list  # noqa: E402
 from src.furniture import KIND_CHARGER, fetch_chargers  # noqa: E402
 from src.osm_ways import fetch_osm_ways  # noqa: E402
 from src.traffic import (  # noqa: E402
-    TrafficSet,
     build_traffic,
     generate_traffic_texture,
     road_index,
@@ -78,12 +71,8 @@ from src.traffic import (  # noqa: E402
 from src.imagery import build_aerial  # noqa: E402
 from src.roofs import roof_settings  # noqa: E402
 from src.stages import Run, buildings, ground, structures  # noqa: E402
-from src.trees import (  # noqa: E402
-    TreeSet,
-    build_trees,
-    write_tree_list,
-)
-from src.street_photos import StreetPhotoResult, build_street_photos  # noqa: E402
+from src.trees import build_trees, write_tree_list  # noqa: E402
+from src.street_photos import build_street_photos  # noqa: E402
 from src.checks import CheckReport, run_checks, write_report  # noqa: E402
 
 LOG = logging.getLogger("pipeline")
@@ -645,17 +634,15 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             structures=want_structures, photos=want_photos, roofs=want_roofs,
         ),
     )
-    ground.start(run)
-    buildings.start(run)
 
     with Stage("terrain (AHN DTM)", next_step(), total):
         # Cache BGT responses under this run, so a re-run over the same area
         # starts without waiting on the slowest service it uses.
         bgt_cache(work_dir)
-        run.terrain = build_terrain(config.bbox, work_dir, terrain_cfg=config.terrain)
+        run.survey.terrain = build_terrain(config.bbox, work_dir, terrain_cfg=config.terrain)
 
     with Stage("aerial imagery (PDOK)", next_step(), total):
-        run.aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
+        run.survey.aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
 
     with Stage("ground surfaces (BGT roads, paving and green)", next_step(), total):
         ground.bgt_surfaces(run)
@@ -669,9 +656,8 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         # nodes and buildings: what the buildings are and what their ground
         # floors are, and later the road paint and the lights. The same cached
         # tiles the street objects read. A failed read is empty.
-        run.street_osm = None
         if bool(config.facade.get("landmarks", True)) or want_traffic or want_solar:
-            run.street_osm = fetch_osm_ways(config.bbox.buffered(30.0), cache_dir=work_dir / "_osm")
+            run.survey.street_osm = fetch_osm_ways(config.bbox.buffered(30.0), cache_dir=work_dir / "_osm")
         buildings.from_3dbag(run)
 
     if want_roofs:
@@ -684,52 +670,50 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     # The top of every bridge deck, for the things that stand on one: a tree in
     # a planter on a station deck, a parapet along a canal bridge. Read once,
     # as the bridges stage will build the decks.
-    run.surface_at = None
     # A sign post on a bridge stands on it too; and the bridges themselves are
     # built at the heights planned here, so nothing stands beside its deck.
     if want_trees or want_barriers or want_signs or want_structures:
         surface_dsm = ensure_dsm(
-            run.terrain.bbox,
+            run.survey.terrain.bbox,
             work_dir,
             wcs_url=str(config.terrain["wcs_url"]),
             resolution_m=float(config.terrain["resolution_m"]),
             timeout=float(config.terrain["timeout_s"]),
             max_retries=int(config.terrain["max_retries"]),
         )
-        run.surface_at = raster_sampler(surface_dsm) if surface_dsm else None
+        run.survey.surface_at = raster_sampler(surface_dsm) if surface_dsm else None
         structures.decks(run)
 
-    run.trees = TreeSet()
     tree_texture = None
     if want_trees:
         with Stage("trees (BGT points, AHN heights)", next_step(), total):
-            run.trees = build_trees(
-                config.bbox,
+            run.objects.trees = build_trees(
+                run.layout.bgt,
                 work_dir,
                 trees_cfg=config.trees,
-                terrain=run.terrain,
-                buildings=run.buildings,
+                terrain=run.survey.terrain,
+                buildings=run.objects.buildings,
                 # For the water mask: lidar scatter over a canal is six metres
                 # of noise, which any height threshold reads as forest.
-                surfaces=run.surfaces,
+                surfaces=run.ground.surfaces,
                 # Inside the outline: a tree beside a bridge is on the bank.
                 deck_at=(
-                    (lambda x, y: run.deck_at(x, y, reach=0.0)) if run.deck_at is not None else None
+                    (lambda x, y: run.works.deck_at(x, y, reach=0.0)) if run.works.deck_at is not None else None
                 ),
                 # A crane is not a clump of tall trees, nor a stack a hedge;
                 # nor the roof over a platform, or a mast between the rails.
                 keep_off=[
-                    *run.harbour.no_trees,
-                    *(structures.tree_free_railway(config, work_dir)
+                    *run.ground.harbour.no_trees,
+                    *(structures.tree_free_railway(run)
                       if bool(config.trees.get("detect", True)) else []),
                 ],
             )
-            if len(run.trees):
+            if len(run.objects.trees):
                 write_tree_list(
-                    run.trees, config.geo, out_dir,
+                    run.objects.trees, config.geo, out_dir,
                     # What each tree stands in -- street, park, water's
                     # edge, wood, garden -- for Unity's species palette.
-                    class_grid=run.surfaces.class_grid,
+                    class_grid=run.ground.surfaces.class_grid,
                     bbox=config.bbox,
                 )
                 if bool(config.trees["geometry"]):
@@ -738,35 +722,33 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     )
 
     # After the trees, whose crowns hide walls.
-    run.street_photos = StreetPhotoResult()
     if want_photos:
         with Stage("street photos (Mapillary and your own)", next_step(), total):
-            run.street_photos = build_street_photos(
+            run.survey.street_photos = build_street_photos(
                 config.bbox,
                 work_dir,
                 out_dir,
                 photos_cfg=config.photos,
-                buildings=run.buildings,
-                terrain=run.terrain,
+                buildings=run.objects.buildings,
+                terrain=run.survey.terrain,
                 base_dir=REPO_ROOT,
-                aerial_path=run.aerial.path,
-                trees=run.trees if len(run.trees) else None,
+                aerial_path=run.survey.aerial.path,
+                trees=run.objects.trees if len(run.objects.trees) else None,
                 # A photo taken on a bridge stands on its deck.
-                deck_at=run.deck_at,
+                deck_at=run.works.deck_at,
             )
             # The walls the photos reached, and the paving as they see it.
             buildings.photo_walls(run)
             ground.paving_from_photos(run)
 
-    run.signs = SignSet()
     sign_texture = None
     if want_signs:
         with Stage("traffic signs (NDW)", next_step(), total):
-            run.signs = build_signs(
+            run.objects.signs = build_signs(
                 config.bbox,
                 work_dir,
                 signs_cfg=config.signs,
-                terrain=run.terrain,
+                terrain=run.survey.terrain,
                 # Each sign is turned to its own road section. Cached by the
                 # surfaces stage when it read them; read here when it did not.
                 network=fetch_centrelines(
@@ -776,32 +758,33 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     max_retries=int(config.surfaces["max_retries"]),
                     cache_dir=work_dir / "_bgt",
                 ),
-                # What a pole stands on or among: the decks, the ground and
-                # its walls and water, the buildings.
-                deck_plan=run.deck_plan,
-                surfaces=run.surfaces,
-                buildings=run.buildings,
+                # What a pole stands on or among: the BGT's walls and
+                # fences, the decks, the ground and its walls and water, the
+                # buildings.
+                plan=run.layout.bgt,
+                deck_plan=run.works.deck_plan,
+                surfaces=run.ground.surfaces,
+                buildings=run.objects.buildings,
             )
-            if len(run.signs):
-                save_signs(run.signs, work_dir / "signs.npz")
-                write_sign_list(run.signs, config.geo, out_dir)
-                sign_texture = run.signs.atlas.path
+            if len(run.objects.signs):
+                save_signs(run.objects.signs, work_dir / "signs.npz")
+                write_sign_list(run.objects.signs, config.geo, out_dir)
+                sign_texture = run.objects.signs.atlas.path
 
     # After the signs, whose give-way signs get their teeth painted here, and
     # before the furniture: the signal poles this draws with their lights
     # are BGT points the furniture stage would otherwise draw blank.
-    run.traffic = TrafficSet()
     traffic_texture = None
     if want_traffic:
         with Stage("traffic lights and road markings (OSM, BGT)", next_step(), total):
-            run.traffic = build_traffic(
-                config.bbox,
+            run.objects.traffic = build_traffic(
+                run.layout.bgt,
                 work_dir,
                 traffic_cfg=config.traffic,
-                terrain=run.terrain,
+                terrain=run.survey.terrain,
                 # A zebra on a bridge lies on the deck, not on the canal bed.
                 deck_at=(
-                    (lambda x, y: run.deck_at(x, y, reach=0.0)) if run.deck_at is not None else None
+                    (lambda x, y: run.works.deck_at(x, y, reach=0.0)) if run.works.deck_at is not None else None
                 ),
                 # Cached by the ground stage when it read it; an empty network
                 # on failure, and the signs then find their road without it.
@@ -812,19 +795,16 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     max_retries=int(config.surfaces["max_retries"]),
                     cache_dir=work_dir / "_bgt",
                 ),
-                osm=run.street_osm,
-                signs=run.signs,
+                osm=run.survey.street_osm,
+                signs=run.objects.signs,
             )
-            if len(run.traffic):
+            if len(run.objects.traffic):
                 traffic_texture = generate_traffic_texture(work_dir)
-                write_traffic_list(run.traffic, config.geo, out_dir)
+                write_traffic_list(run.objects.traffic, config.geo, out_dir)
 
-    run.furniture = FurnitureSet()
-    run.furniture_texture = None
-    run.osm = None
     if want_furniture:
         with Stage("street furniture (BGT, NDW, OpenStreetMap, Mapillary)", next_step(), total):
-            roads = run.traffic.roads
+            roads = run.objects.traffic.roads
             if roads is None:
                 roads = road_index(
                     fetch_centrelines(
@@ -834,20 +814,20 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                         max_retries=int(config.surfaces["max_retries"]),
                         cache_dir=work_dir / "_bgt",
                     ),
-                    run.street_osm,
+                    run.survey.street_osm,
                 )
-            run.furniture = (
+            run.objects.furniture = (
                 build_furniture(
-                    config.bbox,
+                    run.layout.bgt,
                     work_dir,
                     furniture_cfg=config.furniture,
-                    terrain=run.terrain,
+                    terrain=run.survey.terrain,
                     # The signal poles the traffic stage drew with their lights.
-                    skip_types=run.traffic.replaces,
+                    skip_types=run.objects.traffic.replaces,
                     # Each piece turned to its road, and off the carriageway.
                     roads=roads,
-                    buildings=run.buildings,
-                    carriageway=run.traffic.carriageway,
+                    buildings=run.objects.buildings,
+                    carriageway=run.objects.traffic.carriageway,
                     # OpenStreetMap's objects come in below, with Mapillary's,
                     # by `street_details`: one merge for both.
                     osm=None,
@@ -860,25 +840,25 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 if config.furniture["enabled"]
                 else FurnitureSet()
             )
-            run.osm, found = street_details(
-                config, work_dir, run.furniture,
-                buildings=run.buildings, surfaces=run.surfaces, terrain=run.terrain,
-                surface_at=run.surface_at, street_photos=run.street_photos,
+            run.survey.osm, found = street_details(
+                config, work_dir, run.objects.furniture,
+                buildings=run.objects.buildings, surfaces=run.ground.surfaces, terrain=run.survey.terrain,
+                surface_at=run.survey.surface_at, street_photos=run.survey.street_photos,
             )
             if found is not None:
-                run.furniture = found
-                save_furniture(run.furniture, work_dir / "furniture.npz")
-            if len(run.furniture):
-                run.furniture_texture = generate_furniture_texture(work_dir)
+                run.objects.furniture = found
+                save_furniture(run.objects.furniture, work_dir / "furniture.npz")
+            if len(run.objects.furniture):
+                run.objects.furniture_texture = generate_furniture_texture(work_dir)
 
-    if len(run.signs) and len(run.furniture):
+    if len(run.objects.signs) and len(run.objects.furniture):
         # The BGT's bare post where NDW has the pole with its signs.
-        dropped = drop_covered_posts(run.furniture, run.signs, sign_kind=KIND_SIGN)
+        dropped = drop_covered_posts(run.objects.furniture, run.objects.signs, sign_kind=KIND_SIGN)
         if dropped:
-            run.furniture.counts[FURNITURE_KINDS[KIND_SIGN]] = int(
-                (run.furniture.kind == KIND_SIGN).sum()
+            run.objects.furniture.counts[FURNITURE_KINDS[KIND_SIGN]] = int(
+                (run.objects.furniture.kind == KIND_SIGN).sum()
             )
-            save_furniture(run.furniture, work_dir / "furniture.npz")
+            save_furniture(run.objects.furniture, work_dir / "furniture.npz")
             LOG.info(
                 "dropped %d BGT sign posts that an NDW pole stands on",
                 dropped,
@@ -910,7 +890,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         # Steel, paint, wood and glass for what the furniture atlas
         # flattened to one colour each (src/kit_materials.py).
         kit = None
-        if run.furniture_texture is not None and bool(
+        if run.objects.furniture_texture is not None and bool(
             config.export.get("pbr_materials", True)
         ):
             kit = build_kit_materials(
@@ -921,12 +901,12 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         write_scene_description(
             name=config.name,
             geo=config.geo,
-            terrain=run.terrain,
-            aerial=run.aerial,
+            terrain=run.survey.terrain,
+            aerial=run.survey.aerial,
             export_cfg=config.export,
             work_dir=work_dir,
             tree_texture=tree_texture,
-            furniture_texture=run.furniture_texture,
+            furniture_texture=run.objects.furniture_texture,
             sign_texture=sign_texture,
             traffic_texture=traffic_texture,
             furniture_cfg=config.furniture,
@@ -941,33 +921,33 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 work_dir, out_dir, args.blender, str(config.export["fbx_name"])
             )
 
-    furniture, photo_textures = run.furniture, run.photo_textures
+    furniture, photo_textures = run.objects.furniture, run.objects.photo_textures
     with Stage("metadata and validation", total, total):
         ground_blocks = ground.metadata(run)
         building_blocks = buildings.metadata(run)
         metadata = build_metadata(
             name=config.name,
             geo=config.geo,
-            terrain=run.terrain,
-            aerial=run.aerial,
+            terrain=run.survey.terrain,
+            aerial=run.survey.aerial,
             buildings=building_blocks.pop("buildings"),
             materials=building_blocks.pop("materials"),
             lod=str(config.buildings["lod"]),
             ahn_model=str(config.terrain["ahn_model"]),
-            trees=run.trees,
+            trees=run.objects.trees,
             extra={
                 "surfaces": ground_blocks.pop("surfaces"),
                 "street_furniture": furniture.stats(),
-                "traffic_signs": run.signs.stats(),
+                "traffic_signs": run.objects.signs.stats(),
                 "landmarks": building_blocks.pop("landmarks"),
-                "traffic": run.traffic.stats(),
+                "traffic": run.objects.traffic.stats(),
                 # The walls, fences and hedges, the guardrails, the railways,
                 # the platforms and the structures.
                 **ground_blocks,
                 "building_function": building_blocks.pop("building_function"),
                 **(
                     {"street_photos": {
-                        **run.street_photos.stats(),
+                        **run.survey.street_photos.stats(),
                         **({"photo_textures": photo_textures.stats()}
                            if photo_textures is not None and len(photo_textures) else {}),
                     }} if want_photos else {}
@@ -993,9 +973,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         credited = ground.credits(run) | buildings.credits(run)
         write_attribution(
             out_dir,
-            mapillary=run.street_photos.uses_mapillary,
+            mapillary=run.survey.street_photos.uses_mapillary,
             # The road paint and lights read OpenStreetMap too.
-            osm=SOURCE_OSM in drawn_from or run.traffic.used_osm or "osm" in credited,
+            osm=SOURCE_OSM in drawn_from or run.objects.traffic.used_osm or "osm" in credited,
             mapillary_objects=SOURCE_MAPILLARY in drawn_from,
             mapillary_textures=bool(
                 photo_textures is not None
@@ -1012,14 +992,14 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         report = run_checks(CheckReport(), run)
         write_report(report, work_dir / "validation.json")
 
-    if args.photo_checks and not args.skip_blender and want_photos and run.street_photos.coverage is not None:
+    if args.photo_checks and not args.skip_blender and want_photos and run.survey.street_photos.coverage is not None:
         # The comparison that started all this: a street photo next to the
         # model seen from the same spot.
         from src.photo_match import write_photo_matches
 
         try:
             written = write_photo_matches(
-                run.street_photos,
+                run.survey.street_photos,
                 photo_textures,
                 out_dir / str(config.export.get("blend_name", "model.blend")),
                 out_dir,

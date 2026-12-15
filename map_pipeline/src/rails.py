@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current
 from .geo import BBox
 
 LOG = logging.getLogger(__name__)
@@ -123,7 +122,6 @@ class RailSet:
     # steep the ground really is there, for the checks.
     read: list = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
-    stats_by_collection: dict[str, str] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.lines)
@@ -461,8 +459,9 @@ def build_track_geometry(
     )
 
 
-def build_rails(bbox: BBox, *, rails_cfg: dict) -> RailSet:
-    """Fetch the tracks: one centreline each, not yet drawn (`draw_rails`).
+def build_rails(bgt) -> RailSet:
+    """The plan's tracks (`plan.Plan`): one centreline each, not yet drawn
+    (`draw_rails`).
 
     Between the two the tracks' beds are planned (`track_profile`), before
     the ground is built: the ground in the railway's own areas is laid to
@@ -470,16 +469,7 @@ def build_rails(bbox: BBox, *, rails_cfg: dict) -> RailSet:
     """
     result = RailSet()
 
-    features, stats = fetch_current(
-        "spoor",
-        bbox,
-        class_field="functie",
-        page_limit=int(rails_cfg.get("page_limit", 1000)),
-        timeout=float(rails_cfg.get("timeout_s", 180)),
-        max_retries=int(rails_cfg.get("max_retries", 4)),
-        max_pages=int(rails_cfg.get("max_pages", 200)),
-    )
-    result.stats_by_collection["spoor"] = stats.summary()
+    features = bgt.features("spoor")
 
     skipped_kind = 0
     tunnels = 0
@@ -507,7 +497,7 @@ def build_rails(bbox: BBox, *, rails_cfg: dict) -> RailSet:
             continue
 
         ident = str(properties.get("lokaal_id") or "")
-        for piece in clip_line_to_bbox(points, bbox):
+        for piece in clip_line_to_bbox(points, bgt.bbox):
             result.lines.append(RailLine(piece, kind, level, ident))
 
     result.counts["tracks_skipped_not_rail"] = skipped_kind

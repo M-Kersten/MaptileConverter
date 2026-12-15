@@ -510,6 +510,7 @@ going between gates.
 | `woonwijk` | 193300 445300 193700 445700 | Arnhem Bronbeek: 397 buildings, 390 houses, mostly 1900 to 1944 |
 | `bedrijven` | 109950 389000 110350 389400 | Hazeldonk: 25 buildings, offices and sheds, motorway, water |
 | `nieuwbouw` | 133300 456100 133700 456500 | Leidsche Rijn, Utrecht: buildings after 2000, apartment blocks |
+| `station` | 135830 455680 136230 456080 | Utrecht Centraal, west side: 7.8 km of train and fast-tram track, 13 decks, 9 track beds on a deck, 87 paths and lanes under a deck, 15 stairs under a building. Counted on 2026-12-15 by the plan. Its underpass is the test clip in `map_pipeline/tests/data/station_underpass.json.gz` |
 
 ## Appendix B. Facade values where nothing was measured
 

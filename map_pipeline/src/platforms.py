@@ -59,8 +59,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current
-from .geo import BBox
 from .track_profile import JOIN_ANGLE_DEG, JOIN_M, PLATFORM_ZONE_M
 
 LOG = logging.getLogger(__name__)
@@ -222,10 +220,9 @@ def _polygons(geometry) -> list:
     return out
 
 
-def fetch_outlines(
-    bbox: BBox, fetch_kwargs: dict | None = None, *, at_grade_only: bool = True,
-) -> tuple[list, dict]:
-    """Every platform outline at ground level over `bbox`, clipped to it.
+def platform_outlines(bgt, *, at_grade_only: bool = True) -> tuple[list, dict]:
+    """Every platform outline at ground level in the plan (`plan.Plan`),
+    clipped to its area.
 
     Without `at_grade_only`, those on a viaduct or below ground as well: not
     built, but no place for a tree either (`no_trees`).
@@ -233,10 +230,9 @@ def fetch_outlines(
     import shapely
     from shapely.geometry import shape
 
-    features, _ = fetch_current("kunstwerkdeel_vlak", bbox, **dict(fetch_kwargs or {}))
-    box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
+    box = shapely.box(*bgt.bbox.as_list())
     outlines, counts = [], {"outlines": 0, "skipped_not_at_grade": 0}
-    for feature in features:
+    for feature in bgt.features("kunstwerkdeel_vlak"):
         properties = feature.get("properties") or {}
         if str(properties.get("type") or "").strip().lower() != "perron":
             continue
@@ -266,7 +262,7 @@ def fetch_outlines(
 TREE_FREE_TRACK_M = 2.0
 
 
-def no_trees(bbox: BBox, rails, fetch_kwargs: dict | None = None) -> list:
+def no_trees(bgt, rails) -> list:
     """Where the canopy detector is to find no tree on a railway: the train
     platforms and the beds of the train tracks, as shapely outlines (RD).
 
@@ -297,7 +293,7 @@ def no_trees(bbox: BBox, rails, fetch_kwargs: dict | None = None) -> list:
     )
     out = [beds]
     tracks = _Tracks(lines, [np.zeros(1)] * len(lines))
-    outlines, _ = fetch_outlines(bbox, fetch_kwargs, at_grade_only=False)
+    outlines, _ = platform_outlines(bgt, at_grade_only=False)
     for polygon in outlines:
         edge, _ = _edge(shapely.segmentize(polygon, STEP_M), tracks)
         if edge is not None:
@@ -441,14 +437,7 @@ def _osm_station(osm, outlines: list) -> dict:
     return best
 
 
-def plan_stations(
-    bbox: BBox,
-    rails,
-    survey=None,
-    *,
-    fetch_kwargs: dict | None = None,
-    osm=None,
-) -> StationPlan:
+def plan_stations(bgt, rails, survey=None, *, osm=None) -> StationPlan:
     """Which platforms have a train track along them, from the rails'
     centrelines before they are drawn.
 
@@ -465,7 +454,7 @@ def plan_stations(
         return plan
     shapes = [shapely.LineString(line.points) for line in lines]
     tracks = _Tracks(shapes, [np.zeros(1)] * len(shapes))
-    outlines, counts = fetch_outlines(bbox, fetch_kwargs)
+    outlines, counts = platform_outlines(bgt)
     plan.counts.update(counts)
     plan.counts["skipped_no_train_track"] = 0
     # West to east, so the names read along the station the way a map does.
@@ -1111,7 +1100,6 @@ __all__ = [
     "write_station_list",
     "StationPlan",
     "build_platforms",
-    "fetch_outlines",
     "plan_stations",
     "save_platforms",
 ]

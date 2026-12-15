@@ -155,7 +155,7 @@ def _roof_atlas(report: CheckReport, run) -> None:
     if run.want.roofs:
         check_roof_atlas(
             report,
-            run.roof_atlas,
+            run.objects.roof_atlas,
             out_dir=None if run.args.skip_blender else run.out_dir,
             work_dir=run.work_dir,
             page_cap=int(run.config.buildings["roof_atlas_px"]),

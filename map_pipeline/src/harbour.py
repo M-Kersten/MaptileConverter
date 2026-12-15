@@ -47,8 +47,6 @@ from pathlib import Path
 import numpy as np
 
 from . import harbour_kit as kit
-from .bgt import fetch_current
-from .geo import BBox
 
 LOG = logging.getLogger(__name__)
 
@@ -161,21 +159,20 @@ class HarbourSet:
 
 
 def build_harbour(
-    bbox: BBox,
+    bgt,
     work_dir: Path,
     *,
     water,
     quays,
     surface_at,
     dsm_path=None,
-    fetch_kwargs: dict | None = None,
     fittings: bool = True,
     cranes: bool = True,
     containers: bool = True,
 ) -> HarbourSet:
-    """Quay faces, jetties, pontoons and mooring posts over this area.
+    """Quay faces, jetties, pontoons and mooring posts over the plan's area.
 
-    `water` is the WaterBody list, `quays` the BGT quay walls (shapely, RD),
+    `bgt` is the plan (`plan.Plan`), the BGT read once. `water` is the WaterBody list, `quays` the BGT quay walls (shapely, RD),
     `surface_at(x, y)` the top of the ground as built (terrain plus layer).
     `fittings` adds piles, kerbs, bollards and ladders; `cranes` the crane
     rails and the cranes the surface model saw on them; `containers` the
@@ -186,7 +183,7 @@ def build_harbour(
     result = HarbourSet()
     if not water:
         return result
-    fetch_kwargs = dict(fetch_kwargs or {})
+    bbox = bgt.bbox
     polygons = []
     levels = []
     for body in water:
@@ -247,11 +244,7 @@ def build_harbour(
     # ---- jetties and pontoons ----------------------------------------------
     dsm = _raster(dsm_path)
     tops, deck_levels = [], []
-    try:
-        features, _ = fetch_current("kunstwerkdeel_vlak", bbox, **fetch_kwargs)
-    except Exception as exc:  # noqa: BLE001 - decks are a refinement
-        LOG.warning("could not read BGT jetties: %s", exc)
-        features = []
+    features = bgt.features("kunstwerkdeel_vlak")
     box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
     by_kind: dict[int, list] = {}
     for feature in features:
@@ -308,13 +301,7 @@ def build_harbour(
                     chunks.append((np.concatenate(timber), kind, -1))
 
     # ---- fender works: catwalks and fenders --------------------------------
-    try:
-        features, _ = fetch_current(
-            "waterinrichtingselement_lijn", bbox, class_field="plus_type", **fetch_kwargs
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOG.warning("could not read BGT fender works: %s", exc)
-        features = []
+    features = bgt.features("waterinrichtingselement_lijn")
     shore = wet.boundary.difference(box.exterior.buffer(0.05))
     for feature in features:
         props = feature.get("properties") or {}
@@ -378,13 +365,7 @@ def build_harbour(
     result.deck_level = np.array(deck_levels)
 
     # ---- mooring posts -------------------------------------------------------
-    try:
-        features, _ = fetch_current(
-            "waterinrichtingselement_punt", bbox, class_field="plus_type", **fetch_kwargs
-        )
-    except Exception as exc:  # noqa: BLE001
-        LOG.warning("could not read BGT mooring posts: %s", exc)
-        features = []
+    features = bgt.features("waterinrichtingselement_punt")
     posts = []
     for feature in features:
         props = feature.get("properties") or {}
@@ -409,7 +390,7 @@ def build_harbour(
     # ---- crane rails, cranes and containers ----------------------------------
     if cranes or containers:
         _terminal(
-            result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs,
+            result, chunks, bgt, wet, surface_at, dsm,
             cranes=cranes, containers=containers, quays=quays,
         )
 
@@ -434,17 +415,12 @@ def _raster(path):
         return dataset.read(1).astype(np.float64), dataset.transform
 
 
-def _shapes(collection: str, bbox: BBox, fetch_kwargs: dict, keep=None) -> list:
+def _shapes(bgt, collection: str, keep=None) -> list:
     """One BGT collection as shapely geometries, those `keep` says yes to."""
     import shapely
 
-    try:
-        features, _ = fetch_current(collection, bbox, **fetch_kwargs)
-    except Exception as exc:  # noqa: BLE001 - every one of these is a refinement
-        LOG.warning("could not read BGT %s: %s", collection, exc)
-        return []
     out = []
-    for feature in features:
+    for feature in bgt.features(collection):
         props = feature.get("properties") or {}
         if keep is not None and not keep(props):
             continue
@@ -457,19 +433,19 @@ def _shapes(collection: str, bbox: BBox, fetch_kwargs: dict, keep=None) -> list:
     return out
 
 
-def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, cranes, containers,
-              quays=()):
+def _terminal(result, chunks, bgt, wet, surface_at, dsm, *, cranes, containers, quays=()):
     """Crane rails, and what the surface model saw standing on the terminal."""
     import shapely
 
     from . import terminal
 
+    bbox = bgt.bbox
     box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
     tracks = []
     rails, levels = [], []
     if cranes or containers:
         for line, props in _shapes(
-            "spoor", bbox, fetch_kwargs,
+            bgt, "spoor",
             keep=lambda p: "kraan" in str(p.get("plus_functie") or "").lower(),
         ):
             try:
@@ -510,7 +486,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
     field = _height_field(dsm, surface_at, wet)
     if field is None:
         return
-    buildings = [g.buffer(1.0) for g, _ in _shapes("pand", bbox, fetch_kwargs)]
+    buildings = [g.buffer(1.0) for g, _ in _shapes(bgt, "pand")]
     blocked = field.mask(buildings)
 
     if tracks:
@@ -559,7 +535,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
         yard = [
             piece
             for g, _ in _shapes(
-                "onbegroeidterreindeel", bbox, fetch_kwargs,
+                bgt, "onbegroeidterreindeel",
                 keep=lambda p: str(p.get("fysiek_voorkomen") or "").lower() not in PRIVATE_YARDS,
             )
             for piece in shapely.get_parts(g.intersection(port))
@@ -567,7 +543,7 @@ def _terminal(result, chunks, bbox, wet, surface_at, dsm, fetch_kwargs, *, crane
         ]
         if not yard:
             return
-        sheds = [g.buffer(1.0) for g, _ in _shapes("overigbouwwerk", bbox, fetch_kwargs)]
+        sheds = [g.buffer(1.0) for g, _ in _shapes(bgt, "overigbouwwerk")]
         on_yard = field.mask(yard) & ~field.mask([wet.buffer(1.0)])
         stacks = terminal.find_containers(
             field, yard=on_yard, blocked=blocked | field.mask(sheds), tracks=tracks

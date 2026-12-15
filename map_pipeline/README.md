@@ -682,12 +682,16 @@ src/facade_uv.py   which wall triangles are one face of a wall
 src/materials.py   the material table: every material by name, its look and its texture
 src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's Lit shader takes
 src/sources.py     the registry of datasets a model can be built from
-src/bgt.py         shared BGT client: paging, version filter, rasterising
+src/bgt.py         the BGT client the plan reads through: paging, version filter, rasterising
+src/plan.py        the BGT read once: every part's kind, level and outline, and its role from a table
+src/profiles.py    the heights roads and paths are built at, smooth, from what was measured
+src/track_profile.py the same along each run of track, the beds the rails lie on
 src/trees.py       BGT tree points, heights from AHN DSM minus DTM
 src/surfaces.py    BGT water bodies, land cover and the ground's areas
 src/nwb.py         NWB-Wegen road centrelines, names and junctions
 src/furniture.py   BGT lampposts, bollards, signs and benches
 src/signs.py       NDW traffic signs: poles, facing from NWB, stacking, mesh
+src/sign_poles.py  where a sign's pole may stand, and where it moves to when it may not
 src/sign_faces.py  the sign artwork: Commons thumbnails, drawn stand-ins, atlas
 src/osm_ways.py    OpenStreetMap's roads, tagged nodes and buildings, from src/osm.py's tiles
 src/traffic.py     traffic lights, road paint, manholes and gullies
@@ -707,7 +711,8 @@ src/addresses.py   BAG addresses per building, from the units in it
 src/stages/        the stages of the ground (ground.py), its structures
                    (structures.py) and the buildings (buildings.py): pipeline.py
                    calls each in turn with the run they share, and writes the
-                   blocks of scene.json and metadata.json they return
+                   blocks of scene.json and metadata.json they return; the run
+                   keeps what each layer makes in its own record (__init__.py)
 src/export.py      metadata.json and the Blender scene description
 src/checks/        the headless checks, one module per subject, each listing its
                    own in CHECKS with its place in validation.json
@@ -724,6 +729,48 @@ ui/viewer.js       the 3D view: WebGL2, reads what web_export.py writes
 unity/com.terreinlab.importer/  Unity package: imports every model with the
                    right settings, its properties and RD/NAP on components
 ```
+
+### The layers
+
+The model is built in layers, and each builds on the ones before it. None
+reads a register again, and none guesses what a layer under it knows. That
+is what went wrong before: each step read the BGT for itself and took its
+heights from its own source, so a ramp pulled the streets beside it down, a
+cycle path under the railway ran into the bridge's abutment, and the ground
+along the water was dragged into bumps.
+
+1. **Survey**: the AHN, the aerial photo, OpenStreetMap and the street
+   photos, as they were read.
+2. **Plan** (`src/plan.py`): every BGT collection is read once, here and
+   nowhere else. Each part has its kind, its level and its outline, and what
+   it is for follows from how it lies against the others, by a table of
+   rules (`RULES`) rather than code in each step: a building over a flight
+   of steps is the stairs' frame, not a house; a track bed on a deck is
+   ballast, not a street over the track; a road or path under a deck runs
+   through an underpass; a fence the BGT puts on the ground across a road
+   belongs to the deck over it.
+3. **Profiles** (`src/profiles.py`, `src/track_profile.py`): one smooth line
+   of heights along each road, path and track, from what was measured, with
+   the steepest grade each kind may have.
+4. **Ground**: the surfaces, laid to the profiles.
+5. **Works**: walls, bridges, tunnels, rails and platforms. A deck's top
+   comes from what it carries, a deck's end joins only the ground at its own
+   level, and a path under a deck is a way through, with a ceiling its
+   clearance up.
+6. **Objects**: buildings, trees, signs, lights and furniture, on what the
+   layers under them built. A sign's pole keeps off the carriageway.
+
+A run keeps what the layers make in five records (`src/stages/__init__.py`):
+`survey`, `layout` (the plan and the profiles), `ground`, `works` and
+`objects`. A stage reads the records of the layers before its own. Each
+field starts as what a run without its stage has, and a name that is in no
+record is an error, not a new field.
+
+`golden/station.json` is a 400 m square of Utrecht Centraal's west side to
+build and look at by hand, with the other golden areas. A clip of the BGT
+round its underpass is a test (`tests/test_golden_station.py`): the plan
+must find the paths under the railway deck, and the bridge over them must
+leave a way through.
 
 The heavy CityJSON and raster work all happens on the Python side.
 `blender/scene/` only reads `scene.json`, the npz intermediates and the
@@ -1513,7 +1560,7 @@ ground as built, not the survey, so they reach into the water). A bridge's parap
 (`relatieve_hoogteligging` 1); stood on the ground under them they were walls
 from the canal bed to above the deck, closing the canal under every bridge.
 A barrier above the ground now stands on the deck under it, read as the
-bridges stage reads the decks (`structures.deck_surface`). A deck's height is
+bridges stage reads the decks (`structures.DeckPlan.at`). A deck's height is
 the 25th percentile of the surface model over a 0.5 m grid inside it (trees
 over a singel put 41% of one deck's readings in their crowns, and the median
 followed them); read at the
@@ -1899,7 +1946,14 @@ side the sign serves. That is the deck for a sign recorded on a bridge, the
 path under a viaduct for one recorded under it, and of two sides more than a
 metre apart in height, the upper one. Any other pole in the water, a
 building or a wall moves to the nearest free ground within 1.5 m, or is left
-out and counted. Each sign moves with its pole, so `signs.json` has it where
+out and counted. A pole on a carriageway moves off it, to the nearest free
+ground within 6 m: a car, bus or tram lane, a cycle path, a parking bay, a
+driveway, track or a level crossing (`KEEP_OFF`). Over the Utrecht square 61
+poles were recorded in a lane, the no-entry sign on the car park's ramp
+among them; none is left there, and none was left out. A pole that stands
+against a building's front or a wall at its own level, within 0.2 m, stays:
+that is an old street with no pavement, or a bridge whose road runs up to
+its parapet. Each sign moves with its pole, so `signs.json` has it where
 it is drawn.
 
 **A pole on a bridge stands on the deck, unless it is under it.** A deck's

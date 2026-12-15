@@ -52,22 +52,22 @@ def check_openings(report: CheckReport, run) -> None:
     street side."""
     from ..stages.buildings import houses_with_street_side
 
-    walls, plan, faces = getattr(run, "walls", None), getattr(run, "wall_plan", None), \
-        getattr(run, "wall_faces", None)
+    walls, plan, faces = run.objects.walls, run.objects.wall_plan, \
+        run.objects.wall_faces
     if walls is None or plan is None or faces is None:
         return
     blind = blind_openings(walls, faces)
     first = ""
     if blind:
         r = blind[0]
-        first = f", first a {r.kind} of {run.buildings.buildings[r.building].identifier}"
+        first = f", first a {r.kind} of {run.objects.buildings.buildings[r.building].identifier}"
     report.add(
         "openings_on_open_walls",
         not blind,
         f"{len(walls.openings)} openings, none on a wall against a neighbour" if not blind
         else f"{len(blind)} of {len(walls.openings)} openings on a wall against a neighbour{first}",
     )
-    houses = houses_with_street_side(plan, walls, run.buildings, faces)
+    houses = houses_with_street_side(plan, walls, run.objects.buildings, faces)
     share = houses["with_door"] / houses["houses"] if houses["houses"] else 1.0
     report.add(
         "doors_on_houses_with_a_street_side",

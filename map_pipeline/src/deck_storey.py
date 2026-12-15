@@ -74,9 +74,11 @@ def _union(polygons):
     return shapely.union_all(np.array(polygons, dtype=object), grid_size=GRID_M)
 
 
-def _areas_on_decks(areas):
+def _areas_on_decks(areas, beds=None):
     """The BGT's roads, cycle paths and walkways above the ground: ``[(polygon,
-    layer, material)]``, flights of steps left to the decks' stairs."""
+    layer, material)]``, flights of steps left to the decks' stairs and the
+    track beds (`beds`, the plan's ``track_bed_on_deck``) to the track's
+    ballast."""
     import shapely
 
     from .layered import MATERIAL_NAMES, MOTORWAY, ROAD, WALKWAY, is_stair
@@ -89,8 +91,11 @@ def _areas_on_decks(areas):
         if not rings or area.material not in MATERIAL_NAMES:
             continue
         polygon = shapely.make_valid(shapely.Polygon(rings[0], rings[1:]))
-        if not polygon.is_empty and polygon.area > 0.05:
-            out.append((polygon, int(area.layer), MATERIAL_NAMES.index(area.material)))
+        if polygon.is_empty or polygon.area <= 0.05:
+            continue
+        if beds is not None and polygon.intersection(beds).area > 0.5 * polygon.area:
+            continue
+        out.append((polygon, int(area.layer), MATERIAL_NAMES.index(area.material)))
     return out
 
 
@@ -190,10 +195,12 @@ def _weld(points: np.ndarray, reach: float) -> np.ndarray:
 def _fill_pits(sheet, ends, shapes) -> int:
     """Street vertices just past an end more than `PIT_M` under its line
     (`decks.street_heights`) put on it: at the Viebrug's corner a road face
-    of the ground ran from the street down 2 m to the foot of the quay."""
+    of the ground ran from the street down 2 m to the foot of the quay. Not
+    one `decks.END_DROP_M` under it: that is the wharf beside the bridge,
+    another level, which this lifted 4.3 m to the street on the Oudegracht."""
     import shapely
 
-    from .decks import street_heights
+    from .decks import END_DROP_M, street_heights
 
     paved = sheet.paved_faces()
     face_of = np.repeat(np.arange(len(sheet.sizes)), sheet.sizes)
@@ -216,7 +223,8 @@ def _fill_pits(sheet, ends, shapes) -> int:
         if not len(near):
             continue
         line_z = street_heights(xy[near], end.outward, sheet=sheet)
-        low = np.isfinite(line_z) & (sheet.z[near] < line_z - PIT_M)
+        with np.errstate(invalid="ignore"):
+            low = (sheet.z[near] < line_z - PIT_M) & (sheet.z[near] > line_z - END_DROP_M)
         sheet.mesh.vertices[near[low], 2] = line_z[low]
         filled += int(low.sum())
     return filled
@@ -340,7 +348,7 @@ def _seat(layers, shapes, tops) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 
-def build_storeys(plan, areas, layers) -> dict:
+def build_storeys(plan, areas, layers, beds=None) -> dict:
     """The streets on every deck built whole (`plan.profiles`) as faces of
     the ground's layers, on `layers.storey`; what they leave of each deck on
     `plan.bare`. The ground is changed to meet them: each end's vertices at
@@ -354,7 +362,7 @@ def build_storeys(plan, areas, layers) -> dict:
     from .layered import _layer_outlines
     from .structures import STRIP_M, _rings_polygon, _span_axis
 
-    wanted = _areas_on_decks(areas)
+    wanted = _areas_on_decks(areas, beds)
     tree = shapely.STRtree(np.array([w[0] for w in wanted], dtype=object)) if wanted else None
     sheet = Sheet(layers)
     pieces, shapes, every_end, all_ends, tops = [], [], [], [], []

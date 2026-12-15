@@ -124,7 +124,6 @@ class TestLayeredSurfaces(unittest.TestCase):
 
     def _build(self, **extra):
         from types import SimpleNamespace
-        from unittest import mock
 
         import rasterio
         from rasterio.transform import from_origin
@@ -162,10 +161,11 @@ class TestLayeredSurfaces(unittest.TestCase):
             )
             cfg = {"page_limit": 1000, "timeout_s": 1, "max_retries": 0,
                    "max_pages": 1, "water": True, "land_cover": True}
-            with mock.patch.object(surfaces_module, "fetch_current", fetch):
-                return surfaces_module.build_surfaces(
-                    bbox, Path(tmp), surfaces_cfg=cfg, terrain=terrain, **extra,
-                )
+            from src.plan import Plan
+
+            return surfaces_module.build_surfaces(
+                Plan.of(bbox, fetch), Path(tmp), surfaces_cfg=cfg, terrain=terrain, **extra,
+            )
 
     def test_the_outlines_the_tree_detector_needs_are_kept(self):
         """Trees stood on parking lots when no road outlines were kept, and
@@ -226,7 +226,6 @@ class TestWaterLevels(unittest.TestCase):
         bridge in Amsterdam. A pier mostly bordered by water is water; a bridge
         part on land, or one up on the deck, is not."""
         from types import SimpleNamespace
-        from unittest import mock
 
         import shapely
 
@@ -248,10 +247,11 @@ class TestWaterLevels(unittest.TestCase):
         def fetch(collection, _bbox, **_kwargs):
             return (rows if collection == "overbruggingsdeel" else []), SimpleNamespace()
 
-        with mock.patch.object(surfaces, "fetch_current", fetch):
-            polygons, found, filled = surfaces._water_under_bridges(
-                [canal], rings, BBox(0.0, 0.0, 100.0, 100.0), {}
-            )
+        from src.plan import Plan
+
+        polygons, found, filled = surfaces._water_under_bridges(
+            [canal], rings, Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fetch)
+        )
         self.assertEqual(filled, 1)
         self.assertEqual(len(polygons), 1)
         self.assertEqual(len(polygons[0].interiors), 0)

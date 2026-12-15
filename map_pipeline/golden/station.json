@@ -1,0 +1,11 @@
+{
+  "name": "golden_station",
+  "bbox": {
+    "crs": "EPSG:28992",
+    "xmin": 135830,
+    "ymin": 455680,
+    "xmax": 136230,
+    "ymax": 456080
+  },
+  "detail": "standard"
+}

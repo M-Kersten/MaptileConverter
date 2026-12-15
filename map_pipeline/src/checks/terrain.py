@@ -232,7 +232,7 @@ def check_terrain_mesh(report: CheckReport, terrain) -> None:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (10, lambda report, run: check_bbox(report, run.config.bbox)),
-    (20, lambda report, run: check_terrain(report, run.terrain, run.config.bbox)),
-    (60, lambda report, run: check_built_terrain(report, run.work_dir, run.terrain)),
-    (70, lambda report, run: check_terrain_mesh(report, run.terrain)),
+    (20, lambda report, run: check_terrain(report, run.survey.terrain, run.config.bbox)),
+    (60, lambda report, run: check_built_terrain(report, run.work_dir, run.survey.terrain)),
+    (70, lambda report, run: check_terrain_mesh(report, run.survey.terrain)),
 )

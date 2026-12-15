@@ -40,7 +40,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current
 from .geo import BBox, RD_CRS, WGS84_CRS, _transformer
 
 LOG = logging.getLogger(__name__)
@@ -446,20 +445,10 @@ def facing_spin(kind: int, xy, roads, reach: float = ORIENT_REACH_M) -> float:
 # --------------------------------------------------------------------------
 
 
-def _bgt_items(bbox: BBox, fetch_kwargs: dict, skip_types) -> list[_Item]:
-    items: list[_Item] = []
+def _bgt_items(bgt, skip_types) -> list[_Item]:
+    bbox, items = bgt.bbox, []
     for collection, mapping in WANTED.items():
-        try:
-            features, _stats = fetch_current(
-                collection, bbox, class_field="plus_type", **fetch_kwargs
-            )
-        except Exception as exc:  # noqa: BLE001 - one empty collection is not fatal
-            # kast, bak and mast are often empty outside a town centre, and a
-            # street with no lampposts because the bin collection failed would
-            # be a poor trade.
-            LOG.warning("could not read BGT %s: %s", collection, exc)
-            continue
-        for feature in features:
+        for feature in bgt.features(collection):
             plus_type = str((feature.get("properties") or {}).get("plus_type") or "")
             kind = mapping.get(plus_type)
             if kind is None or plus_type in skip_types:
@@ -736,7 +725,7 @@ def _hang_on_walls(items: list[_Item], footprints: Footprints) -> int:
 
 
 def build_furniture(
-    bbox: BBox,
+    bgt,
     work_dir: Path,
     *,
     furniture_cfg: dict,
@@ -748,7 +737,8 @@ def build_furniture(
     chargers: list[_Item] | None = None,
     carriageway=None,
 ) -> FurnitureSet:
-    """Fetch poles and street furniture, and put them on the terrain.
+    """The plan's poles and street furniture (`bgt`, a `plan.Plan`), and
+    the other sources', put on the terrain.
 
     `skip_types` are BGT types another stage has drawn already: the traffic
     stage turns signal poles into traffic lights and replaces the few sign
@@ -762,14 +752,8 @@ def build_furniture(
     a charging point a metre into the road is a charging point on the kerb.
     """
     result = FurnitureSet()
-    fetch_kwargs = {
-        "page_limit": int(furniture_cfg["page_limit"]),
-        "timeout": float(furniture_cfg["timeout_s"]),
-        "max_retries": int(furniture_cfg["max_retries"]),
-        "max_pages": int(furniture_cfg["max_pages"]),
-    }
-
-    items = _bgt_items(bbox, fetch_kwargs, set(skip_types))
+    bbox = bgt.bbox
+    items = _bgt_items(bgt, set(skip_types))
     footprints = Footprints(buildings) if buildings is not None else Footprints()
     hung = _hang_on_walls(items, footprints)
 

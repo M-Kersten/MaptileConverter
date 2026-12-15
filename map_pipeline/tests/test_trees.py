@@ -15,35 +15,6 @@ from tests.helpers import types_namespace
 
 
 class TestTrees(unittest.TestCase):
-    def test_superseded_versions_are_dropped(self):
-        """The BGT returns every past version; only the current one is a tree."""
-        from src.trees import TreeSet
-
-        features = [
-            {"properties": {"lokaal_id": "a", "eind_registratie": "2022-01-01"},
-             "geometry": {"type": "Point", "coordinates": [136100, 455100]}},
-            {"properties": {"lokaal_id": "a", "eind_registratie": None},
-             "geometry": {"type": "Point", "coordinates": [136100, 455100]}},
-            {"properties": {"lokaal_id": "b", "eind_registratie": None},
-             "geometry": {"type": "Point", "coordinates": [136200, 455200]}},
-        ]
-        result = TreeSet()
-        kept = []
-        seen = set()
-        for feature in features:
-            properties = feature["properties"]
-            if properties.get("eind_registratie"):
-                result.superseded_dropped += 1
-                continue
-            if properties["lokaal_id"] in seen:
-                result.superseded_dropped += 1
-                continue
-            seen.add(properties["lokaal_id"])
-            kept.append(feature)
-
-        self.assertEqual(len(kept), 2)
-        self.assertEqual(result.superseded_dropped, 1)
-
     def test_one_tree_registered_twice_is_one_tree(self):
         """Two register rows, two identifiers, one spot to the centimetre:
         Utrecht Centraal has two. Drawn twice, the crowns grow through each
@@ -52,6 +23,7 @@ class TestTrees(unittest.TestCase):
 
         from src import trees as trees_module
         from src.geo import BBox
+        from src.plan import Plan
 
         page = {"features": [
             {"properties": {"lokaal_id": "a"},
@@ -61,19 +33,17 @@ class TestTrees(unittest.TestCase):
             {"properties": {"lokaal_id": "c"},
              "geometry": {"type": "Point", "coordinates": [60.0, 50.0]}},
         ]}
-        cfg = {"api_url": "x", "page_limit": 10, "timeout_s": 1, "max_retries": 0,
-               "max_pages": 1, "detect": False, "min_height_m": 2.0, "max_height_m": 30.0,
+        cfg = {"timeout_s": 1, "max_retries": 0, "detect": False, "min_height_m": 2.0, "max_height_m": 30.0,
                "default_height_m": 7.0, "crown_radius_ratio": 0.25,
                "trunk_height_ratio": 0.3, "crown_search_m": 2.0}
         terrain = types_namespace(
             geotiff_path=None, surface=lambda x, y: np.zeros(len(np.atleast_1d(x))),
         )
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(trees_module, "iter_bgt_pages", lambda *a, **k: [page]), \
                 mock.patch.object(trees_module, "_load_ndsm",
                                   lambda *a, **k: (np.full((100, 100), 9.0), (0, 0, 100, 100))):
             result = trees_module.build_trees(
-                BBox(0.0, 0.0, 100.0, 100.0), Path(tmp), trees_cfg=cfg, terrain=terrain,
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"vegetatieobject_punt": page["features"]}), Path(tmp), trees_cfg=cfg, terrain=terrain,
             )
         self.assertEqual(len(result), 2)
 
@@ -89,13 +59,13 @@ class TestTrees(unittest.TestCase):
 
         from src import trees as trees_module
         from src.geo import BBox
+        from src.plan import Plan
 
         page = {"features": [
             {"properties": {"lokaal_id": "a"},
              "geometry": {"type": "Point", "coordinates": [22.0, 50.0]}},
         ]}
-        cfg = {"api_url": "x", "page_limit": 10, "timeout_s": 1, "max_retries": 0,
-               "max_pages": 1, "detect": True, "min_height_m": 2.0, "max_height_m": 30.0,
+        cfg = {"timeout_s": 1, "max_retries": 0, "detect": True, "min_height_m": 2.0, "max_height_m": 30.0,
                "default_height_m": 7.0, "crown_radius_ratio": 0.25,
                "trunk_height_ratio": 0.3, "crown_search_m": 2.0}
         terrain = types_namespace(
@@ -104,12 +74,11 @@ class TestTrees(unittest.TestCase):
         found = (np.array([[30.0, 50.0], [70.0, 50.0]]), np.array([8.0, 9.0]))
         platform = shapely.box(10.0, 40.0, 40.0, 60.0)
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(trees_module, "iter_bgt_pages", lambda *a, **k: [page]), \
                 mock.patch.object(trees_module, "detect_trees", lambda *a, **k: found), \
                 mock.patch.object(trees_module, "_load_ndsm",
                                   lambda *a, **k: (np.full((100, 100), 9.0), (0, 0, 100, 100))):
             result = trees_module.build_trees(
-                BBox(0.0, 0.0, 100.0, 100.0), Path(tmp), trees_cfg=cfg, terrain=terrain,
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"vegetatieobject_punt": page["features"]}), Path(tmp), trees_cfg=cfg, terrain=terrain,
                 keep_off=[platform],
             )
         spots = sorted((t.x, t.detected) for t in result.trees)
@@ -180,7 +149,7 @@ class TestTrees(unittest.TestCase):
             def __init__(self, points):
                 self.trees = [types_namespace(x=x, y=y, height_m=8.0, detected=found)
                               for x, y, found in points]
-                self.superseded_dropped = 0
+                self.twins_dropped = 0
 
             def __len__(self):
                 return len(self.trees)

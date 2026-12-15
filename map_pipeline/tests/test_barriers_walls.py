@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+
+from src.plan import Plan
 import shapely
 
 CELL_M = 0.5
@@ -385,20 +387,15 @@ class TestWallsInTheBuild(unittest.TestCase):
         def fake_fetch(collection, bbox, class_field=None, **kw):
             return {"scheiding_vlak": polygons, "scheiding_lijn": lines}.get(collection, []), {}
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(lambda x, y: 2.5),
-                    trees=[tree(20.0, 20.0, 1.0)],
-                    surfaces=SurfaceSet(water=[WaterBody([pond], 2.3, 100.0, True)]),
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(lambda x, y: 2.5),
+                trees=[tree(20.0, 20.0, 1.0)],
+                surfaces=SurfaceSet(water=[WaterBody([pond], 2.3, 100.0, True)]),
+            )
         self.assertEqual(sorted(built.kind_names), ["tree_bench", "wall", "water_rim"])
         walls = built.stats()["walls_on_the_ground"]
         self.assertEqual((walls["count"], walls["tree_bench"], walls["water_rim"], walls["wall"]), (3, 1, 1, 1))

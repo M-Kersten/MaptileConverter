@@ -37,8 +37,7 @@ class TestPlatforms(unittest.TestCase):
         return survey
 
     def _build(self, *, survey=True, hole=False, profile=True, osm=None, **kwargs):
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import shapely
 
@@ -81,14 +80,9 @@ class TestPlatforms(unittest.TestCase):
             perron(85.0, 30.0, 95.0, 35.0, kind="steiger"),
         ]
 
-        def fetch(collection, _bbox, **_kwargs):
-            self.assertEqual(collection, "kunstwerkdeel_vlak")
-            return features, SimpleNamespace()
+        bgt = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"kunstwerkdeel_vlak": features})
 
-        with mock.patch.object(platforms, "fetch_current", fetch):
-            plan = platforms.plan_stations(
-                bbox, rails, self._survey(hole) if survey else None, osm=osm,
-            )
+        plan = platforms.plan_stations(bgt, rails, self._survey(hole) if survey else None, osm=osm)
         # The beds, read off the survey along the centrelines; then the rails
         # stage. Without them the track lies on the ground as drawn.
         profiles = None
@@ -122,8 +116,7 @@ class TestPlatforms(unittest.TestCase):
         for. The tree detector keeps off every train platform, on a viaduct
         too, and off the track beds. Not off a tram stop, whose trees are
         real, nor off what runs below ground."""
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import shapely
 
@@ -152,12 +145,9 @@ class TestPlatforms(unittest.TestCase):
             perron(85.0, 30.0, 95.0, 35.0, kind="steiger"),
         ]
 
-        def fetch(collection, _bbox, **_kwargs):
-            self.assertEqual(collection, "kunstwerkdeel_vlak")
-            return features, SimpleNamespace()
+        bgt = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"kunstwerkdeel_vlak": features})
 
-        with mock.patch.object(platforms, "fetch_current", fetch):
-            zones = platforms.no_trees(BBox(0.0, 0.0, 100.0, 100.0), rails)
+        zones = platforms.no_trees(bgt, rails)
         off = shapely.union_all(np.array(zones, dtype=object))
 
         def kept_off(x, y):
@@ -174,8 +164,7 @@ class TestPlatforms(unittest.TestCase):
         self.assertFalse(kept_off(15.0, 85.0))  # a platform with no track
         self.assertFalse(kept_off(50.0, 95.0))  # over the tunnel
         # Without a train track, nothing: a tram town keeps its trees.
-        with mock.patch.object(platforms, "fetch_current", fetch):
-            self.assertEqual(platforms.no_trees(BBox(0.0, 0.0, 100.0, 100.0), RailSet(lines=rails.lines[2:3])), [])
+        self.assertEqual(platforms.no_trees(bgt, RailSet(lines=rails.lines[2:3])), [])
 
     def test_the_track_beside_a_platform_lies_on_the_survey(self):
         self._build()
@@ -376,16 +365,16 @@ class TestPlatforms(unittest.TestCase):
                 self.assertEqual(len(data["tris"]), len(data["tri_kind"]))
                 self.assertEqual(len(data["tris"]), len(data["tri_platform"]))
 
-    def test_no_track_no_platforms_and_nothing_fetched(self):
-        from unittest import mock
-
+    def test_no_track_no_platforms_and_nothing_read(self):
         import src.platforms as platforms
         from src.geo import BBox
+        from src.plan import Plan
         from src.rails import RailSet
 
-        with mock.patch.object(platforms, "fetch_current", side_effect=AssertionError("fetched")):
-            plan = platforms.plan_stations(BBox(0.0, 0.0, 10.0, 10.0), RailSet())
+        bgt = Plan.of(BBox(0.0, 0.0, 10.0, 10.0), {})
+        plan = platforms.plan_stations(bgt, RailSet())
         self.assertEqual(len(plan), 0)
+        self.assertNotIn("kunstwerkdeel_vlak", bgt.fetched)
         built = platforms.build_platforms(plan, RailSet(), terrain=None)
         self.assertEqual(len(built), 0)
 

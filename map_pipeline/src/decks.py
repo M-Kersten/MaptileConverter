@@ -299,7 +299,8 @@ def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = No
     end is the chain of its vertices between that paving and what lies under
     the deck, which the street on the deck then shares; without it, the points
     along the stretch. Each takes the street's height (`street_heights`)
-    where its own is more than `END_FIX_M` off it.
+    where its own is more than `END_FIX_M` off it, and is left out where it
+    is more than `END_DROP_M` off it: another level's.
 
     The end used to be a line fitted through every corner of the edges facing
     the span, the street read 1 m past it: on the Viebrug the notches pulled
@@ -343,8 +344,27 @@ def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = No
         for vertices, xy, z in found:
             line_z = street_heights(xy, outward, sheet=sheet, ground_at=ground_at, wet=wet,
                                     others=others)
+            # Only the street's own edge joins it. A vertex the street past it
+            # stands `END_DROP_M` over is the wharf at the deck's corner: the
+            # end lifted it 4.2 m to the street, and the wharf beside the
+            # bridge sloped up to it. It stays at its own level, out of the end.
+            mine = ~(np.isfinite(line_z) & (np.abs(z - line_z) > END_DROP_M))
+            if not mine.any():
+                continue
+            vertices, xy, z, line_z = vertices[mine], xy[mine], z[mine], line_z[mine]
             off = np.isfinite(line_z) & (np.abs(z - line_z) > END_FIX_M)
-            ends.append(DeckEnd(sign, outward, vertices, xy, np.where(off, line_z, z)))
+            z = np.where(off, line_z, z)
+            # A vertex of the end `END_DROP_M` off the deck's level, with no
+            # street read past it, is the path under the deck along the
+            # water: at its own height a corner of the deck came down to it.
+            # It takes its neighbours' along the end.
+            far = ~np.isfinite(z) | (np.abs(z - float(level)) > END_DROP_M)
+            if far.all():
+                continue
+            if far.any():
+                k = np.arange(len(z))
+                z = np.where(far, np.interp(k, k[~far], z[~far]), z)
+            ends.append(DeckEnd(sign, outward, vertices, xy, z))
     return ends
 
 
@@ -477,7 +497,7 @@ def end_steps(ends: list[DeckEnd], top, z_at) -> tuple[np.ndarray, np.ndarray]:
 # ---------------------------------------------------------------------------
 
 
-def railing_cover(bbox, water, fetch_current, fetch_kwargs: dict):
+def railing_cover(water, bgt):
     """The wet area, and the area a BGT barrier already guards, for railings."""
     import shapely
 
@@ -493,7 +513,7 @@ def railing_cover(bbox, water, fetch_current, fetch_kwargs: dict):
     if not polygons:
         return None
     wet = shapely.union_all(np.array(polygons, dtype=object))
-    return wet, guarded_area(bbox, fetch_current, fetch_kwargs)
+    return wet, guarded_area(bgt)
 
 
 def deck_railings(polygon, top, cover, *, ends=(), others=None, sheet: Sheet | None = None,
@@ -590,21 +610,27 @@ def across_streets(points, base, sheet: Sheet | None) -> float:
 
 
 def under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: float = 0.6,
-                reach_m: float = 60.0, water_level_at=None):
+                water_level_at=None):
     """The ground under bridge decks at its height either side of the bridge.
 
     Each point under a deck that is not wholly under water is read where a
     line from it along the water leaves the deck, both ways, `beyond_m`
     past its edge: the wharf under a bridge is the wharf beside it, the
-    street at an abutment the street beside it. Where the two disagree the
-    lower wins: a wharf that goes under the bridge on one side and meets a
-    stair on the other still goes under it. Where both are water, the point
-    is under the water too, at the depth a canal bed is cut (`water_level_at`).
-    Returns the heights and how many points were set.
+    street at an abutment the street beside it. Two readings a path can
+    climb between (`tunnels.GRADE`) it climbs between: the cycle path under
+    the tracks west of Utrecht Centraal runs 115 m under the deck, a metre
+    down from one end to the other. Two it cannot, the lower wins: a wharf
+    that goes under the bridge on one side and meets a stair on the other
+    still goes under it. Where both are water, the point is under the water
+    too, at the depth a canal bed is cut (`water_level_at`). Returns the
+    heights and how many points were set.
     """
     import shapely
 
     from .layered import DITCH_DEPTH_M
+    from .tunnels import GRADE
+
+    climb = max(GRADE.values())
 
     xy = np.asarray(xy, dtype=np.float64)[:, :2]
     z = np.asarray(z, dtype=np.float64).copy()
@@ -613,10 +639,18 @@ def under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: fl
     face_of = np.repeat(np.arange(len(sizes)), sizes)
     dry = np.zeros(len(xy), dtype=bool)
     dry[loops[~np.asarray(wet_face, dtype=bool)[face_of]]] = True
+    centre = np.column_stack([np.bincount(face_of, xy[loops, k], len(sizes)) for k in (0, 1)])
+    centre /= np.maximum(sizes, 1)[:, None]
     changed = 0
     for deck, along in decks:
         along = np.asarray(along, dtype=np.float64)
         under = shapely.contains_xy(deck.buffer(-0.05), xy[:, 0], xy[:, 1])
+        # Under it alone: a corner of the street a few centimetres inside
+        # the outline, at a quay wall's top, took the wharf beside the deck
+        # and pulled the footpath 4 m down to it.
+        beside = np.zeros(len(xy), dtype=bool)
+        beside[loops[~shapely.contains_xy(deck, centre[face_of, 0], centre[face_of, 1])]] = True
+        under &= ~beside
         # Under water only: the bed, which easing its banks against the
         # ridge had lifted into a mound across the canal under the bridge.
         # Near the deck too: the ridge spills past its outline, and a water
@@ -630,10 +664,12 @@ def under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: fl
                     z[point] = float(level) - DITCH_DEPTH_M
                     changed += 1
         inside = under & dry
+        # Far enough to leave the deck from anywhere under it.
+        reach = float(np.hypot(*np.subtract(deck.bounds[2:], deck.bounds[:2])))
         for point in np.flatnonzero(inside).tolist():
             readings = []
             for sign in (1.0, -1.0):
-                ray = shapely.LineString([xy[point], xy[point] + sign * along * reach_m])
+                ray = shapely.LineString([xy[point], xy[point] + sign * along * reach])
                 inner = ray.intersection(deck)
                 if inner.is_empty:
                     continue
@@ -644,9 +680,13 @@ def under_decks(xy, z, loops, sizes, wet_face, decks, ground_at, *, beyond_m: fl
                 at = xy[point] + sign * along * (exit_at + beyond_m)
                 value = float(np.asarray(ground_at(np.array([at[0]]), np.array([at[1]])), dtype=np.float64)[0])
                 if np.isfinite(value):
-                    readings.append(value)
+                    readings.append((value, exit_at + beyond_m))
             if readings:
-                z[point] = float(min(readings))
+                (a, far_a), (b, far_b) = readings[0], readings[-1]
+                if len(readings) == 2 and abs(a - b) <= climb * (far_a + far_b):
+                    z[point] = (a * far_b + b * far_a) / (far_a + far_b)
+                else:
+                    z[point] = min(a, b)
                 changed += 1
             elif water_level_at is not None:
                 level = water_level_at(xy[point])

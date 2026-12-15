@@ -12,6 +12,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .bgt import BGT_BASE
+
+# Every BGT layer is one service: the plan reads them all from it.
+BGT_URL = f"{BGT_BASE}/vegetatieobject_punt/items"
+
 
 @dataclass(frozen=True)
 class Source:
@@ -107,7 +112,7 @@ SOURCES: tuple[Source, ...] = (
         provider="PDOK",
         contributes="tree positions, given heights from AHN",
         toggles=(("trees", "enabled"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="water",
@@ -115,7 +120,7 @@ SOURCES: tuple[Source, ...] = (
         provider="PDOK",
         contributes="canal outlines, replacing the interpolated bulge in the DTM",
         toggles=(("surfaces", "water"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
         note="same service as the other BGT layers",
     ),
     Source(
@@ -124,7 +129,7 @@ SOURCES: tuple[Source, ...] = (
         provider="PDOK",
         contributes="road, green and paved classes, exported and blended into the aerial",
         toggles=(("surfaces", "land_cover"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="furniture",
@@ -139,7 +144,7 @@ SOURCES: tuple[Source, ...] = (
             "post boxes and the rest from OpenStreetMap where the BGT has none"
         ),
         toggles=(("furniture", "enabled"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="osm",
@@ -203,7 +208,7 @@ SOURCES: tuple[Source, ...] = (
             "OpenStreetMap tags as signalled where none was surveyed"
         ),
         toggles=(("traffic", "signals"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="covers",
@@ -211,7 +216,7 @@ SOURCES: tuple[Source, ...] = (
         provider="PDOK",
         contributes="manhole lids and gully grates, flat on the road",
         toggles=(("traffic", "covers"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="chargers",
@@ -234,7 +239,7 @@ SOURCES: tuple[Source, ...] = (
             "entrance steps, awnings and small outbuildings"
         ),
         toggles=(("barriers", "enabled"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="structures",
@@ -244,7 +249,7 @@ SOURCES: tuple[Source, ...] = (
             "bridge decks and the piers under them, and tunnels below ground"
         ),
         toggles=(("structures", "bridges"), ("structures", "tunnels")),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
         note="deck heights come from the AHN surface model",
     ),
     Source(
@@ -278,7 +283,7 @@ SOURCES: tuple[Source, ...] = (
         provider="PDOK",
         contributes="railway, tram and metro track, on its own ballast bed",
         toggles=(("rails", "enabled"),),
-        url_path=("trees", "api_url"),
+        fallback_url=BGT_URL,
     ),
     Source(
         id="mapillary",

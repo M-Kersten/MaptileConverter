@@ -14,15 +14,14 @@ each pole is stood one of three ways (`place_poles`):
   a deck, never the water, and where the two sides are a step apart the
   upper one -- its foot on that side's surface.
 - **Moved.** In the water, in a building or in a wall with nothing to mount
-  on, it goes to the nearest free ground within `MOVE_M`; with none it is
-  left out, and counted.
+  on, it goes to the nearest free ground within `MOVE_M`; on a carriageway
+  (`KEEP_OFF`), within `MOVE_OUT`. With none it is left out, and counted.
 - **Left** where the register has it, on the deck or on the ground under it
   as the BGT has the ground there (`Site.on_deck`).
 """
 
 from __future__ import annotations
 
-import logging
 import math
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -30,10 +29,9 @@ from typing import NamedTuple
 import numpy as np
 
 from .layered import MOTORWAY, ROAD, WALKWAY
+from .plan import DRIVEN
 from .street_objects import MOVE_OUT_M, Footprints, water_lookup
 from .structures import DECK_EDGE_M, KIND_DECK
-
-LOG = logging.getLogger(__name__)
 
 # A pole stands this far off the face it is fixed to, and as far clear of the
 # water, the buildings and every other wall.
@@ -47,8 +45,26 @@ STEP_M = 1.0
 # As far as a pole is moved to stand free: as far as a lamp post is moved out
 # of a building.
 MOVE_M = MOVE_OUT_M
+# A pole this far off a face is free of it: a hair inside `CLEAR_M`, so one
+# set exactly `CLEAR_M` off is.
+FREE_M = CLEAR_M - 0.01
+# The ground a pole keeps off, by the start of the BGT's word for it
+# (`GroundArea.functie`): where anything drives, rides, parks or runs on
+# rails. The register has a sign where the survey car saw its plate, and over
+# Utrecht centre 61 poles stood in a lane, the no-entry sign on a car park's
+# ramp among them. Against a building or a wall (`AGAINST_M`) a pole is fixed
+# to it, on whatever is there: a street with no pavement, a bridge whose road
+# runs to the parapet.
+KEEP_OFF = DRIVEN + ("fietspad", "parkeervlak", "inrit", "spoorbaan", "overweg")
+# How far a pole is moved to stand free of each thing it may not stand in
+# (`Site.conflicts`): off a carriageway across two lanes, as a car in one
+# records a sign at the far kerb.
+MOVE_OUT = {"water": MOVE_M, "building": MOVE_M, "wall": MOVE_M, "carriageway": 6.0}
 # The search step, along a side and round a pole.
 PROBE_M = 0.05
+# As close to a building or a wall as a pole fixed to it stands, give or take
+# a step of the search. Half a metre off the ramp's wall was still in its lane.
+AGAINST_M = CLEAR_M + PROBE_M
 # Beside a pole, for what its foot is weighed against (`Site.step_below`).
 BESIDE_M = 0.3
 # Within this of the nearest road surface, the road settles whether a pole
@@ -132,6 +148,8 @@ class Barrier:
     half: float = 0.0
     # A deck's outline: stood on inside, not a wall to keep out of.
     deck: bool = False
+    # Up on a deck (the BGT's level 1 and up): a parapet over the road.
+    raised: bool = False
 
 
 class _Side(NamedTuple):
@@ -145,25 +163,19 @@ class _Side(NamedTuple):
     own: bool
 
 
-def bgt_barriers(bbox) -> list[Barrier]:
+def bgt_barriers(plan) -> list[Barrier]:
     """The BGT's walls, fences, railings and quay walls that signs are fixed
-    to, from the collections the barriers stage reads (and caches)."""
+    to, as the plan read them (`plan.Plan.features`); none without one."""
     import shapely
     from shapely.geometry import shape
 
     from .barriers import AREA_STYLES, LINE_STYLES, feature_type
-    from .bgt import fetch_current
 
     tables = {**LINE_STYLES, **AREA_STYLES}
     collections = sorted({c for (c, _), style in tables.items() if style.name in MOUNTS})
     out: list[Barrier] = []
-    for collection in collections:
-        try:
-            features, _ = fetch_current(collection, bbox, class_field="plus_type")
-        except Exception as exc:  # noqa: BLE001 - signs where the register has them
-            LOG.warning("could not read BGT %s for the sign poles: %s", collection, exc)
-            continue
-        for feature in features:
+    for collection in collections if plan is not None else ():
+        for feature in plan.features(collection):
             properties = feature.get("properties") or {}
             style = tables.get((collection, feature_type(properties)))
             if style is None or style.name not in MOUNTS:
@@ -177,7 +189,7 @@ def bgt_barriers(bbox) -> list[Barrier]:
                 continue
             for part in getattr(geometry, "geoms", [geometry]):
                 if not part.is_empty:
-                    out.append(Barrier(part, half=0.5 * style.thickness_m))
+                    out.append(Barrier(part, half=0.5 * style.thickness_m, raised=level > 0))
     return out
 
 
@@ -207,11 +219,13 @@ class Site:
     under them for the roads and the water that run through
     (`passages.cut_passages`). `roads` are the BGT road surfaces and `areas`
     every BGT ground polygon (`surfaces.SurfaceSet`), each with its
-    ``level``.
+    ``level``, and with its ``functie`` the ones a pole keeps off
+    (`KEEP_OFF`). Past the `bounds` (a `BBox`) nothing is known, and no pole
+    goes there.
     """
 
     def __init__(self, *, surface_at, deck_at=None, barriers=(), water_at=None,
-                 footprints: Footprints | None = None, passages=(), roads=(), areas=()) -> None:
+                 footprints: Footprints | None = None, passages=(), roads=(), areas=(), bounds=None) -> None:
         import shapely
 
         self.surface_at = surface_at
@@ -225,9 +239,10 @@ class Site:
         self.barriers = list(barriers)
         self._edges = shapely.STRtree([b.shape for b in self.barriers]) if self.barriers else None
         self._reach = MOUNT_M + max((b.half for b in self.barriers), default=0.0)
-        walls = [b.shape.buffer(b.half) if b.half > 0 else b.shape
-                 for b in self.barriers if not b.deck]
-        self._walls = shapely.STRtree(walls) if walls else None
+        walls = [b for b in self.barriers if not b.deck]
+        self._walls = shapely.STRtree([b.shape.buffer(b.half) if b.half > 0 else b.shape
+                                       for b in walls]) if walls else None
+        self._wall_raised = np.array([b.raised for b in walls], dtype=bool)
         polygons, kept = _polygons(roads)
         self._roads = shapely.STRtree(polygons) if polygons else None
         self._road_levels = np.array([int(getattr(p, "level", 0)) for p in kept], dtype=np.int64)
@@ -235,6 +250,9 @@ class Site:
         self._areas = shapely.STRtree(polygons) if polygons else None
         self._area_levels = np.array([int(getattr(a, "level", 0)) for a in kept], dtype=np.int64)
         self._area_paved = np.array([getattr(a, "layer", None) in PAVED for a in kept], dtype=bool)
+        self._area_off = np.array([str(getattr(a, "functie", "") or "").strip().lower().startswith(KEEP_OFF)
+                                   for a in kept], dtype=bool)
+        self.bounds = bounds
 
     # -- what is where ------------------------------------------------------
 
@@ -312,12 +330,13 @@ class Site:
 
     def conflicts(self, x, y, clear: float = CLEAR_M) -> dict[str, np.ndarray]:
         """Which points are within `clear` of the water (and not on a deck
-        over it), of a building, or of a wall's body."""
+        over it), of a building, of a wall's body, or of a carriageway at
+        their own level (`KEEP_OFF`) and not against a building or a wall."""
         import shapely
 
         x, y = _xy(x, y)
         points = shapely.points(x, y)
-        out = {name: np.zeros(len(x), dtype=bool) for name in ("water", "building", "wall")}
+        out = {name: np.zeros(len(x), dtype=bool) for name in MOVE_OUT}
         if self.water_at is not None and len(x):
             probes = [np.zeros(2)] + ([d * clear for d in _RING] if clear > 0 else [])
             wet = np.array([
@@ -335,13 +354,35 @@ class Site:
         if self._walls is not None and len(x):
             hit, _ = self._walls.query(points, predicate="dwithin", distance=clear)
             out["wall"][hit] = True
+        if self._areas is not None and len(x):
+            hit, area = self._areas.query(points, predicate="dwithin", distance=clear)
+            hit, area = hit[self._area_off[area]], area[self._area_off[area]]
+            near = np.unique(hit)
+            raised = np.zeros(len(x), dtype=bool)
+            raised[near] = self.stand(x[near], y[near])[1]
+            road = out["carriageway"]
+            road[hit[(self._area_levels[area] > 0) == raised[hit]]] = True
+            if road.any():
+                against = np.zeros(int(road.sum()), dtype=bool)
+                if self.solid is not None:
+                    against |= np.asarray(shapely.dwithin(self.solid, points[road], AGAINST_M), dtype=bool)
+                if self._walls is not None:
+                    # A parapet up on a deck holds no pole on the road under it.
+                    i, wall = self._walls.query(points[road], predicate="dwithin", distance=AGAINST_M)
+                    against[i[self._wall_raised[wall] == raised[road][i]]] = True
+                road[road] = ~against
         return out
 
-    def blocked(self, x, y) -> np.ndarray:
-        # A hair inside the clearance, so a point set exactly `CLEAR_M` off a
-        # face is free.
-        found = self.conflicts(x, y, CLEAR_M - 0.01)
-        return found["water"] | found["building"] | found["wall"]
+    def blocked(self, x, y, *, traffic: bool = True) -> np.ndarray:
+        """Where a pole may not stand: in the water, a building or a wall,
+        with `traffic` on a carriageway, or past the `bounds`."""
+        x, y = _xy(x, y)
+        found = self.conflicts(x, y, FREE_M)
+        out = found["water"] | found["building"] | found["wall"] | (found["carriageway"] & traffic)
+        if self.bounds is not None:
+            b = self.bounds
+            out |= (x < b.xmin) | (x > b.xmax) | (y < b.ymin) | (y > b.ymax)
+        return out
 
     def step_below(self, x, y, foot) -> np.ndarray:
         """How far each pole off the streets, the paths and the decks stands
@@ -358,7 +399,8 @@ class Site:
         rx = (x[off, None] + BESIDE_M * _RING[None, :, 0]).ravel()
         ry = (y[off, None] + BESIDE_M * _RING[None, :, 1]).ravel()
         height = self.stand(rx, ry)[0]
-        usable = self.walkable(rx, ry) & ~self.blocked(rx, ry) & np.isfinite(height)
+        # A carriageway a step up is a street the pole serves all the same.
+        usable = self.walkable(rx, ry) & ~self.blocked(rx, ry, traffic=False) & np.isfinite(height)
         top = np.where(usable, height, -np.inf).reshape(int(off.sum()), -1).max(axis=1)
         out[off] = np.where(np.isfinite(top), np.maximum(top - foot[off], 0.0), 0.0)
         return out
@@ -511,10 +553,10 @@ class Site:
                 pick = min(serving, key=lambda o: o.distance)
         return pick.at, pick.height
 
-    def nearest_free(self, x: float, y: float):
-        """The nearest free point within `MOVE_M`, on a road where two are as
+    def nearest_free(self, x: float, y: float, reach: float = MOVE_M):
+        """The nearest free point within `reach`, on a road where two are as
         near; None if there is none."""
-        radii = np.arange(PROBE_M, MOVE_M + 1e-9, PROBE_M)
+        radii = np.arange(PROBE_M, reach + 1e-9, PROBE_M)
         angles = np.radians(np.arange(0.0, 360.0, 7.5))
         for r in radii:
             ring = np.column_stack([x + r * np.cos(angles), y + r * np.sin(angles)])
@@ -538,14 +580,14 @@ def _rings(polygon) -> list:
     return out
 
 
-def site_of(bbox, *, terrain, deck_plan=None, surfaces=None, buildings=None) -> Site:
+def site_of(plan, *, terrain, deck_plan=None, surfaces=None, buildings=None) -> Site:
     """Everything a pole stands among in an area, from what the stages
     before the signs have read: the decks and their outlines, the water, the
     retaining walls, the roads and the ground (`surfaces`), the buildings
     and their passages; and the BGT's walls and fences (`bgt_barriers`)."""
     import shapely
 
-    barriers = bgt_barriers(bbox)
+    barriers = bgt_barriers(plan)
     for wall in getattr(surfaces, "walls", None) or ():
         barriers.append(Barrier(wall))
     if deck_plan is not None:
@@ -572,6 +614,7 @@ def site_of(bbox, *, terrain, deck_plan=None, surfaces=None, buildings=None) -> 
         passages=[region for _, region, _, _ in cut],
         roads=getattr(surfaces, "roads", None) or (),
         areas=getattr(surfaces, "areas", None) or (),
+        bounds=getattr(plan, "bbox", None),
     )
 
 
@@ -595,14 +638,15 @@ def place_poles(pole_xy: np.ndarray, site: Site) -> Placement:
     out = Placement(xy, np.full(n, np.nan), np.ones(n, dtype=bool))
     if not n:
         return out
-    blocked = site.blocked(xy[:, 0], xy[:, 1])
+    found = site.conflicts(xy[:, 0], xy[:, 1], FREE_M)
+    reach = np.max([np.where(hit, MOVE_OUT[name], 0.0) for name, hit in found.items()], axis=0)
     for i in range(n):
         mounted = site.mount(*xy[i])
         if mounted is not None:
             xy[i], out.foot[i] = mounted
             out.mounted += 1
-        elif blocked[i]:
-            free = site.nearest_free(*xy[i])
+        elif reach[i] > 0:
+            free = site.nearest_free(*xy[i], reach[i])
             if free is None:
                 out.keep[i] = False
                 out.dropped += 1
@@ -636,9 +680,11 @@ def keep_placed(signs: list, pole_xy: np.ndarray, placed: Placement):
 
 __all__ = [
     "CLEAR_M",
+    "KEEP_OFF",
     "MOUNT_M",
     "MOUNTS",
     "MOVE_M",
+    "MOVE_OUT",
     "STEP_M",
     "Barrier",
     "Placement",

@@ -8,6 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
+from src.plan import Plan
+
 from tests.helpers import _collision_ns, _scene_source
 
 
@@ -347,18 +349,13 @@ class TestCollisionLayer(unittest.TestCase):
             def surface(self, x, y):
                 return 2.0 + 0.02 * np.atleast_1d(np.asarray(x, float))
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            return barriers_module.build_barriers(
-                BBox(0.0, 0.0, 100.0, 100.0), folder,
-                barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                              "max_retries": 1, "max_pages": 1},
-                terrain=Terrain(),
-                **({} if collision is None else {"collision": collision}),
-            )
-        finally:
-            barriers_module.fetch_current = real
+        return barriers_module.build_barriers(
+            Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), folder,
+            barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                          "max_retries": 1, "max_pages": 1},
+            terrain=Terrain(),
+            **({} if collision is None else {"collision": collision}),
+        )
 
     def test_a_parapet_on_a_bridge_stands_on_the_deck(self):
         """A bridge's parapet is a BGT wall up at the deck's level. Stood on
@@ -376,6 +373,10 @@ class TestCollisionLayer(unittest.TestCase):
             # A wall on the ground, which stays there.
             {"properties": {"type": "muur", "relatieve_hoogteligging": 0},
              "geometry": {"type": "LineString", "coordinates": [[70, 20], [70, 80]]}},
+            # Up on a deck no one draws, the floor of a building over the
+            # canal: stood on the water it ran across the canal.
+            {"properties": {"type": "muur", "relatieve_hoogteligging": 1},
+             "geometry": {"type": "LineString", "coordinates": [[90, 20], [90, 80]]}},
         ]
 
         def fake_fetch(collection, bbox, class_field=None, **kw):
@@ -391,23 +392,65 @@ class TestCollisionLayer(unittest.TestCase):
             x = np.atleast_1d(np.asarray(x, float))
             return np.where((x > 35) & (x < 45), 2.5, np.nan)
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(), deck_at=deck_at,
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
         v = built.vertices
         parapet = v[np.abs(v[:, 0] - 40) < 1]
         ground_wall = v[np.abs(v[:, 0] - 70) < 1]
         self.assertGreaterEqual(parapet[:, 2].min(), 2.5 - 0.3)
         self.assertLess(ground_wall[:, 2].min(), 0.0)
+        self.assertFalse((np.abs(v[:, 0] - 90) < 1).any())
+        self.assertEqual(built.counts["raised_without_deck"], 1)
+
+    def test_a_fence_on_the_ground_across_a_path_under_a_deck_stands_on_it(self):
+        """The railway's fences west of Utrecht Centraal are at level 0 in the
+        BGT and run across the cycle path under the tracks: stood on the
+        path, they closed the passage. Across a path with no deck over it, a
+        fence is a gate, and stays on the ground."""
+        import tempfile
+
+        import shapely
+
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        def line(x):
+            return {"properties": {"plus_type": "hek", "relatieve_hoogteligging": 0, "lokaal_id": f"hek{x:.0f}"},
+                    "geometry": {"type": "LineString", "coordinates": [[x, 30], [x, 70]]}}
+
+        features = {
+            "scheiding_lijn": [line(40.0), line(80.0)],
+            "wegdeel": [{"properties": {"functie": "fietspad"},
+                         "geometry": shapely.geometry.mapping(shapely.box(0.0, 47.0, 100.0, 53.0))}],
+        }
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return features.get(collection, []), {}
+
+        class Terrain:
+            def surface(self, x, y):
+                return np.zeros(np.shape(np.atleast_1d(x)))
+
+        def deck_at(x, y):
+            x = np.atleast_1d(np.asarray(x, float))
+            return np.where((x > 30) & (x < 50), 4.3, np.nan)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
+        v = built.vertices
+        on_deck, gate = v[np.abs(v[:, 0] - 40) < 1], v[np.abs(v[:, 0] - 80) < 1]
+        self.assertGreaterEqual(float(on_deck[:, 2].min()), 4.3 - 0.3)
+        self.assertLess(float(gate[:, 2].min()), 0.1)
 
     def test_a_wall_on_a_bridge_is_a_parapet_of_chest_height(self):
         """The BGT draws a bridge's parapet as a wall, with no height. A wall
@@ -436,18 +479,13 @@ class TestCollisionLayer(unittest.TestCase):
             x = np.atleast_1d(np.asarray(x, float))
             return np.where((x > 35) & (x < 45), 2.5, np.nan)
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(), deck_at=deck_at,
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
         v = built.vertices
         parapet = v[np.abs(v[:, 0] - 40) < 1]
         ground_wall = v[np.abs(v[:, 0] - 70) < 1]
@@ -486,19 +524,14 @@ class TestCollisionLayer(unittest.TestCase):
             return np.where((x > 35) & (x < 45), 2.5, np.nan)
 
         def build(heights=None):
-            real = barriers_module.fetch_current
-            barriers_module.fetch_current = fake_fetch
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    return barriers_module.build_barriers(
-                        BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                        barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                      "max_retries": 1, "max_pages": 1,
-                                      **({"heights": heights} if heights else {})},
-                        terrain=Terrain(), deck_at=deck_at,
-                    )
-            finally:
-                barriers_module.fetch_current = real
+            with tempfile.TemporaryDirectory() as tmp:
+                return barriers_module.build_barriers(
+                    Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                                  "max_retries": 1, "max_pages": 1,
+                                  **({"heights": heights} if heights else {})},
+                    terrain=Terrain(), deck_at=deck_at,
+                )
 
         built = build()
         v = built.vertices
@@ -557,18 +590,13 @@ class TestCollisionLayer(unittest.TestCase):
             hump = np.interp(np.abs(x - 50.0), [0.0, 8.0], [3.85, 3.15])
             return np.where(near, hump, np.nan)
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(), deck_at=deck_at,
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
         self.assertEqual(built.counts.get("wing_walls"), 1)
         v = built.vertices
         wing = v[(v[:, 1] > 54.9) & (v[:, 0] < 45.6)]
@@ -623,18 +651,13 @@ class TestCollisionLayer(unittest.TestCase):
             square = beside & (x > 90.0 - reach)
             return np.where(low, 4.6, np.where(square, 10.4, np.nan))
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(), deck_at=deck_at,
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
         self.assertFalse(built.counts.get("wing_walls"))
         self.assertTrue(len(built.vertices))
         self.assertLess(float(np.nanmax(built.vertices[:, 2])), 4.3 + 2.5)
@@ -661,18 +684,13 @@ class TestCollisionLayer(unittest.TestCase):
             def surface(self, x, y):
                 return np.zeros(np.shape(np.atleast_1d(x)))
 
-        real = barriers_module.fetch_current
-        barriers_module.fetch_current = fake_fetch
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                built = barriers_module.build_barriers(
-                    BBox(0.0, 0.0, 100.0, 100.0), Path(tmp),
-                    barriers_cfg={"page_limit": 10, "timeout_s": 1,
-                                  "max_retries": 1, "max_pages": 1},
-                    terrain=Terrain(),
-                )
-        finally:
-            barriers_module.fetch_current = real
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1,
+                              "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(),
+            )
         v = built.vertices
         self.assertFalse((np.abs(v[:, 0] - 40) < 1).any())
         self.assertTrue((np.abs(v[:, 0] - 70) < 1).any())
@@ -682,8 +700,6 @@ class TestCollisionLayer(unittest.TestCase):
         """A wall is swept on both faces, and a parapet runs along the deck's
         very edge: read only inside the outline, one face stood on the deck
         and the other on the canal bed, a comb of teeth down to the water."""
-        from unittest import mock
-
         import src.structures as structures
         from src.geo import BBox
 
@@ -698,11 +714,12 @@ class TestCollisionLayer(unittest.TestCase):
         def dsm(x, y):
             return np.full(np.shape(np.atleast_1d(x)), 2.5)
 
-        with mock.patch.object(structures, "fetch_current", lambda *a, **k: (rows, None)):
-            at = structures.deck_surface(
-                BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={}, terrain=Terrain(),
-                dsm_sampler=dsm,
-            )
+        from src.plan import Plan
+
+        at = structures.plan_decks(
+            BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={}, terrain=Terrain(), dsm_sampler=dsm,
+            bgt=Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"overbruggingsdeel": rows}),
+        ).at
         got = at(np.array([40.0, 50.3, 52.0]), np.array([50.0, 50.0, 50.0]))
         self.assertAlmostEqual(got[0], 2.55, places=6)
         self.assertAlmostEqual(got[1], 2.55, places=6)

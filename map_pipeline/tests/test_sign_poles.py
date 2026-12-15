@@ -152,6 +152,101 @@ class TestSignPoles(unittest.TestCase):
         np.testing.assert_allclose(placed.xy[0], [10.0, 5.0])
         self.assertEqual(placed.keep.tolist(), [True, False])
 
+    def _street(self, south=True):
+        """A carriageway from y 0 to 6 with a pavement north of it, and with
+        `south` one south of it too."""
+        from src.layered import ROAD, WALKWAY, GroundArea
+        from src.sign_poles import Site
+
+        areas = [GroundArea([_rect_ring(-20, 0, 20, 6)], ROAD, "asfalt", functie="rijbaan lokale weg"),
+                 GroundArea([_rect_ring(-20, 6, 20, 9)], WALKWAY, "tegels", functie="voetpad")]
+        if south:
+            areas.append(GroundArea([_rect_ring(-20, -3, 20, 0)], WALKWAY, "tegels", functie="voetpad"))
+        return areas, Site
+
+    def test_a_pole_recorded_in_the_lane_stands_on_the_pavement_beside_it(self):
+        """The survey car saw the plate from the lane: the pole goes to the
+        nearer pavement, clear of the kerb. One on the pavement stays."""
+        from src.sign_poles import CLEAR_M, place_poles
+
+        areas, Site = self._street()
+        site = Site(surface_at=lambda x, y: np.zeros(np.shape(x)), areas=areas)
+        recorded = np.array([[0.0, 5.0], [0.0, 1.0], [0.0, 7.5]])
+        self.assertEqual(site.conflicts(recorded[:, 0], recorded[:, 1], 0.03)["carriageway"].tolist(),
+                         [True, True, False])
+        placed = place_poles(recorded, site)
+        # Across the kerb, give or take the search's 7.5 degree step.
+        np.testing.assert_allclose(placed.xy[:, 1], [6.0 + CLEAR_M, -CLEAR_M, 7.5], atol=0.03)
+        np.testing.assert_allclose(placed.xy[:, 0], 0.0, atol=0.2)
+        self.assertEqual((placed.moved, placed.dropped), (2, 0))
+        self.assertFalse(site.conflicts(placed.xy[:, 0], placed.xy[:, 1], 0.03)["carriageway"].any())
+
+    def test_a_pole_in_the_lane_at_the_areas_edge_stays_inside_it(self):
+        """Past the edge the ground is cut off and nothing stands in the way:
+        the pole still goes to the pavement, not out of the area."""
+        from src.geo import BBox
+        from src.sign_poles import CLEAR_M, place_poles
+
+        areas, Site = self._street()
+        site = Site(surface_at=lambda x, y: np.zeros(np.shape(x)), areas=areas, bounds=BBox(-20, -3, 20, 9))
+        placed = place_poles(np.array([[19.99, 5.0]]), site)
+        self.assertLessEqual(float(placed.xy[0, 0]), 20.0)
+        self.assertAlmostEqual(float(placed.xy[0, 1]), 6.0 + CLEAR_M, delta=0.03)
+
+    def test_on_a_street_with_no_pavement_a_pole_stands_against_the_front(self):
+        """Old streets run from front to front: a pole recorded at a front is
+        fixed to it and stays; one out in the street goes to the front, not
+        half a metre short of it."""
+        from src.buildings import BuildingSet
+        from src.sign_poles import CLEAR_M, PROBE_M, place_poles
+        from src.street_objects import Footprints
+
+        areas, Site = self._street(south=False)
+        site = Site(surface_at=lambda x, y: np.zeros(np.shape(x)), areas=areas[:1],
+                    footprints=Footprints(BuildingSet([_building("NL.IMBAG.Pand.1", -10, 6, 10, 16)])))
+        front = 6.0 - 0.02  # `Footprints` pads each outline by 2 cm
+        placed = place_poles(np.array([[0.0, front - CLEAR_M - 0.02], [0.0, 4.5]]), site)
+        np.testing.assert_allclose(placed.xy[0], [0.0, front - CLEAR_M - 0.02])
+        self.assertEqual(placed.moved, 1)
+        self.assertGreaterEqual(float(placed.xy[1, 1]), front - CLEAR_M - PROBE_M - 0.01)
+
+    def test_a_parapet_up_on_a_deck_holds_no_pole_on_the_road_under_it(self):
+        """A pole on the road under a viaduct, beside where its parapet runs
+        overhead, is not fixed to the parapet: it goes to the pavement."""
+        import shapely
+
+        from src.sign_poles import Barrier, CLEAR_M, place_poles
+
+        areas, Site = self._street(south=False)
+        site = Site(surface_at=lambda x, y: np.zeros(np.shape(x)), areas=areas,
+                    barriers=[Barrier(shapely.box(-5, 4.0, 5, 4.3), raised=True)])
+        placed = place_poles(np.array([[0.0, 4.45]]), site)
+        self.assertAlmostEqual(float(placed.xy[0, 1]), 6.0 + CLEAR_M, delta=0.03)
+
+    def test_on_a_deck_only_the_ground_at_its_level_keeps_a_pole_off(self):
+        """A bridge whose road (y 0 to 7) and footpath (7 to 10) are at level
+        1, over a cycle path at level 0 under the footpath: a pole on the
+        bridge's footpath stays, one on its road goes to the footpath."""
+        import shapely
+
+        from src.layered import ROAD, WALKWAY, GroundArea
+        from src.sign_poles import CLEAR_M, Site, place_poles
+        from src.surfaces import RoadPart
+
+        footpath = _rect_ring(-20, 7, 20, 10)
+        site = Site(
+            surface_at=lambda x, y: np.zeros(np.shape(x)),
+            deck_at=_deck_at(shapely.box(-20, 0, 20, 10), 5.0),
+            roads=[RoadPart([footpath], 8, level=1)],
+            areas=[GroundArea([_rect_ring(-20, 0, 20, 7)], ROAD, "asfalt", level=1, functie="rijbaan lokale weg"),
+                   GroundArea([footpath], WALKWAY, "tegels", level=1, functie="voetpad"),
+                   GroundArea([footpath], ROAD, "asfalt", level=0, functie="fietspad")],
+        )
+        placed = place_poles(np.array([[0.0, 8.5], [0.0, 5.5]]), site)
+        np.testing.assert_allclose(placed.xy[:, 1], [8.5, 7.0 + CLEAR_M], atol=0.03)
+        np.testing.assert_allclose(placed.xy[:, 0], 0.0, atol=0.2)
+        np.testing.assert_allclose(placed.foot, [5.0, 5.0])
+
     def test_the_checks_find_a_pole_in_the_water_and_one_below_its_street(self):
         """A street at 4 m north of y 0.5 over a bank at 1 m, and a canal:
         a pole on the bank at the street's edge stands too low, one in the

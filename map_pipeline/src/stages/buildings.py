@@ -22,34 +22,17 @@ from pathlib import Path
 
 import numpy as np
 
-from ..bgt import fetch_current as bgt_fetch
 from ..buildings import build_buildings
 from ..config import PipelineConfig
 from ..facade import STYLES
 from ..landmarks import fetch_landmarks, landmark_meshes, save_landmarks
-from ..passages import fetch_passage_areas
-from ..roofs import RoofAtlas, build_roof_atlas
+from ..passages import passage_areas as plan_passage_areas
+from ..roofs import build_roof_atlas
 from ..solar import solar_meshes
-from ..usage import UsageSet, fetch_usage
+from ..usage import fetch_usage
 from .structures import concrete_texture
 
 LOG = logging.getLogger(__name__)
-
-
-def start(run) -> None:
-    """What the stages here set, empty: what a run with them off has."""
-    run.usage = UsageSet()
-    run.buildings = None
-    run.landmarks = None
-    run.landmark_shapes = {}
-    run.landmark_file = None
-    run.roof_atlas = RoofAtlas(None, note="switched off (buildings.roof_cm is 0)")
-    run.observed_plan = None
-    run.photo_textures = None
-    run.passage_texture = None
-    run.roof_colours = []
-    run.facades = None
-    run.wall_plan = run.walls = run.parts = run.wall_faces = None
 
 
 # ---------------------------------------------------------------------------
@@ -61,30 +44,20 @@ def building_function(run) -> None:
     """The building function stage: the BAG's use of each building. Sets
     `usage`."""
     config = run.config
-    run.usage = fetch_usage(config.bbox, usage_cfg=config.usage)
+    run.layout.usage = fetch_usage(config.bbox, usage_cfg=config.usage)
 
 
 def from_3dbag(run) -> None:
     """The buildings stage, after the pipeline has read OpenStreetMap
     (`street_osm`). Sets `buildings`, `landmarks`, and the meshes of the
     sails, turbines and solar panels (`landmark_shapes`)."""
-    config, work_dir, terrain, usage = run.config, run.work_dir, run.terrain, run.usage
-    street_osm, want_solar = run.street_osm, run.want.solar
+    config, work_dir, terrain, usage = run.config, run.work_dir, run.survey.terrain, run.layout.usage
+    street_osm, want_solar = run.survey.street_osm, run.want.solar
     # The roads, water and platforms at ground level, for a tunnel through
-    # every building standing over one. The surfaces stage has read most
-    # of them already, so they come back from the run's cache.
+    # every building standing over one.
     passage_areas = None
     if bool((config.buildings.get("passages") or {}).get("enabled", True)):
-        passage_areas = fetch_passage_areas(
-            config.bbox,
-            bgt_fetch,
-            {
-                "page_limit": int(config.surfaces["page_limit"]),
-                "timeout": float(config.surfaces["timeout_s"]),
-                "max_retries": int(config.surfaces["max_retries"]),
-                "max_pages": int(config.surfaces["max_pages"]),
-            },
-        )
+        passage_areas = plan_passage_areas(run.layout.bgt)
     landmarks = (
         fetch_landmarks(config.bbox, cache_dir=work_dir / "_bgt")
         if bool(config.facade.get("landmarks", True)) else None
@@ -96,6 +69,9 @@ def from_3dbag(run) -> None:
         terrain_sampler=terrain.sample,
         usage=usage if len(usage) else None,
         passage_areas=passage_areas,
+        # The frames over public flights of steps the BAG registers: the
+        # steps are drawn as steps (`plan.RULES`).
+        not_buildings=run.layout.bgt.bag_ids("stairs"),
         # Churches, towers and rijksmonumenten, from TOP10NL and the
         # monument register; a failure costs only the improvement.
         landmarks=landmarks,
@@ -107,17 +83,17 @@ def from_3dbag(run) -> None:
     if want_solar and street_osm:
         solar, buildings.solar_stats = solar_meshes(street_osm, buildings, terrain, config.bbox)
         shapes.update(solar)
-    run.buildings, run.landmarks, run.landmark_shapes = buildings, landmarks, shapes
-    run.landmark_file = save_landmarks(shapes, work_dir / "landmarks.npz") if shapes else None
+    run.objects.buildings, run.objects.landmarks, run.objects.landmark_shapes = buildings, landmarks, shapes
+    run.objects.landmark_file = save_landmarks(shapes, work_dir / "landmarks.npz") if shapes else None
 
 
 def roof_textures(run) -> None:
     """The roof textures stage: the roofs' own photo, and the colour of each
     building's pitched roof in it. Sets `roof_atlas` and `roof_colours`."""
-    config, work_dir, aerial, buildings = run.config, run.work_dir, run.aerial, run.buildings
+    config, work_dir, aerial, buildings = run.config, run.work_dir, run.survey.aerial, run.objects.buildings
     roofs = [b.roof_tris for b in buildings.buildings]
     # Only where the roofs are, finer than the ground.
-    run.roof_atlas = build_roof_atlas(
+    run.objects.roof_atlas = build_roof_atlas(
         config.bbox,
         work_dir,
         roofs=roofs,
@@ -126,7 +102,7 @@ def roof_textures(run) -> None:
         ground_m_per_px=aerial.resolution_m,
         layer_name=aerial.layer_name,
     )
-    run.roof_colours = run.roof_atlas.colours or aerial_roof_colours(roofs, aerial.path)
+    run.objects.roof_colours = run.objects.roof_atlas.colours or aerial_roof_colours(roofs, aerial.path)
 
 
 def aerial_roof_colours(roofs, path) -> list:
@@ -186,10 +162,10 @@ def photo_walls(run) -> None:
     """In the street photos stage, once the photos are read: the buildings
     they reached (`apply_street_photos`). Sets `observed_plan` and
     `photo_textures`."""
-    trees = run.trees
-    run.observed_plan, run.photo_textures = apply_street_photos(
-        run.buildings, run.street_photos, run.config, run.work_dir, run.out_dir,
-        terrain=run.terrain, trees=trees if len(trees) else None, surfaces=run.surfaces,
+    trees = run.objects.trees
+    run.objects.observed_plan, run.objects.photo_textures = apply_street_photos(
+        run.objects.buildings, run.survey.street_photos, run.config, run.work_dir, run.out_dir,
+        terrain=run.survey.terrain, trees=trees if len(trees) else None, surfaces=run.ground.surfaces,
     )
 
 
@@ -198,8 +174,8 @@ def passage_lining(run) -> None:
     concrete the passages under buildings are lined in."""
     # The passages cut under buildings are lined in the bridges' and the
     # tunnels' concrete, which a run without any has not made yet.
-    if any(len(b.passage_tris) for b in run.buildings.buildings):
-        run.passage_texture = concrete_texture(run)
+    if any(len(b.passage_tris) for b in run.objects.buildings.buildings):
+        run.objects.passage_texture = concrete_texture(run)
 
 
 def wall_faces_of(run):
@@ -207,10 +183,10 @@ def wall_faces_of(run):
     else made here; and the layouts and readings the photos measured."""
     from ..photo_coverage import _SegmentIndex, mark_exposed, wall_faces
 
-    photos = getattr(run, "street_photos", None)
+    photos = run.survey.street_photos
     if photos is not None and photos.coverage is not None:
         return photos.coverage.faces, dict(photos.layouts or {}), dict(photos.facades or {})
-    faces = wall_faces(run.buildings)
+    faces = wall_faces(run.objects.buildings)
     mark_exposed(faces, _SegmentIndex(faces))
     return faces, {}, {}
 
@@ -232,26 +208,26 @@ def facade_textures(run) -> None:
     from ..furniture import save_furniture
     from ..shop_names import NAMES_FILE, name_shops
 
-    config, work_dir, buildings = run.config, run.work_dir, run.buildings
+    config, work_dir, buildings = run.config, run.work_dir, run.objects.buildings
     origin = (float(config.geo.origin_x), float(config.geo.origin_y))
     faces, layouts, readings = wall_faces_of(run)
-    textures = run.photo_textures
-    terrain = getattr(run, "terrain", None)
+    textures = run.objects.photo_textures
+    terrain = run.survey.terrain
     plan = plan_walls(
         buildings, faces, layouts=layouts, facades=readings,
         min_quality=float(config.facade.get("drawn_min_quality", 0.5)),
         skip_keys=textures.placements.keys() if textures is not None else (),
-        roads=road_index(run.street_osm), ground_at=terrain.sample if terrain is not None else None,
+        roads=road_index(run.survey.street_osm), ground_at=terrain.sample if terrain is not None else None,
     )
     walls = cut_walls(buildings, plan, origin=origin)
     parts = build_parts(buildings, plan, walls, faces, origin=origin,
                         ground_at=terrain.sample if terrain is not None else None)
-    furniture = getattr(run, "furniture", None)
-    names = name_shops(run.street_osm, buildings, walls, parts, furniture, work_dir)
+    furniture = run.objects.furniture
+    names = name_shops(run.survey.street_osm, buildings, walls, parts, furniture, work_dir)
     parts = names.parts
-    run.wall_plan, run.walls, run.parts, run.wall_faces = plan, walls, parts, faces
+    run.objects.wall_plan, run.objects.walls, run.objects.parts, run.objects.wall_faces = plan, walls, parts, faces
     roof_rows, roof_material, roof_uv, roof_stats = plan_roofs(
-        buildings, run.roof_colours, origin=origin)
+        buildings, run.objects.roof_colours, origin=origin)
     entries = write_sets(
         work_dir, walls.materials, roof_rows,
         size_px=int(config.facade.get("texture_px", 512)),
@@ -268,7 +244,7 @@ def facade_textures(run) -> None:
         furniture.name_uv = names.sign_uv
         save_furniture(furniture, work_dir / "furniture.npz")
     n_walls = len(walls.materials)
-    run.facades = {
+    run.objects.facades = {
         "walls": entries[:n_walls],
         "roofs": entries[n_walls:],
         "names": names.material.name if names.material is not None else None,
@@ -361,12 +337,12 @@ def scene(run) -> dict:
     """The buildings' blocks of scene.json. The pipeline puts `buildings`,
     `roofs` and `facade` where Blender has always found them, and the rest
     (the landmarks) after the street detail."""
-    passage_texture, landmark_file = run.passage_texture, run.landmark_file
-    roof_atlas = run.roof_atlas if run.roof_atlas.ok else None
-    textures = run.photo_textures
+    passage_texture, landmark_file = run.objects.passage_texture, run.objects.landmark_file
+    roof_atlas = run.objects.roof_atlas if run.objects.roof_atlas.ok else None
+    textures = run.objects.photo_textures
     photo_textures = textures.pages if textures is not None else None
     photo_normals = textures.normal_pages if textures is not None else None
-    facades = run.facades or {}
+    facades = run.objects.facades or {}
     return {
         "buildings": {
             "file": "buildings.npz",
@@ -417,11 +393,11 @@ def metadata(run) -> dict:
     The roof atlas pages, when the roofs have their own photo, change what
     the materials are for.
     """
-    config, buildings, usage = run.config, run.buildings, run.usage
-    roof_atlas = run.roof_atlas
+    config, buildings, usage = run.config, run.objects.buildings, run.layout.usage
+    roof_atlas = run.objects.roof_atlas
     lod = str(config.buildings["lod"])
     roof_files = roof_atlas.files if roof_atlas.ok else None
-    facades = run.facades or {}
+    facades = run.objects.facades or {}
     return {
         "buildings": {
             **buildings.stats(),
@@ -486,12 +462,12 @@ def metadata(run) -> dict:
 def credits(run) -> set[str]:
     """The sources the stages here drew from, beyond the ones every model
     credits: `src.export.ATTRIBUTION` keys."""
-    stats = getattr(run.buildings, "landmark_stats", {}) or {}
-    landmarks = run.landmarks
+    stats = getattr(run.objects.buildings, "landmark_stats", {}) or {}
+    landmarks = run.objects.landmarks
     used = set()
     # The buildings' kinds and ground floors read OpenStreetMap too, and the
     # shops' names are its.
-    named = (getattr(run, "facades", None) or {}).get("names")
+    named = (run.objects.facades or {}).get("names")
     if stats.get("from_osm") or stats.get("ground_floors") or named:
         used.add("osm")
     if stats.get("typed"):

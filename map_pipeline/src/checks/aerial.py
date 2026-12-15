@@ -52,4 +52,4 @@ def check_aerial(report: CheckReport, aerial, bbox: BBox) -> None:
 
 
 # How the pipeline runs these: (rank in validation.json, call with the run).
-CHECKS = ((200, lambda report, run: check_aerial(report, run.aerial, run.config.bbox)),)
+CHECKS = ((200, lambda report, run: check_aerial(report, run.survey.aerial, run.config.bbox)),)

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current, polygon_rings, rasterize_rings, ring_area
+from .bgt import polygon_rings, rasterize_rings, ring_area
 from .geo import BBox, build_grid_coords
 
 LOG = logging.getLogger(__name__)
@@ -149,7 +149,6 @@ class SurfaceSet:
     roads: list[RoadPart] = field(default_factory=list)
     class_grid: np.ndarray | None = None  # (n, n) uint8 on the terrain grid
     counts: dict[str, int] = field(default_factory=dict)
-    stats_by_collection: dict[str, str] = field(default_factory=dict)
     # Every BGT road, verge, island and terrain polygon with the layer it is
     # drawn as (`layered.GroundArea`).
     areas: list = field(default_factory=list)
@@ -391,7 +390,7 @@ def water_levels(polygons, samples, bank_levels) -> tuple[np.ndarray, np.ndarray
 
 
 def build_surfaces(
-    bbox: BBox,
+    plan,
     work_dir: Path,
     *,
     surfaces_cfg: dict,
@@ -399,8 +398,9 @@ def build_surfaces(
     level_raster=None,
     with_water=None,
 ) -> SurfaceSet:
-    """Fetch water and land cover, classify the terrain grid, and read every
-    road, verge, island and terrain polygon with the layer the ground draws it
+    """Read water and land cover from the plan (`plan.Plan`), classify the
+    terrain grid, and every road, verge, island and terrain polygon with the
+    layer the ground draws it
     as (`SurfaceSet.areas`).
 
     `level_raster`, the surface model's file, reads the water levels: it has
@@ -414,7 +414,7 @@ def build_surfaces(
 
     from .elevation import NODATA_CUTOFF
 
-    result = SurfaceSet()
+    bbox, result = plan.bbox, SurfaceSet()
     n = terrain.n
 
     with rasterio.open(terrain.geotiff_path) as dataset:
@@ -426,17 +426,9 @@ def build_surfaces(
             dataset.bounds.top,
         )
 
-    fetch_kwargs = {
-        "page_limit": int(surfaces_cfg["page_limit"]),
-        "timeout": float(surfaces_cfg["timeout_s"]),
-        "max_retries": int(surfaces_cfg["max_retries"]),
-        "max_pages": int(surfaces_cfg["max_pages"]),
-    }
-
     # ---- water -----------------------------------------------------------
     if bool(surfaces_cfg["water"]):
-        features, stats = fetch_current("waterdeel", bbox, **fetch_kwargs)
-        result.stats_by_collection["waterdeel"] = stats.summary()
+        features = plan.features("waterdeel")
 
         import shapely
 
@@ -448,7 +440,7 @@ def build_surfaces(
             shapely.make_valid(shapely.Polygon(rings[0][:, :2], [r[:, :2] for r in rings[1:]]))
             for rings in found
         ]
-        polygons, found, piers = _water_under_bridges(polygons, found, bbox, fetch_kwargs)
+        polygons, found, piers = _water_under_bridges(polygons, found, plan)
         result.counts["bridge_piers_in_water"] = piers
         level_source, level_bounds = raster, raster_bounds
         if level_raster is not None and Path(level_raster).is_file():
@@ -502,17 +494,14 @@ def build_surfaces(
 
         # Painted in this order so the more specific class wins the overlap.
         layers = [
-            ("onbegroeidterreindeel", CLASS_PAVED, "fysiek_voorkomen"),
-            ("begroeidterreindeel", CLASS_GREEN, "fysiek_voorkomen"),
-            ("ondersteunendwaterdeel", CLASS_QUAY, "type"),
-            ("wegdeel", CLASS_ROAD, "fysiek_voorkomen"),
+            ("onbegroeidterreindeel", CLASS_PAVED),
+            ("begroeidterreindeel", CLASS_GREEN),
+            ("ondersteunendwaterdeel", CLASS_QUAY),
+            ("wegdeel", CLASS_ROAD),
         ]
-        for collection, code, class_field in layers:
-            features, stats = fetch_current(
-                collection, bbox, class_field=class_field, **fetch_kwargs
-            )
-            result.stats_by_collection[collection] = stats.summary()
-            result.counts[f"{collection}_count"] = stats.current_features
+        for collection, code in layers:
+            features = plan.features(collection)
+            result.counts[f"{collection}_count"] = len(features)
 
             # Rings gathered per class, so one collection can paint several.
             by_class: dict[int, list[list[np.ndarray]]] = {}
@@ -585,16 +574,13 @@ def build_surfaces(
 
     if result.roads:
         result.counts["road_parts"] = len(result.roads)
-    result.areas = _ground_areas(bbox, fetch_kwargs, result)
+    result.areas = _ground_areas(plan, result)
     if result.water:
-        result.quays = _quay_walls(bbox, fetch_kwargs) + _jetty_shores(
-            bbox, fetch_kwargs, result.water
-        )
+        result.quays = _quay_walls(plan) + _jetty_shores(plan, result.water)
     try:
         from .werf import retaining_walls
 
-        walls, _ = fetch_current("kunstwerkdeel_vlak", bbox, **fetch_kwargs)
-        result.walls = retaining_walls(walls, bbox)
+        result.walls = retaining_walls(plan.features("kunstwerkdeel_vlak"), bbox)
         if result.walls:
             LOG.info("%d retaining walls (keermuur)", len(result.walls))
     except Exception as exc:  # noqa: BLE001 - the wharves are a refinement
@@ -617,20 +603,16 @@ def build_surfaces(
     return result
 
 
-def _quay_walls(bbox: BBox, fetch_kwargs: dict) -> list:
+def _quay_walls(plan) -> list:
     """The BGT's quay walls as shapely geometries, clipped to the area."""
     import shapely
     from shapely.geometry import shape
 
+    bbox = plan.bbox
     box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
     out = []
     for collection in ("scheiding_lijn", "scheiding_vlak"):
-        try:
-            features, _ = fetch_current(collection, bbox, **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - quays are a refinement
-            LOG.warning("could not read BGT %s for quay walls: %s", collection, exc)
-            continue
-        for feature in features:
+        for feature in plan.features(collection):
             props = feature.get("properties") or {}
             kind = str(props.get("plus_type") or props.get("type") or "").lower()
             if "kademuur" not in kind and str(props.get("type") or "").lower() != "kademuur":
@@ -651,7 +633,7 @@ def _quay_walls(bbox: BBox, fetch_kwargs: dict) -> list:
 PIER_IN_WATER_SHARE = 0.5
 
 
-def _water_under_bridges(polygons, found, bbox: BBox, fetch_kwargs: dict):
+def _water_under_bridges(polygons, found, plan):
     """Water polygons with the bridge piers standing in them filled in.
 
     The BGT cuts every pier of a canal bridge (``overbruggingsdeel`` on the
@@ -670,11 +652,7 @@ def _water_under_bridges(polygons, found, bbox: BBox, fetch_kwargs: dict):
 
     if not polygons:
         return polygons, found, 0
-    try:
-        features, _ = fetch_current("overbruggingsdeel", bbox, **fetch_kwargs)
-    except Exception as exc:  # noqa: BLE001 - a refinement
-        LOG.warning("could not read BGT bridge parts for the water under them: %s", exc)
-        return polygons, found, 0
+    features = plan.features("overbruggingsdeel")
     tree = shapely.STRtree(np.array(polygons, dtype=object))
     grown = list(polygons)
     filled = 0
@@ -721,7 +699,7 @@ def _water_under_bridges(polygons, found, bbox: BBox, fetch_kwargs: dict):
 JETTY_SHORE_M = 3.0
 
 
-def _jetty_shores(bbox: BBox, fetch_kwargs: dict, water) -> list:
+def _jetty_shores(plan, water) -> list:
     """The stretches of waterline a jetty deck stands over, as quay.
 
     Where a ferry pier or a linkspan leaves the shore there is a wall under
@@ -748,15 +726,12 @@ def _jetty_shores(bbox: BBox, fetch_kwargs: dict, water) -> list:
             )
     if not rings:
         return []
+    bbox = plan.bbox
     box = shapely.box(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax)
     shore = shapely.union_all(np.array(rings, dtype=object)).boundary.difference(
         box.exterior.buffer(0.05)
     )
-    try:
-        features, _ = fetch_current("kunstwerkdeel_vlak", bbox, **fetch_kwargs)
-    except Exception as exc:  # noqa: BLE001 - a refinement
-        LOG.warning("could not read BGT jetties for their shores: %s", exc)
-        return []
+    features = plan.features("kunstwerkdeel_vlak")
     out = []
     for feature in features:
         props = feature.get("properties") or {}
@@ -788,19 +763,14 @@ AREA_COLLECTIONS = (
 )
 
 
-def _ground_areas(bbox: BBox, fetch_kwargs: dict, result: SurfaceSet) -> list:
-    """Every polygon the layered ground draws, with its layer and material.
-
-    The collections land cover already read come back from the run's cache.
-    """
+def _ground_areas(plan, result: SurfaceSet) -> list:
+    """Every polygon the layered ground draws, with its layer and material."""
     from .ground_words import classify
     from .layered import LAYER_NAMES, GroundArea
 
-    areas = []
+    bbox, areas = plan.bbox, []
     for collection in AREA_COLLECTIONS:
-        features, stats = fetch_current(collection, bbox, **fetch_kwargs)
-        result.stats_by_collection.setdefault(collection, stats.summary())
-        for feature in features:
+        for feature in plan.features(collection):
             properties = feature.get("properties") or {}
             kind = classify(collection, properties)
             if kind is None:

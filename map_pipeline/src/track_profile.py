@@ -201,6 +201,8 @@ class TrackProfiles:
         self.counts: dict = {}
         self._tree = None
         self._bedded = []
+        self._all = None
+        self._all_tree = None
 
     def __len__(self) -> int:
         return sum(1 for line in self.lines if line is not None)
@@ -270,6 +272,32 @@ class TrackProfiles:
         has = total > 0
         out[has] = value[has] / total[has]
         return out
+
+    def bed_points(self, outline) -> np.ndarray:
+        """The ground under the ballast of every raised track across `outline`
+        (a shapely polygon, RD), a point every `STEP_M` along each: ``(n, 3)``.
+        What a deck that carries track is built to (`raised.plan_raised`).
+        Track at grade is never on a deck: the tram under the viaduct by
+        Utrecht Centraal brought a piece of the deck down to the road. Nor is
+        a tram, set in the paving with no bed: its profile is not drawn, and
+        a canal bridge it crosses came down 2.5 m to it."""
+        import shapely
+
+        if self._all is None:
+            self._all = [
+                i for i, line in enumerate(self.lines)
+                if line is not None and self.levels[i] > 0
+                and PROFILES[self.kinds[i]].ballast_half_width > 0.0
+            ]
+            self._all_tree = shapely.STRtree(np.array([self.lines[i] for i in self._all], dtype=object))
+        out = []
+        for k in self._all_tree.query(outline, predicate="intersects") if self._all else ():
+            i = self._all[int(k)]
+            xy = shapely.get_coordinates(shapely.line_interpolate_point(self.lines[i], self.along[i]))
+            inside = shapely.contains_xy(outline, xy[:, 0], xy[:, 1])
+            if inside.any():
+                out.append(np.column_stack([xy[inside], self.ground[i][inside]]))
+        return np.concatenate(out) if out else np.zeros((0, 3))
 
     def beds(self, near=None) -> list:
         """The tracks at grade on a ballast bed as `tunnels.TrackBed`s, the top

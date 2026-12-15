@@ -125,7 +125,7 @@ def check_platforms(report: CheckReport, platforms, terrain, *, furniture=None) 
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (180, lambda report, run: check_platforms(
-        report, run.platforms if run.want.platforms else None, run.terrain,
-        furniture=run.furniture if run.want.furniture else None,
+        report, run.works.platforms if run.want.platforms else None, run.survey.terrain,
+        furniture=run.objects.furniture if run.want.furniture else None,
     )),
 )

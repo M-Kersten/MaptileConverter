@@ -546,6 +546,7 @@ def build_layered_ground(
             ground_at if ground_at is not None else terrain.sample,
         )
     shaded = 0
+    before_decks = z.copy()
     if under_decks:
         def water_level_at(point, reach_m=30.0):
             """The level of the water nearest a point, RD, within `reach_m`."""
@@ -560,6 +561,20 @@ def build_layered_ground(
             water_level_at=water_level_at,
         )
     face_layer, face_material = _split_code(codes)
+    street = {}
+    if ground_at is not None:
+        # The streets and paths on one smooth surface each, from what the
+        # survey measured inside them (`profiles`): not each vertex's own
+        # read of a grid filled from all round.
+        # Not what was set under a canal bridge just above: the ground there
+        # is the bank beside it (`ground_under_decks`).
+        from .profiles import fit_streets
+        under = np.abs(z - before_decks) > 1e-6
+        z, street = fit_streets(
+            points + [ox, oy], z, loops, sizes, face_layer, areas, ground_at, terrain.sample,
+            travelled=(ROAD, MOTORWAY, WALKWAY), skip=lambda area: is_stair(area.functie),
+            outline_m=float(outline_m), fixed=under,
+        )
     # The terrain wears a material only where the BGT names it; the water's
     # bed, the walls' drop and what the BGT names nothing wear the aerial.
     named = np.isin(face_material, [MATERIAL_NAMES.index(m) for m in TERRAIN_MATERIALS])
@@ -630,6 +645,7 @@ def build_layered_ground(
         "wall_edge_points_set": int(walled),
         "points_under_bridges_set": int(shaded),
         "water_bodies": int(len(bodies)),
+        **street,
         **mesh_stats,
         "faces_by_layer": {
             LAYER_NAMES[k]: int((face_layer == k).sum()) for k in LAYER_NAMES

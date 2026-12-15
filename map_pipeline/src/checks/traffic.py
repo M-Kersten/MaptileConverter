@@ -52,6 +52,6 @@ def check_traffic(report: CheckReport, traffic, bbox: BBox) -> None:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (150, lambda report, run: check_traffic(
-        report, run.traffic if run.want.traffic else None, run.config.bbox
+        report, run.objects.traffic if run.want.traffic else None, run.config.bbox
     )),
 )

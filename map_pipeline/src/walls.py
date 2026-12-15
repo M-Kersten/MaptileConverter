@@ -293,7 +293,7 @@ class WallSurvey:
     `terrain.surface` is the ground as drawn. `surface_at` and `survey_at`
     are the AHN's surface and bare-earth models, f(x, y) with NaN where they
     have no reading; without them every wall on the ground is unmeasured.
-    `deck_at` is the bridge decks' top (`structures.deck_surface`),
+    `deck_at` is the bridge decks' top (`structures.DeckPlan.at`),
     `footprints_under(polygon)` the buildings under a polygon
     (`barriers._footprint_lookup`), `trees` the run's trees, `water` its
     water bodies and `areas` the BGT's ground (`surfaces.SurfaceSet`), and

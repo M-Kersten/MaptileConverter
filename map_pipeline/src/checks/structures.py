@@ -208,10 +208,10 @@ def check_tracks_over_tunnels(report: CheckReport, rails, plan, profiles) -> Non
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (190, lambda report, run: check_structures(
-        report, run.structures if run.want.structures else None, run.terrain
+        report, run.works.structures if run.want.structures else None, run.survey.terrain
     )),
     (191, lambda report, run: check_tracks_over_tunnels(
-        report, run.rails if run.want.rails else None,
-        run.structures.tunnels if run.want.structures else None, run.track_profiles,
+        report, run.works.rails if run.want.rails else None,
+        run.works.structures.tunnels if run.want.structures else None, run.layout.track_profiles,
     )),
 )

@@ -299,11 +299,13 @@ class TestArchetypes(unittest.TestCase):
             building = _building(f"NL.IMBAG.Pand.{name}", 30 * i, 0, 30 * i + 10, 10, height=height)
             building.archetype, building.function = archetype, function
             owners.append(building)
-        run = SimpleNamespace(
+        from src.stages import Objects
+
+        run = SimpleNamespace(objects=Objects(
             buildings=BuildingSet(owners),
             walls=SimpleNamespace(openings=[SimpleNamespace(building=0, kind="window")]),
             wall_plan=SimpleNamespace(chosen={(i, 0) for i in range(4)}),
-        )
+        ))
         report = CheckReport()
         check_bare_buildings(report, run)
         (check,) = report.checks

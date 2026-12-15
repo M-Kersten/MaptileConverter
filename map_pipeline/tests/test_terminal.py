@@ -174,8 +174,7 @@ class TestTerminal(unittest.TestCase):
         `yard_kind` is the yard's BGT ``fysiek_voorkomen``; without `rails`
         the BGT has no crane rails; `basin_width` is how wide the water is.
         """
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import rasterio
         import shapely
@@ -206,9 +205,6 @@ class TestTerminal(unittest.TestCase):
                 [[150, 150], [190, 150], [190, 180], [150, 180], [150, 150]]]}, "properties": {}}],
         }
 
-        def fetch(collection, _bbox, **_kwargs):
-            return features.get(collection, []), SimpleNamespace()
-
         def ground(x, y):
             return np.where(np.asarray(y, dtype=float) > 50, 3.0, -0.5) + 0.0 * np.asarray(x)
 
@@ -220,13 +216,13 @@ class TestTerminal(unittest.TestCase):
         dsm[(x >= 20.0) & (x < 44.4) & (y >= 100.0) & (y < 109.8)] = 3.0 + 2 * 2.59  # the stacks
         dsm[(x >= 150.0) & (x < 190.0) & (y >= 150.0) & (y < 180.0)] = 3.0 + 5.2  # a shed, flat roofed
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(harbour, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "dsm.tif"
             with rasterio.open(path, "w", driver="GTiff", height=n, width=n, count=1,
                                dtype="float32", transform=from_origin(0.0, 200.0, 0.5, 0.5)) as out:
                 out.write(dsm.astype(np.float32), 1)
             built = harbour.build_harbour(
-                bbox, Path(tmp), water=[basin], quays=[shapely.LineString([(0, 50), (200, 50)])],
+                Plan.of(bbox, features), Path(tmp), water=[basin], quays=[shapely.LineString([(0, 50), (200, 50)])],
                 surface_at=ground, dsm_path=path, **switches,
             )
             saved = dict(np.load(Path(tmp) / "harbour.npz"))
@@ -237,7 +233,7 @@ class TestTerminal(unittest.TestCase):
         start = source.index("trees = build_trees(")
         call = source[start:start + 1400]
         self.assertIn("keep_off=[", call)
-        self.assertIn("*run.harbour.no_trees", call)
+        self.assertIn("*run.ground.harbour.no_trees", call)
 
     def test_crane_rails_lie_in_the_paving_and_train_rails_are_left_alone(self):
         from src.harbour import CRANE_RAIL

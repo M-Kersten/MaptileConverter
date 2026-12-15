@@ -158,7 +158,7 @@ def _layered(report: CheckReport, run) -> None:
         return
     curb = run.config.layered["curb"]
     check_layered(
-        report, run.work_dir, run.ground_layers,
+        report, run.work_dir, run.ground.ground_layers,
         kerbs=bool(run.config.layered.get("kerbs", True)),
         # The kerb's top, or the walkway's where the generator lifts
         # it by its own offset at a tight corner, whichever is higher.
@@ -168,7 +168,7 @@ def _layered(report: CheckReport, run) -> None:
             + float(curb["walkway_height_offset_m"]),
         ),
         kerb_width_m=float(curb["width_m"]),
-        water_expected=bool(run.surfaces.water)
+        water_expected=bool(run.ground.surfaces.water)
         and bool(run.config.layered.get("water_surface", True)),
     )
 

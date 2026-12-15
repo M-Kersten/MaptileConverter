@@ -144,6 +144,6 @@ def check_rails(report: CheckReport, rails, terrain) -> None:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (170, lambda report, run: check_rails(
-        report, run.rails if run.want.rails else None, run.terrain
+        report, run.works.rails if run.want.rails else None, run.survey.terrain
     )),
 )

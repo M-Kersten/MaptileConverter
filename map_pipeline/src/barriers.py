@@ -44,8 +44,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current, polygon_rings
+from .bgt import polygon_rings
 from .geo import BBox
+from .plan import ident_of
 from .rails import clip_line_to_bbox, densify, offset_normals
 from .surfaces import clip_ring_to_bbox
 from .walls import PARAPET_M, WALL_CLASSES, WallSurvey, is_post, outline, summary
@@ -1220,8 +1221,24 @@ def _extrude_rings(
     return vertices, np.asarray(triangles, dtype=np.int64), uvs
 
 
+def _on_a_deck(geometry: dict, deck_at) -> bool:
+    """Whether a drawn deck lies under any corner of a GeoJSON barrier."""
+    if deck_at is None:
+        return False
+    import shapely
+
+    try:
+        points = shapely.get_coordinates(shapely.geometry.shape(geometry))[:, :2]
+    except Exception:  # noqa: BLE001 - a broken outline stands on nothing
+        return False
+    if not len(points):
+        return False
+    points = points[:: max(1, len(points) // 16)]
+    return bool(np.isfinite(np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64)).any())
+
+
 def build_barriers(
-    bbox: BBox,
+    plan,
     work_dir: Path,
     *,
     barriers_cfg: dict,
@@ -1238,7 +1255,7 @@ def build_barriers(
     trees=None,
     surfaces=None,
 ) -> BarrierSet:
-    """Fetch every barrier collection and turn it into draped geometry.
+    """Every barrier in the plan (`plan.Plan`) as draped geometry.
 
     Steps are cut into treads (`stairs`): the BGT's stoops climb to their
     building, and the flights in `stair_outlines` (the BGT's "voetpad op
@@ -1254,10 +1271,16 @@ def build_barriers(
     quay walls as the face of the quay (`harbour`), not a wall standing on it.
 
     `deck_at(x, y)` is the top of a bridge deck there, NaN off one
-    (`structures.deck_surface`). A barrier the BGT puts above the ground
+    (`structures.DeckPlan.at`). A barrier the BGT puts above the ground
     (``relatieve_hoogteligging`` 1 or more) stands on it: the parapet of a
     canal bridge, stood on the ground under it, was a wall from the canal bed
     to above the deck, closing the canal under every bridge in Amsterdam.
+    So does one on the ground across a road or path (the plan's
+    ``across_way``) with a deck under it: the railway's fences west of
+    Utrecht Centraal stood across the cycle path under the tracks.
+    Where no deck is drawn under it (a deck inside a building, its floor) it
+    is not drawn either: stood on what lay below, the parapets of a deck
+    under Hoog Catharijne ran across the canal at the water's level.
 
     `collision` adds a second, fattened prism per thin run, for a simulation
     that needs a fence something cannot tunnel through. It costs another sweep
@@ -1266,17 +1289,11 @@ def build_barriers(
     """
     import shapely
 
-    result = BarrierSet()
+    bbox, result = plan.bbox, BarrierSet()
     if not bool(barriers_cfg.get("enabled", True)):
         LOG.info("barriers disabled")
         return result
 
-    fetch_kwargs = {
-        "page_limit": int(barriers_cfg["page_limit"]),
-        "timeout": float(barriers_cfg["timeout_s"]),
-        "max_retries": int(barriers_cfg["max_retries"]),
-        "max_pages": int(barriers_cfg["max_pages"]),
-    }
     step_m = float(barriers_cfg.get("step_m", DEFAULT_STEP_M))
     drape_tolerance_m = float(barriers_cfg.get("drape_tolerance_m", 0.05))
     heights = barriers_cfg.get("heights") or {}
@@ -1293,6 +1310,7 @@ def build_barriers(
 
     skipped = set(skip_styles)
     footprints_under = _footprint_lookup(buildings)
+    across = plan.idents("across_way")
 
     def on_deck(x, y):
         """The deck where there is one, the ground elsewhere."""
@@ -1328,15 +1346,7 @@ def build_barriers(
     counts: dict[str, int] = {}
 
     for collection in COLLECTIONS:
-        try:
-            features, _stats = fetch_current(
-                collection, bbox, class_field="plus_type", **fetch_kwargs
-            )
-        except Exception as exc:  # noqa: BLE001 - one empty collection is not fatal
-            LOG.warning("could not read BGT %s: %s", collection, exc)
-            continue
-
-        for feature in features:
+        for feature in plan.features(collection):
             properties = feature.get("properties") or {}
             plus_type = feature_type(properties)
             geometry = feature.get("geometry") or {}
@@ -1350,7 +1360,10 @@ def build_barriers(
                 # ground, ran up over the headwall and across the park on top.
                 counts["below_ground_left_out"] = counts.get("below_ground_left_out", 0) + 1
                 continue
-            raised = level > 0
+            raised = level > 0 or (ident_of(feature) in across and _on_a_deck(geometry, deck_at))
+            if raised and not _on_a_deck(geometry, deck_at):
+                counts["raised_without_deck"] = counts.get("raised_without_deck", 0) + 1
+                continue
             ground = on_deck if raised and deck_at is not None else terrain.surface
             base = None
             table = LINE_STYLES if geometry_type in ("LineString", "MultiLineString") else AREA_STYLES

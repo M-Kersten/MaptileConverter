@@ -13,7 +13,10 @@ So over land the unit is not the deck but what lies on it: every road, path
 and square the BGT draws above the ground (``relatieve_hoogteligging`` 1 or
 more), and what is left of the deck between them. Each piece gets
 
-* a plane, level or tilted, fitted to the surface model's readings inside it
+* where it carries track, the plane through the beds under the ballast
+  (`track_profile`): the beds are fitted along the rails, and the survey
+  over a yard reads rails, trains and wires as much as the deck;
+* else a plane, level or tilted, fitted to the surface model's readings inside it
   (`fit_plane`), and only to those in the open air: under an awning, a canopy
   or a building's roof the survey saw the roof. The survey errs upwards and
   never downwards -- a tree, a lamp post, a bus -- so the plane is the floor
@@ -55,6 +58,10 @@ FIT_TRIES = 300
 # Fewer readings in the open air than this and the piece is not measured: it
 # takes its height from what it touches.
 MIN_READINGS = 12
+# A piece with this many points of track bed on it (one a metre) is built to
+# the beds, unless they stand `TRAIN_M` over the survey's floor on it.
+MIN_BED_POINTS = 3
+TRAIN_M = 1.0
 # With less than this share of a piece in the open air the readings say how
 # high it is and not how it tilts: a slope read off one corner of a hall and
 # carried across it is a ramp into the roof.
@@ -890,8 +897,20 @@ def _faces(a, b, top_a, top_b, low_a, low_b) -> np.ndarray:
     ])
 
 
+def _bed_plane(points: np.ndarray):
+    """The plane through the beds of the track on a piece, ``(centre, grad,
+    c)``: a least-squares fit, held level across where the points hardly
+    span it (one track)."""
+    centre = points[:, :2].mean(axis=0)
+    d = points[:, :2] - centre
+    a = d.T @ d + np.eye(2) * 1e-2 * len(points)
+    mean = float(points[:, 2].mean())
+    grad = np.linalg.solve(a, d.T @ (points[:, 2] - mean))
+    return centre, grad, mean
+
+
 def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = None,
-                fallback=None) -> RaisedPlan:
+                fallback=None, beds=None) -> RaisedPlan:
     """The top of every deck over land and of everything raised on or beside
     one (see the module).
 
@@ -905,7 +924,9 @@ def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = No
 
     `fallback(outline, last)` gives ``(height, source)`` for a piece on a
     deck that nothing here could read, or None: the deck's own reading as a
-    whole, and with `last` a guess.
+    whole, and with `last` a guess. `beds(outline)` gives the ground under
+    the ballast of the track across a piece, ``(n, 3)``
+    (`TrackProfiles.bed_points`).
     """
     import shapely
 
@@ -947,6 +968,18 @@ def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = No
     while todo:
         piece = todo.pop()
         points, z, seen = _readings(piece.polygon, dsm_at, shelter)
+        carried = beds(piece.polygon) if beds is not None else ()
+        if len(carried) >= MIN_BED_POINTS:
+            centre, grad, c = _bed_plane(carried)
+            # Beds a metre over the lowest the survey saw on the piece were
+            # read off a train standing on it: the floor under it is the deck.
+            if len(z) < MIN_READINGS or c - float(np.percentile(z, 5)) < TRAIN_M:
+                piece.centre, piece.grad, piece.c = centre, grad, c
+                piece.source = "track"
+                count("on_the_tracks")
+                pieces.append(piece)
+                continue
+            count("beds_read_a_train")
         fit = None
         if len(z) >= MIN_READINGS:
             grade = STAIR_GRADE if piece.stair else (MAX_GRADE if seen >= TILT_SHARE else 0.0)

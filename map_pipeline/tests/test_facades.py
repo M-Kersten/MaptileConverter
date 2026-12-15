@@ -385,7 +385,9 @@ class TestOpeningChecks(unittest.TestCase):
         street = OsmWay(1, np.array([[-20.0, -6.0], [30.0, -6.0]]), (1, 2), {"highway": "residential"})
         plan = plan_walls(buildings, faces, roads=road_index(OsmData(ways=[street])))
         mesh = cut_walls(buildings, plan)
-        run = SimpleNamespace(walls=mesh, wall_plan=plan, wall_faces=faces, buildings=buildings)
+        from src.stages import Objects
+
+        run = SimpleNamespace(objects=Objects(walls=mesh, wall_plan=plan, wall_faces=faces, buildings=buildings))
 
         def outcome():
             report = CheckReport()

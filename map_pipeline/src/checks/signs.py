@@ -108,7 +108,7 @@ def _first(hit: np.ndarray, n: int = 10) -> str:
 # How the pipeline runs these: (rank in validation.json, call with the run).
 CHECKS = (
     (140, lambda report, run: check_signs(
-        report, run.signs if run.want.signs else None, run.config.bbox,
+        report, run.objects.signs if run.want.signs else None, run.config.bbox,
         pole_r=float(run.config.signs["pole_diameter_m"]) / 2,
     )),
 )

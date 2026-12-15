@@ -50,6 +50,35 @@ class TestDecksOverLand(unittest.TestCase):
         ]
         return plan_raised([shapely.box(0.0, 0.0, 40.0, 10.0)], parts, ground_at=ground, dsm_at=dsm)
 
+    def test_a_piece_that_carries_track_is_built_to_its_beds(self):
+        """In the yard at Utrecht the deck read off the survey over the rails
+        stood up to 0.2 m into the ballast; and a train standing on a deck
+        when the survey was flown is no bed."""
+        import shapely
+
+        from src.raised import plan_raised
+
+        track = shapely.box(0.0, 0.0, 40.0, 6.0)
+
+        def beds_at(level):
+            bed = np.column_stack([np.arange(0.5, 40.0), np.full(40, 3.0), np.full(40, level)])
+            return lambda outline: bed[shapely.contains_xy(outline, bed[:, 0], bed[:, 1])]
+
+        def dsm(x, y):
+            return np.full(np.shape(np.atleast_1d(x)), 4.6)  # rails, sleepers, wires
+
+        def ground(x, y):
+            return np.zeros(np.shape(np.atleast_1d(x)))
+
+        plan = plan_raised([track], [(track, "spoorbaan")], ground_at=ground, dsm_at=dsm,
+                           beds=beds_at(4.4))
+        self.assertAlmostEqual(float(plan.top(20.0, 3.0)[0]), 4.4, delta=0.01)
+        self.assertEqual(plan.counts.get("on_the_tracks"), 1)
+        on_a_train = plan_raised([track], [(track, "spoorbaan")], ground_at=ground, dsm_at=dsm,
+                                 beds=beds_at(8.4))
+        self.assertAlmostEqual(float(on_a_train.top(20.0, 3.0)[0]), 4.6, delta=0.05)
+        self.assertEqual(on_a_train.counts.get("beds_read_a_train"), 1)
+
     def test_each_square_on_a_deck_has_its_own_level(self):
         plan = self._stairway()
         self.assertAlmostEqual(float(plan.top(5.0, 5.0)[0]), 4.0, delta=0.05)
@@ -136,7 +165,6 @@ class TestDecksOverLand(unittest.TestCase):
         tree on it; under its east half it saw nothing. The grid filled the
         hole from all round: 4.5 m, a bank across the road."""
         from types import SimpleNamespace
-        from unittest import mock
 
         import rasterio
         from rasterio.transform import from_origin
@@ -191,14 +219,11 @@ class TestDecksOverLand(unittest.TestCase):
             ],
         }
 
-        def fetch(collection, _bbox, **_kwargs):
-            return rows.get(collection, []), SimpleNamespace(summary=lambda: "")
+        from src.plan import Plan
 
-        with mock.patch.object(structures, "fetch_current", fetch):
-            stats = structures.fill_under_decks(
-                terrain, BBox(0.0, 0.0, 100.0, 100.0), structures_cfg={},
-                dsm_at=surface if dsm else None,
-            )
+        stats = structures.fill_under_decks(
+            terrain, Plan.of(BBox(0.0, 0.0, 100.0, 100.0), rows), dsm_at=surface if dsm else None,
+        )
         return terrain, stats
 
     def test_the_road_under_a_viaduct_is_at_its_own_height(self):

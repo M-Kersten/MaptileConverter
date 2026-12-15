@@ -525,6 +525,7 @@ def build_signs(
     signs_cfg: dict,
     terrain,
     network=None,
+    plan=None,
     deck_plan=None,
     surfaces=None,
     buildings=None,
@@ -533,8 +534,9 @@ def build_signs(
     """Read the register, turn and stack every sign, and build the geometry.
 
     Each pole stands where a pole can (`sign_poles.place_poles`), among the
-    decks (`deck_plan`), the water, walls and ground (`surfaces`) and the
-    `buildings` the stages before this one have read.
+    BGT's walls and fences (`plan`), the decks (`deck_plan`), the water,
+    walls and ground (`surfaces`) and the `buildings` the stages before this
+    one have read.
     """
     result = SignSet()
     shared = work_dir.parent / "_ndw"
@@ -571,7 +573,7 @@ def build_signs(
     facing_counts = set_facing(signs, network, search_m=float(signs_cfg.get("road_search_m", 25.0)))
     pole_xy = group_poles(signs, float(signs_cfg.get("pole_merge_m", 0.5)))
     # Each pole where a pole can stand, and its foot on what it stands on.
-    result.site = site_of(bbox, terrain=terrain, deck_plan=deck_plan, surfaces=surfaces, buildings=buildings)
+    result.site = site_of(plan, terrain=terrain, deck_plan=deck_plan, surfaces=surfaces, buildings=buildings)
     placed = place_poles(pole_xy, result.site)
     n_signs = len(signs)
     signs, pole_xy, ground = keep_placed(signs, pole_xy, placed)

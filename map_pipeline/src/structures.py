@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current, polygon_rings
+from .bgt import polygon_rings
 from .geo import BBox
 from .surfaces import clip_ring_to_bbox
 
@@ -60,12 +60,10 @@ KIND_NAMES = {
 }
 
 # A bridge is a body, not a sheet: its deck this thick at the crown of its
-# arch, the arch springing this far above the water, a passage under it for
-# a wharf this high, and the body cut into strips this wide along its span so
-# its arch is a curve.
+# arch, the arch springing this far above the water, and the body cut into
+# strips this wide along its span so its arch is a curve.
 ARCH_CROWN_M = 0.9
 SPRING_ABOVE_WATER_M = 0.3
-PASSAGE_HEIGHT_M = 2.5
 MIN_ARCH_RISE_M = 0.6
 STRIP_M = 0.4
 # Under this much water span an arch; over it, a beam bridge: a slab.
@@ -92,10 +90,7 @@ ROOF_EDGE_M = 0.6
 PIER_REACH_M = 2.0
 # What the BGT draws on a deck: roads and paths, verges, squares and planting.
 RAISED_COLLECTIONS = (
-    ("wegdeel", "functie"),
-    ("ondersteunendwegdeel", "functie"),
-    ("onbegroeidterreindeel", None),
-    ("begroeidterreindeel", None),
+    "wegdeel", "ondersteunendwegdeel", "onbegroeidterreindeel", "begroeidterreindeel",
 )
 # And what it draws over one that is no building: under these the surface
 # model saw the roof, not the deck (`raised.Shelter`).
@@ -136,10 +131,6 @@ UNDER_NEAR_M = 15.0
 # passes of averaging so it slopes from one side to the other.
 UNDER_REACH_M = 40.0
 UNDER_EASE_PASSES = 60
-# What the BGT lays at ground level, under a deck and beside it.
-GROUND_COLLECTIONS = (
-    "wegdeel", "ondersteunendwegdeel", "onbegroeidterreindeel", "begroeidterreindeel",
-)
 
 
 def _empty_plan():
@@ -168,7 +159,6 @@ class StructureSet:
     # `layered.MATERIAL_NAMES` per triangle, -1 for the concrete.
     tri_paving: np.ndarray | None = None
     counts: dict[str, int] = field(default_factory=dict)
-    stats_by_collection: dict[str, str] = field(default_factory=dict)
     # Deck heights, keyed by the part index they came from, so roads and rails
     # riding on a bridge can be lifted onto it.
     deck_levels: list[tuple[np.ndarray, float]] = field(default_factory=list)
@@ -388,9 +378,12 @@ def bridge_body(
     * an underside: over the water an arch, springing `SPRING_ABOVE_WATER_M`
       above the water at the quays to `ARCH_CROWN_M` under the deck at its
       crown; over the land the body goes down into the ground, an abutment;
-      and where the BGT draws a passage under it (``tunneldeel`` at level -1,
-      a wharf going under the bridge) the underside is `PASSAGE_HEIGHT_M` over
-      the passage's floor.
+      and over a road or path through it (`passages`, ``(outline,
+      clearance)``: a wharf going under a canal bridge, the cycle path under
+      the railway west of Utrecht Centraal) it is that clearance over the
+      floor, with walls down to the floor along its sides: a way through,
+      not an abutment it runs into. Not where the deck leaves no room over
+      the floor: a street the deck's end lies over.
 
     A pier in the water under it (``piers``, BGT ``pijler``) splits the
     arch: the bridges over the south Oudegracht stand on one mid-canal, and
@@ -411,6 +404,7 @@ def bridge_body(
 
     from .decks import deck_ends, deck_profile, end_lines
     from .terrain_mesh import _polygonal
+    from .tunnels import MIN_CLEARANCE_M
 
     outer = np.asarray(rings[0], dtype=np.float64)[:, :2]
     holes = [np.asarray(r, dtype=np.float64)[:, :2] for r in rings[1:] if len(r) >= 4]
@@ -454,16 +448,6 @@ def bridge_body(
                 start = max(start, p1)
             if w1 - start >= 1.0:
                 arches.append((start, w1))
-    floors = []
-    for passage in passages or ():
-        under = deck.intersection(passage)
-        if under.is_empty or under.area < 0.5:
-            continue
-        probe = np.asarray(under.representative_point().coords)
-        floor = np.asarray(ground_at(probe[:, 0], probe[:, 1]), dtype=np.float64)
-        if np.isfinite(floor).all():
-            floors.append((under.buffer(0.05), float(floor[0])))
-
     if ends is None:
         ends = deck_ends(deck, level, ground_at=ground_at, wet=wet, others=others)
     if profile is None:
@@ -473,7 +457,23 @@ def bridge_body(
     def top_at(xy):
         return profile(xy[:, 0], xy[:, 1]) + lift
 
-    def under_at(xy, top):
+    # The ways through: one opening where passages touch, as high as the
+    # roomiest of them needs.
+    openings = []
+    through = [(deck.intersection(shape), room) for shape, room in passages or ()]
+    through = [(g, room) for g, room in through if not g.is_empty and g.area >= 0.5]
+    if through:
+        merged = _polygonal(shapely.union_all(np.array([g for g, _ in through], dtype=object)))
+        for g in shapely.get_parts(merged):
+            ring = np.asarray(g.exterior.coords)[:, :2]
+            floor = np.asarray(ground_at(ring[:, 0], ring[:, 1]), dtype=np.float64)
+            ok = np.isfinite(floor)
+            if ok.any() and np.median(top_at(ring[ok]) - floor[ok]) >= MIN_CLEARANCE_M:
+                rooms = [room for h, room in through if g.contains(h.representative_point())]
+                openings.append((g, max(rooms, default=max(room for _, room in through))))
+    opened = shapely.union_all(np.array([g for g, _ in openings], dtype=object)) if openings else None
+
+    def under_at(xy, top, room=None):
         g = np.asarray(ground_at(xy[:, 0], xy[:, 1]), dtype=np.float64)
         z = np.where(np.isfinite(g), g - 0.3, level - 3.0)
         if arches:
@@ -489,9 +489,8 @@ def bridge_body(
             # A beam bridge: a slab over the water.
             wet_here = shapely.contains_xy(over.buffer(0.05), xy[:, 0], xy[:, 1])
             z = np.where(wet_here, crown if crown_nap is not None else level - ARCH_CROWN_M, z)
-        for area, floor in floors:
-            inside = shapely.contains_xy(area, xy[:, 0], xy[:, 1])
-            z = np.where(inside, np.fmax(z, floor + PASSAGE_HEIGHT_M), z)
+        if room is not None:
+            z = np.fmax(z, g + room)
         return np.fmin(z, top - 0.3)
 
     tops, bottoms, sides = [], [], []
@@ -511,36 +510,39 @@ def bridge_body(
             if part.is_empty or part.area < 1e-4:
                 continue
             part = shapely.orient_polygons(part)
-            flat, tris = _earcut_polygon(part)
-            if not len(tris):
-                continue
-            top = top_at(flat)
-            bottom = under_at(flat, top)
             if bare is None:
-                tops.append(np.dstack([flat[tris], top[tris][:, :, None]]))
-            bottoms.append(np.dstack([flat[tris][:, [0, 2, 1]], bottom[tris][:, [0, 2, 1], None]]))
-            # The sides: this strip's edges that are the deck's own outline,
-            # but an end's, facing along the span where a street runs on.
-            for ring in [part.exterior, *part.interiors]:
-                pts = np.asarray(ring.coords)[:, :2]
-                mids = 0.5 * (pts[:-1] + pts[1:])
-                on_outline = shapely.distance(boundary, shapely.points(mids)) < 1e-4
-                if street_ends is not None:
-                    step = pts[1:] - pts[:-1]
-                    facing = np.abs(step @ across) >= 0.5 * np.hypot(step[:, 0], step[:, 1])
-                    near = shapely.distance(street_ends, shapely.points(mids)) <= 0.5
-                    on_outline &= ~(facing & near)
-                if not on_outline.any():
+                flat, tris = _earcut_polygon(part)
+                tops.append(np.dstack([flat[tris], top_at(flat)[tris][:, :, None]]))
+            for cut, room in _through(part, openings, opened):
+                flat, tris = _earcut_polygon(cut)
+                if not len(tris):
                     continue
-                pa, pb = pts[:-1][on_outline], pts[1:][on_outline]
-                ta, tb = top_at(pa), top_at(pb)
-                ba, bb = under_at(pa, ta), under_at(pb, tb)
-                low_a = np.column_stack([pa, ba])
-                low_b = np.column_stack([pb, bb])
-                hi_a = np.column_stack([pa, ta])
-                hi_b = np.column_stack([pb, tb])
-                sides.append(np.stack([low_a, low_b, hi_b], axis=1))
-                sides.append(np.stack([low_a, hi_b, hi_a], axis=1))
+                bottom = under_at(flat, top_at(flat), room)
+                bottoms.append(np.dstack([flat[tris][:, [0, 2, 1]], bottom[tris][:, [0, 2, 1], None]]))
+                for ring in [cut.exterior, *cut.interiors]:
+                    pts = np.asarray(ring.coords)[:, :2]
+                    mids = shapely.points(0.5 * (pts[:-1] + pts[1:]))
+                    # The sides: this strip's edges that are the deck's own
+                    # outline, but an end's, facing along the span where a
+                    # street runs on.
+                    on_outline = shapely.distance(boundary, mids) < 1e-4
+                    if street_ends is not None:
+                        step = pts[1:] - pts[:-1]
+                        facing = np.abs(step @ across) >= 0.5 * np.hypot(step[:, 0], step[:, 1])
+                        on_outline &= ~(facing & (shapely.distance(street_ends, mids) <= 0.5))
+                    pa, pb = pts[:-1][on_outline], pts[1:][on_outline]
+                    ta, tb = top_at(pa), top_at(pb)
+                    sides.extend(_wall(pa, pb, under_at(pa, ta, room), under_at(pb, tb, room), ta, tb))
+                    # The walls of a way through, facing into it, from the
+                    # floor up to its ceiling.
+                    if room is None:
+                        continue
+                    inner = ~on_outline & (shapely.distance(opened.boundary, mids) < 1e-4)
+                    pa, pb = pts[:-1][inner], pts[1:][inner]
+                    fa = np.asarray(ground_at(pa[:, 0], pa[:, 1]), dtype=np.float64) - 0.3
+                    fb = np.asarray(ground_at(pb[:, 0], pb[:, 1]), dtype=np.float64) - 0.3
+                    sides.extend(_wall(pb, pa, fb, fa, under_at(pb, top_at(pb), room),
+                                       under_at(pa, top_at(pa), room)))
     # What no road or path covers, cut where the streets on the deck are.
     if bare is not None and not bare.is_empty:
         # Centred across the span on the deck, so the strips reach over it.
@@ -737,7 +739,6 @@ class DeckPlan:
     """
 
     parts: list[StructurePart] = field(default_factory=list)
-    summary: str = ""
     lift: float = 0.05
     # Decks built whole, one level each and a hump over water: ``id(part)`` to
     # its level, to where the streets run onto it (`decks.deck_ends`), to its
@@ -813,24 +814,26 @@ class DeckPlan:
         return out + self.lift
 
 
-def _bridge_parts(bbox: BBox, fetch_kwargs: dict) -> tuple[list[StructurePart], str]:
-    """The BGT's decks and piers, clipped to the area; and the fetch's stats."""
-    features, stats = fetch_current(
-        "overbruggingsdeel", bbox, class_field="type_overbruggingsdeel", **fetch_kwargs,
-    )
+def _read(bgt, collection: str) -> list[dict]:
+    """One BGT collection off the plan (`plan.Plan`); none without one."""
+    return bgt.features(collection) if bgt is not None else []
+
+
+def _bridge_parts(bgt) -> list[StructurePart]:
+    """The BGT's decks and piers, clipped to the area."""
     parts = []
-    for feature in features:
+    for feature in _read(bgt, "overbruggingsdeel"):
         properties = feature.get("properties") or {}
         kind, level = _bridge_kind(properties)
         if kind is None:
             continue
         movable = str(properties.get("overbrugging_is_beweegbaar") or "").lower() == "true"
         for group in polygon_rings(feature.get("geometry")):
-            clipped = [clip_ring_to_bbox(ring, bbox) for ring in group]
+            clipped = [clip_ring_to_bbox(ring, bgt.bbox) for ring in group]
             clipped = [r for r in clipped if len(r) >= 3]
             if clipped:
                 parts.append(StructurePart(clipped, kind, level, movable))
-    return parts, stats.summary() if stats is not None else ""
+    return parts
 
 
 def _roof_outlines(buildings, near) -> list:
@@ -857,20 +860,17 @@ def _roof_outlines(buildings, near) -> list:
     return out
 
 
-def _raised_parts(bbox: BBox, fetch_kwargs: dict) -> list:
+def _raised_parts(bgt) -> list:
     """What the BGT draws above the ground that is walked or driven on:
     ``(outline, functie)``, clipped to the area."""
     import shapely
 
-    area = shapely.box(*bbox.as_list())
+    if bgt is None:
+        return []
+    area = shapely.box(*bgt.bbox.as_list())
     out = []
-    for collection, class_field in RAISED_COLLECTIONS:
-        try:
-            features, _ = fetch_current(collection, bbox, class_field=class_field, **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - the decks are then built bare
-            LOG.warning("could not read BGT %s for the decks: %s", collection, exc)
-            continue
-        for feature in features:
+    for collection in RAISED_COLLECTIONS:
+        for feature in bgt.features(collection):
             properties = feature.get("properties") or {}
             try:
                 level = int(properties.get("relatieve_hoogteligging") or 0)
@@ -888,7 +888,7 @@ def _raised_parts(bbox: BBox, fetch_kwargs: dict) -> list:
     return out
 
 
-def _awnings(bbox: BBox, fetch_kwargs: dict) -> list:
+def _awnings(bgt) -> list:
     """The BGT's awnings and canopies, as outlines (`SHELTER_TYPES`)."""
     import shapely
 
@@ -896,12 +896,7 @@ def _awnings(bbox: BBox, fetch_kwargs: dict) -> list:
 
     out = []
     for collection, wanted in SHELTER_TYPES.items():
-        try:
-            features, _ = fetch_current(collection, bbox, class_field="plus_type", **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - the survey is then read under them
-            LOG.warning("could not read BGT %s for the decks: %s", collection, exc)
-            continue
-        for feature in features:
+        for feature in _read(bgt, collection):
             if feature_type(feature.get("properties") or {}).lower() not in wanted:
                 continue
             for group in polygon_rings(feature.get("geometry")):
@@ -915,7 +910,7 @@ def _awnings(bbox: BBox, fetch_kwargs: dict) -> list:
 
 def plan_decks(
     bbox: BBox, *, structures_cfg: dict, terrain, dsm_sampler, water=None, buildings=None,
-    parts: list[StructurePart] | None = None, summary: str = "", tracks=None,
+    parts: list[StructurePart] | None = None, tracks=None, bgt=None,
 ) -> DeckPlan:
     """Every bridge part in the area and the top of every deck.
 
@@ -932,6 +927,14 @@ def plan_decks(
     out of a deck over land, and a deck over water with `ROOFED_SHARE` of it
     under roofs is not built (`left_out`).
 
+    `tracks` are the beds of the track (`track_profile.TrackProfiles`),
+    fitted along the rails before the decks: a deck that carries track is
+    built to them, over water at their level and over land a plane through
+    them (`raised`), so the ballast lies on the deck and not in it.
+
+    `bgt`, the plan (`plan.Plan`), gives the bridge parts when `parts` is
+    None, and what is drawn on a deck and over it.
+
     `structures.deck_planes` false builds every deck whole, as before.
     """
     import shapely
@@ -939,10 +942,9 @@ def plan_decks(
     from .decks import Sheet, deck_ends, deck_profile
     from .raised import Shelter, plan_raised
 
-    plan = DeckPlan(lift=float(structures_cfg.get("deck_lift_m", 0.05)), summary=summary)
-    fetch_kwargs = _fetch_kwargs(structures_cfg)
+    plan = DeckPlan(lift=float(structures_cfg.get("deck_lift_m", 0.05)))
     if parts is None:
-        parts, plan.summary = _bridge_parts(bbox, fetch_kwargs)
+        parts = _bridge_parts(bgt)
     plan.parts = parts
     decks = [p for p in parts if p.kind == KIND_DECK]
     if terrain is None or not decks:
@@ -992,7 +994,10 @@ def plan_decks(
         corners = _triangulate(part.rings).reshape(-1, 2)
         under = np.asarray(terrain.sample(corners[:, 0], corners[:, 1]), dtype=np.float64)
         level = None
-        if dsm_sampler is not None:
+        carried = _carried(outline, tracks)
+        if len(carried):
+            level = float(np.median(carried[:, 2]))
+        elif dsm_sampler is not None:
             level = deck_height(part.rings, dsm_sampler, ground=float(np.median(under)))
         if level is None:
             level = guess(part)
@@ -1004,7 +1009,7 @@ def plan_decks(
         # that carries track has no street at its ends: the paving past a
         # railway deck in the yard at Utrecht is lower, and the deck came
         # down 1.4 m to it under rails that stayed level.
-        ends = [] if _carries_track(outline, tracks) else deck_ends(
+        ends = [] if len(carried) else deck_ends(
             outline, level, ground_at=surface, sheet=sheet, wet=wet, others=every_deck,
         )
         plan.ends[id(part)] = ends
@@ -1018,7 +1023,7 @@ def plan_decks(
         plan.land = {id(part) for part in land}
         whole = [outlines[key] for key in plan.profiles] + [outlines[key] for key in plan.left_out]
         whole = shapely.union_all(np.array(whole, dtype=object)) if whole else None
-        shelter = Shelter([*roofs.parts, *_awnings(bbox, fetch_kwargs)])
+        shelter = Shelter([*roofs.parts, *_awnings(bgt)])
 
         def clear(outline):
             # Not what a deck built whole carries, nor what a roof covers.
@@ -1065,8 +1070,9 @@ def plan_decks(
 
         plan.raised = plan_raised(
             [clear(outline) for outline in land_outlines],
-            [(clear(outline), functie) for outline, functie in _raised_parts(bbox, fetch_kwargs)],
+            [(clear(outline), functie) for outline, functie in _raised_parts(bgt)],
             ground_at=surface, dsm_at=dsm_sampler, shelter=shelter, fallback=fallback,
+            beds=tracks.bed_points if tracks is not None else None,
         )
         plan.measured += len(land)
         plan.guessed += int(plan.raised.counts.get("guessed", 0))
@@ -1074,7 +1080,7 @@ def plan_decks(
     return plan
 
 
-def deck_outlines(bbox: BBox, *, structures_cfg: dict, water=None) -> list:
+def deck_outlines(bgt, *, water=None) -> list:
     """Every bridge deck over water, as ``(polygon, along)``: its outline and
     the direction the water runs under it, for the ground under it.
 
@@ -1088,24 +1094,11 @@ def deck_outlines(bbox: BBox, *, structures_cfg: dict, water=None) -> list:
 
     from .terrain_mesh import _polygonal
 
-    fetch_kwargs = dict(
-        page_limit=int(structures_cfg.get("page_limit", 1000)),
-        timeout=float(structures_cfg.get("timeout_s", 180)),
-        max_retries=int(structures_cfg.get("max_retries", 4)),
-        max_pages=int(structures_cfg.get("max_pages", 200)),
-    )
-    try:
-        features, _ = fetch_current(
-            "overbruggingsdeel", bbox, class_field="type_overbruggingsdeel", **fetch_kwargs
-        )
-    except Exception as exc:  # noqa: BLE001 - the ground stays as surveyed
-        LOG.warning("could not read BGT bridge decks: %s", exc)
-        return []
     wet, _ = _wet(water)
     if wet is None:
         return []
     out = []
-    for feature in features:
+    for feature in _read(bgt, "overbruggingsdeel"):
         kind, level = _bridge_kind(feature.get("properties") or {})
         if kind != KIND_DECK or level < 1:
             continue
@@ -1217,7 +1210,7 @@ def fill_approaches(terrain, decks, *, water=None, reach_m: float = APPROACH_REA
     return changed
 
 
-def _land_decks(bbox: BBox, fetch_kwargs: dict, wet) -> tuple[list, list]:
+def _land_decks(bgt, wet) -> tuple[list, list]:
     """The outline of every deck over land: above the ground, and with no
     more than a square metre of water under it (as `plan_decks` sorts them);
     and of every other deck."""
@@ -1225,11 +1218,8 @@ def _land_decks(bbox: BBox, fetch_kwargs: dict, wet) -> tuple[list, list]:
 
     from .terrain_mesh import _polygonal
 
-    features, _ = fetch_current(
-        "overbruggingsdeel", bbox, class_field="type_overbruggingsdeel", **fetch_kwargs,
-    )
     land, other = [], []
-    for feature in features:
+    for feature in _read(bgt, "overbruggingsdeel"):
         kind, level = _bridge_kind(feature.get("properties") or {})
         if kind != KIND_DECK:
             continue
@@ -1247,21 +1237,16 @@ def _land_decks(bbox: BBox, fetch_kwargs: dict, wet) -> tuple[list, list]:
     return land, other
 
 
-def _ground_parts(bbox: BBox, fetch_kwargs: dict, near) -> tuple[list, list]:
-    """The roads, paths, verges and planting the BGT draws that reach `near`,
-    one polygon each: those at ground level, and those above it."""
+def _ground_parts(bgt) -> tuple[list, list]:
+    """The roads, paths, verges and planting the BGT draws, one polygon each:
+    those at ground level, and those above it."""
     import shapely
 
     from .terrain_mesh import _polygonal
 
     out, raised = [], []
-    for collection in GROUND_COLLECTIONS:
-        try:
-            features, _ = fetch_current(collection, bbox, **fetch_kwargs)
-        except Exception as exc:  # noqa: BLE001 - the rest fill from round about
-            LOG.warning("could not read BGT %s for the ground under the decks: %s", collection, exc)
-            continue
-        for feature in features:
+    for collection in RAISED_COLLECTIONS:
+        for feature in _read(bgt, collection):
             properties = feature.get("properties") or {}
             try:
                 level = int(properties.get("relatieve_hoogteligging") or 0)
@@ -1274,7 +1259,7 @@ def _ground_parts(bbox: BBox, fetch_kwargs: dict, near) -> tuple[list, list]:
                 if not rings:
                     continue
                 polygon = _polygonal(shapely.make_valid(shapely.Polygon(rings[0], rings[1:])))
-                if not polygon.is_empty and polygon.intersects(near):
+                if not polygon.is_empty:
                     (out if level == 0 else raised).append(polygon)
     return out, raised
 
@@ -1316,8 +1301,7 @@ def _fill_from(values: np.ndarray, todo: np.ndarray, domain: np.ndarray,
     return out
 
 
-def fill_under_decks(terrain, bbox: BBox, *, structures_cfg: dict, water=None,
-                     dsm_at=None) -> dict:
+def fill_under_decks(terrain, bgt, *, water=None, dsm_at=None) -> dict:
     """The ground under every deck over land at the height of what runs under it.
 
     The bare-earth survey sees no ground under a viaduct, and where the deck is
@@ -1350,17 +1334,12 @@ def fill_under_decks(terrain, bbox: BBox, *, structures_cfg: dict, water=None,
     survey = _survey_of(terrain)
     if survey is None:
         return stats
-    fetch_kwargs = _fetch_kwargs(structures_cfg)
     wet, _ = _wet(water)
-    try:
-        decks, over_water = _land_decks(bbox, fetch_kwargs, wet)
-    except Exception as exc:  # noqa: BLE001 - the ground stays as surveyed
-        LOG.warning("could not read BGT bridge decks for the ground under them: %s", exc)
-        return stats
+    decks, over_water = _land_decks(bgt, wet)
     # Where the BGT draws a road or a square above the ground over one at it,
     # that is a deck as well, a bridge part or not: the square over the bus
     # station west of Utrecht Centraal is half bridge parts, half not.
-    at_ground, raised = _ground_parts(bbox, fetch_kwargs, shapely.box(*bbox.as_list()))
+    at_ground, raised = _ground_parts(bgt)
     crossings = []
     if raised and at_ground:
         tree = shapely.STRtree(np.array(at_ground, dtype=object))
@@ -1494,28 +1473,6 @@ def fill_under_decks(terrain, bbox: BBox, *, structures_cfg: dict, water=None,
     return stats
 
 
-def deck_surface(bbox: BBox, *, structures_cfg: dict, terrain, dsm_sampler, water=None,
-                 buildings=None):
-    """The top of every bridge deck, as a function of position: `f(x, y)`
-    gives the deck's surface where a deck is and NaN everywhere else.
-
-    For the stages built before the bridges that have something standing on
-    one. A parapet on a canal bridge is a BGT wall up at the deck's level, and
-    stood on the ground under it -- in the layered style the canal bed -- it
-    was a wall five metres tall closing the canal under every bridge in
-    Amsterdam. The heights are the ones `build_structures` builds the decks
-    at: both read them off one `DeckPlan` (`plan_decks`), whose `at` this is.
-    """
-    try:
-        return plan_decks(
-            bbox, structures_cfg=structures_cfg, terrain=terrain, dsm_sampler=dsm_sampler,
-            water=water, buildings=buildings,
-        ).at
-    except Exception as exc:  # noqa: BLE001 - the barriers stay on the ground
-        LOG.warning("could not read BGT bridge decks: %s", exc)
-        return lambda x, y, reach=DECK_EDGE_M: np.full(np.shape(np.atleast_1d(x)), np.nan)
-
-
 def build_structures(
     bbox: BBox,
     work_dir: Path,
@@ -1529,6 +1486,7 @@ def build_structures(
     tunnels=None,
     buildings=None,
     decks: DeckPlan | None = None,
+    bgt=None,
 ) -> StructureSet:
     """Fetch bridge and tunnel parts and build them into geometry.
 
@@ -1536,9 +1494,8 @@ def build_structures(
     before this one stood their parapets and trees on it. None plans the
     decks here, the same way, with `buildings` for the roofs over them.
 
-    `tunnels`, a TunnelPlan (`tunnel_ground.plan_area_tunnels`), is used as it is rather
-    than planned again: the layered ground is built round the mouths, so it
-    needs them first.
+    `tunnels`, a TunnelPlan (`tunnel_ground.plan_area_tunnels`), is planned
+    before the ground, which is built round the mouths: None, no tunnels.
 
     `waterworks`, the water boards' register (`waterworks.fetch_waterworks`),
     gives a bridge over water its real underside and opening, and says which
@@ -1554,7 +1511,6 @@ def build_structures(
     """
     result = StructureSet()
     result.bbox = tuple(bbox.as_list())
-    fetch_kwargs = _fetch_kwargs(structures_cfg)
 
     want_bridges = bool(structures_cfg.get("bridges", True))
     want_tunnels = bool(structures_cfg.get("tunnels", True))
@@ -1565,25 +1521,18 @@ def build_structures(
         if plan is None:
             plan = plan_decks(
                 bbox, structures_cfg=structures_cfg, terrain=terrain, dsm_sampler=dsm_sampler,
-                water=water, buildings=buildings,
+                water=water, buildings=buildings, bgt=bgt,
             )
-        result.stats_by_collection["overbruggingsdeel"] = plan.summary
         result.parts.extend(plan.parts)
 
     tunnel_polygons = []
     if want_tunnels:
-        parts, tunnel_polygons, stats = _tunnel_parts(bbox, fetch_kwargs)
-        result.stats_by_collection["tunneldeel"] = stats.summary()
+        parts, tunnel_polygons = _tunnel_parts(bgt)
         result.parts.extend(parts)
 
     if tunnels is not None:
         # Planned already, before the ground was built round their mouths.
         result.tunnels = tunnels
-    elif want_tunnels and terrain is not None:
-        from .tunnel_ground import plan_area_tunnels
-
-        # With no tunnel part there may still be a ramp into a car park.
-        result.tunnels = plan_area_tunnels(bbox, structures_cfg, terrain, water=water)
 
     if (not result.parts and not waterworks and not len(result.tunnels)) or terrain is None:
         if not result.parts and not len(result.tunnels):
@@ -1591,40 +1540,37 @@ def build_structures(
         return result
 
     railing_cover = None
-    if water and bool(structures_cfg.get("railings", True)):
+    if water and bgt is not None and bool(structures_cfg.get("railings", True)):
         from .decks import railing_cover as cover_of
-        railing_cover = cover_of(bbox, water, fetch_current, fetch_kwargs)
+        railing_cover = cover_of(water, bgt)
+    # What runs under a deck (`plan.RULES`), with the room it needs.
+    from .tunnels import CLEARANCE_M, kind_of
+
+    underpasses = [
+        (part.shape, CLEARANCE_M[kind_of(part.kind) or "path"]) for part in bgt.role("underpass")
+    ] if bgt is not None else []
     _build_geometry(
         result, terrain, dsm_sampler, structures_cfg, ground_at=ground_at,
         railing_cover=railing_cover, water=water, waterworks=waterworks, plan=plan,
+        underpasses=underpasses,
     )
     return result
 
 
-def _fetch_kwargs(structures_cfg: dict) -> dict:
-    return dict(
-        page_limit=int(structures_cfg.get("page_limit", 1000)),
-        timeout=float(structures_cfg.get("timeout_s", 180)),
-        max_retries=int(structures_cfg.get("max_retries", 4)),
-        max_pages=int(structures_cfg.get("max_pages", 200)),
-    )
-
-
-def _tunnel_parts(bbox: BBox, fetch_kwargs: dict):
-    """The BGT's tunnel parts: as StructureParts clipped to the area, as one
-    shapely polygon each, whole, and the fetch's stats."""
+def _tunnel_parts(bgt):
+    """The BGT's tunnel parts: as StructureParts clipped to the area, and as
+    one shapely polygon each, whole."""
     import shapely
 
     parts, polygons = [], []
-    features, stats = fetch_current("tunneldeel", bbox, class_field=None, **fetch_kwargs)
-    for feature in features:
+    for feature in _read(bgt, "tunneldeel"):
         properties = feature.get("properties") or {}
         try:
             level = int(properties.get("relatieve_hoogteligging") or 0)
         except (TypeError, ValueError):
             level = -1
         for group in polygon_rings(feature.get("geometry")):
-            clipped = [clip_ring_to_bbox(ring, bbox) for ring in group]
+            clipped = [clip_ring_to_bbox(ring, bgt.bbox) for ring in group]
             clipped = [r for r in clipped if len(r) >= 3]
             if clipped:
                 parts.append(StructurePart(clipped, KIND_TUNNEL_ROAD, level))
@@ -1637,7 +1583,7 @@ def _tunnel_parts(bbox: BBox, fetch_kwargs: dict):
                 ))
                 if not polygon.is_empty:
                     polygons.append(polygon)
-    return parts, polygons, stats
+    return parts, polygons
 
 
 def _wet(water):
@@ -1703,22 +1649,46 @@ def _deck_union(groups):
     return union
 
 
-def _carries_track(outline, tracks) -> bool:
-    """Whether `tracks`, ``(n, 2)`` lines in RD, run `ON_DECK_TRACK_M` along
-    the deck `outline`."""
-    import shapely
-
-    if not tracks:
-        return False
-    lines = np.array([shapely.LineString(t[:, :2]) for t in tracks if len(t) >= 2], dtype=object)
-    return float(shapely.length(shapely.intersection(lines, outline)).sum()) >= ON_DECK_TRACK_M
+def _carried(outline, tracks) -> np.ndarray:
+    """The beds of the track on the deck `outline`, ``(n, 3)``, one point a
+    metre (`TrackProfiles.bed_points`); none under `ON_DECK_TRACK_M` of it."""
+    if tracks is None:
+        return np.zeros((0, 3))
+    points = tracks.bed_points(outline)
+    return points if len(points) >= ON_DECK_TRACK_M else np.zeros((0, 3))
 
 
-# Track this long on a deck makes it a railway deck.
-ON_DECK_TRACK_M = 2.0
+# Track this long on a deck makes it a railway deck (a bed point a metre).
+ON_DECK_TRACK_M = 2
 
 # Brick over the top of an arch, at its thinnest.
 MIN_CROWN_M = 0.35
+
+
+def _through(part, openings, opened) -> list:
+    """`part` of a bridge body cut where the ways through it are
+    (`bridge_body`): ``(piece, clearance)``, None for the abutment."""
+    import shapely
+
+    from .terrain_mesh import _parts
+
+    if opened is None or not part.intersects(opened):
+        return [(part, None)]
+    cut = [(part.intersection(g), room) for g, room in openings] + [(part.difference(opened), None)]
+    return [(shapely.orient_polygons(p), room) for geometry, room in cut
+            for p in _parts(geometry) if p.area >= 1e-4]
+
+
+def _wall(pa, pb, low_a, low_b, high_a, high_b) -> list:
+    """Upright quads from each `pa` to its `pb`, from the low heights to the
+    high, two triangles each, facing right of the way from a to b. None where
+    a corner has no height between low and high."""
+    keep = (high_a - low_a > 1e-3) & (high_b - low_b > 1e-3)
+    if not keep.any():
+        return []
+    la, lb = np.column_stack([pa, low_a])[keep], np.column_stack([pb, low_b])[keep]
+    ha, hb = np.column_stack([pa, high_a])[keep], np.column_stack([pb, high_b])[keep]
+    return [np.stack([la, lb, hb], axis=1), np.stack([la, hb, ha], axis=1)]
 
 
 def _slices(polygon, axis: np.ndarray, centre: np.ndarray, cuts) -> list:
@@ -1787,12 +1757,17 @@ def _bridge_record(outline, level, water_nap, register, made, movable) -> dict:
 def _build_geometry(
     result: StructureSet, terrain, dsm_sampler, structures_cfg: dict, *, ground_at=None,
     railing_cover=None, water=None, waterworks=None, plan: DeckPlan | None = None,
+    underpasses=(),
 ) -> None:
     """Give every part a height and turn it into triangles.
 
     The decks' heights are `plan`'s (`plan_decks`); None plans them here.
+    `underpasses` are the roads and paths under a deck, ``(outline,
+    clearance)``, which a bridge body leaves a way through for (`bridge_body`).
     """
     import shapely
+
+    from .tunnels import CLEARANCE_M
 
     from .deck_storey import end_counts
     from .decks import Sheet, across_streets, deck_railings, end_lines, end_steps
@@ -1810,7 +1785,7 @@ def _build_geometry(
     thickness = max(float(structures_cfg.get("deck_thickness_m", DECK_THICKNESS_M)), 0.0)
     bodies = bool(structures_cfg.get("bridge_bodies", True))
     # The water for every deck's hump (`decks.deck_profile`), bodies or not,
-    # so a slab deck has the top `deck_surface` gives what stands on it.
+    # so a slab deck has the top `DeckPlan.at` gives what stands on it.
     wet, level_under = _wet(water)
     surface = getattr(terrain, "surface", None) or terrain.sample
     layers = getattr(terrain, "layers", None)
@@ -1838,16 +1813,16 @@ def _build_geometry(
     every_deck = _deck_union(p.rings for p in result.parts if p.kind == KIND_DECK)
     # A tunnel part under a deck is a passage under the bridge, a wharf going
     # through its abutment: no road tunnel eighteen metres deep.
-    passages = []
+    passages = list(underpasses)
     if bodies and deck_area is not None:
         for p in result.parts:
             if p.kind != KIND_TUNNEL_ROAD:
                 continue
             outline = shapely.make_valid(shapely.Polygon(np.asarray(p.rings[0])[:, :2]))
             if outline.intersection(deck_area).area > 0.3 * max(outline.area, 1e-9):
-                passages.append(outline)
+                passages.append((outline, CLEARANCE_M["path"]))
                 p.kind = -1  # built by the bridge over it
-    result.counts["wharf_passages"] = len(passages)
+    result.counts["wharf_passages"] = len(passages) - len(underpasses)
     arched = 0
     piers = [
         shapely.make_valid(shapely.Polygon(np.asarray(p.rings[0])[:, :2]))
@@ -2199,7 +2174,6 @@ __all__ = [
     "StructureSet",
     "build_structures",
     "deck_height",
-    "deck_surface",
     "extrude_ring",
     "save_structures",
 ]

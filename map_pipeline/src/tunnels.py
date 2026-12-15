@@ -245,6 +245,17 @@ def group_parts(polygons) -> list:
     return out
 
 
+def kind_of(function) -> str | None:
+    """What a BGT road part (its ``functie``) carries, as `CLEARANCE_M` and
+    `GRADE` know it: "rail", "path" or "road"; None for a verge."""
+    function = str(function or "").lower()
+    if "spoor" in function:
+        return "rail"
+    if "fiets" in function or "voet" in function or "ruiter" in function:
+        return "path"
+    return None if "berm" in function else "road"
+
+
 def _kinds_inside(polygon, roads, tracks) -> set:
     """What runs through a tunnel, from the BGT parts below ground in it."""
     kinds = set()
@@ -252,13 +263,11 @@ def _kinds_inside(polygon, roads, tracks) -> set:
     for geometry, function in roads:
         if not polygon.intersects(geometry) or polygon.intersection(geometry).area < 2.0:
             continue
-        function = str(function or "").lower()
-        if "spoor" in function:
+        kind = kind_of(function)
+        if kind == "rail":
             track = True
-        elif "fiets" in function or "voet" in function or "ruiter" in function:
-            kinds.add("path")
-        elif "berm" not in function:
-            kinds.add("road")
+        elif kind is not None:
+            kinds.add(kind)
     # The track lines say which railway: a train needs its overhead line.
     lines = {
         "rail" if str(function or "").lower() == "trein" else "metro"
@@ -1583,6 +1592,7 @@ __all__ = [
     "bed_over",
     "covered_part",
     "hole_lid",
+    "kind_of",
     "mouth_hole",
     "mouth_holes",
     "mouths",

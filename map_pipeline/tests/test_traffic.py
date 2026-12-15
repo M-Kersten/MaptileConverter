@@ -327,24 +327,22 @@ class TestTraffic(unittest.TestCase):
     def test_stage_builds_from_fixtures_and_survives_outages(self):
         from unittest import mock
 
+        from src.checks import CheckReport, check_traffic
+        from src.plan import Plan
         from src.signs import Sign, SignSet
         from src.traffic import build_traffic, write_traffic_list
-        from src.checks import CheckReport, check_traffic
 
         bbox = BBox(0, -50, 200, 50)
         osm = self._osm({"highway": "tertiary", "lanes": "2"},
                         {"highway": "crossing", "crossing:markings": "zebra"})
 
-        def fetch_bgt(collection, bbox, **kwargs):
-            if collection == "wegdeel":
-                return [self._road(7.0)], None
-            if collection == "paal":
-                return [{"properties": {"plus_type": "verkeersregelinstallatiepaal"},
-                         "geometry": {"type": "Point", "coordinates": [100.0, -4.2]}}], None
-            if collection == "put":
-                return [{"properties": {"plus_type": "kolk"},
-                         "geometry": {"type": "Point", "coordinates": [40.0, 3.3]}}], None
-            raise AssertionError(collection)
+        bgt = Plan.of(bbox, {
+            "wegdeel": [self._road(7.0)],
+            "paal": [{"properties": {"plus_type": "verkeersregelinstallatiepaal"},
+                      "geometry": {"type": "Point", "coordinates": [100.0, -4.2]}}],
+            "put": [{"properties": {"plus_type": "kolk"},
+                     "geometry": {"type": "Point", "coordinates": [40.0, 3.3]}}],
+        })
 
         class Terrain:
             def surface(self, x, y):
@@ -357,7 +355,7 @@ class TestTraffic(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch("src.osm_ways.fetch_osm_ways", lambda *a, **k: osm):
             result = build_traffic(
-                bbox, Path(tmp), traffic_cfg={}, terrain=Terrain(), fetch_bgt=fetch_bgt,
+                bgt, Path(tmp), traffic_cfg={}, terrain=Terrain(),
                 deck_at=lambda x, y: np.where(np.asarray(x) > 150, 9.0, np.nan),
                 signs=signs,
             )
@@ -394,37 +392,31 @@ class TestTraffic(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch("src.osm.get_with_retry", down):
-            empty = build_traffic(bbox, Path(tmp), traffic_cfg={}, terrain=Terrain(), fetch_bgt=down)
+            empty = build_traffic(Plan.of(bbox, down), Path(tmp), traffic_cfg={}, terrain=Terrain())
             self.assertEqual(len(empty), 0)
             self.assertFalse((Path(tmp) / "traffic.npz").exists())
 
     def test_furniture_leaves_what_traffic_drew(self):
-        from unittest import mock
-
         from src import furniture
         from src.config import DEFAULTS
+        from src.plan import Plan
 
-        def fetch(collection, bbox, **kwargs):
-            if collection != "paal":
-                return [], None
-            return [
-                {"properties": {"plus_type": kind},
-                 "geometry": {"type": "Point", "coordinates": [10.0 + i, 10.0]}}
-                for i, kind in enumerate(
-                    ("lichtmast", "verkeersbordpaal", "verkeersregelinstallatiepaal")
-                )
-            ], None
+        bgt = Plan.of(BBox(0, 0, 100, 100), {"paal": [
+            {"properties": {"plus_type": kind},
+             "geometry": {"type": "Point", "coordinates": [10.0 + i, 10.0]}}
+            for i, kind in enumerate(("lichtmast", "verkeersbordpaal", "verkeersregelinstallatiepaal"))
+        ]})
 
         class Terrain:
             def surface(self, x, y):
                 return np.zeros(len(x))
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(furniture, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             everything = furniture.build_furniture(
-                BBox(0, 0, 100, 100), Path(tmp), furniture_cfg=DEFAULTS["furniture"], terrain=Terrain()
+                bgt, Path(tmp), furniture_cfg=DEFAULTS["furniture"], terrain=Terrain()
             )
             rest = furniture.build_furniture(
-                BBox(0, 0, 100, 100), Path(tmp), furniture_cfg=DEFAULTS["furniture"], terrain=Terrain(),
+                bgt, Path(tmp), furniture_cfg=DEFAULTS["furniture"], terrain=Terrain(),
                 skip_types={"verkeersbordpaal", "verkeersregelinstallatiepaal"},
             )
         self.assertEqual(len(everything), 3)

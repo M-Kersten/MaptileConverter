@@ -11,8 +11,7 @@ class TestHarbour(unittest.TestCase):
     """Quay faces, jetties, pontoons and mooring posts from the BGT."""
 
     def _build(self):
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import shapely
 
@@ -49,16 +48,13 @@ class TestHarbour(unittest.TestCase):
             ],
         }
 
-        def fetch(collection, _bbox, **_kwargs):
-            return features.get(collection, []), SimpleNamespace()
-
         def ground(x, y):
             y = np.asarray(y, dtype=float)
             return np.where(y > 50, 3.0, -0.5)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(harbour, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             return harbour.build_harbour(
-                bbox, Path(tmp), water=[basin], quays=[quay], surface_at=ground,
+                Plan.of(bbox, features), Path(tmp), water=[basin], quays=[quay], surface_at=ground,
             )
 
     def test_the_quay_face_runs_from_the_quay_top_to_under_the_water(self):
@@ -85,8 +81,7 @@ class TestHarbour(unittest.TestCase):
     def test_two_pieces_of_one_jetty_are_one_deck(self):
         """The BGT draws a jetty in pieces; each read its own height off the
         surface model and the two met in a step with a crack down it."""
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import src.harbour as harbour
         from src.geo import BBox
@@ -104,12 +99,9 @@ class TestHarbour(unittest.TestCase):
 
         features = {"kunstwerkdeel_vlak": [piece(10, 30), piece(30, 49), piece(5, 8)]}
 
-        def fetch(collection, _bbox, **_kwargs):
-            return features.get(collection, []), SimpleNamespace()
-
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(harbour, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             built = harbour.build_harbour(
-                bbox, Path(tmp), water=[basin], quays=[],
+                Plan.of(bbox, features), Path(tmp), water=[basin], quays=[],
                 surface_at=lambda x, y: np.full(np.shape(x), 3.0),
             )
         self.assertEqual(built.counts.get("jetty"), 2)
@@ -168,7 +160,6 @@ class TestHarbour(unittest.TestCase):
         """Where a pier leaves the shore there is a wall under it, not a bank;
         the BGT draws the deck but no quay wall beneath it."""
         from types import SimpleNamespace
-        from unittest import mock
 
         import src.surfaces as surfaces
         from src.geo import BBox
@@ -190,8 +181,9 @@ class TestHarbour(unittest.TestCase):
         bowtie = WaterBody(rings=[np.array([[80, 80], [90, 80], [90, 90], [80, 90], [80, 80],
                                             [80, 95], [80, 80]], float)],
                            level_nap=0.5, area_m2=100.0, measured=True)
-        with mock.patch.object(surfaces, "fetch_current", fetch):
-            shores = surfaces._jetty_shores(BBox(0.0, 0.0, 100.0, 100.0), {}, [basin, bowtie])
+        from src.plan import Plan
+
+        shores = surfaces._jetty_shores(Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fetch), [basin, bowtie])
         self.assertEqual(len(shores), 1)
         # The pier's 6 m, and the reach either side of it.
         self.assertAlmostEqual(shores[0].length, 6.0 + 2 * surfaces.JETTY_SHORE_M, places=6)
@@ -211,8 +203,7 @@ class TestHarbourFittings(unittest.TestCase):
     """What a pier stands on and what a harbour quay carries."""
 
     def _build(self, **switches):
-        from types import SimpleNamespace
-        from unittest import mock
+        from src.plan import Plan
 
         import shapely
 
@@ -234,16 +225,13 @@ class TestHarbourFittings(unittest.TestCase):
             {"geometry": pontoon, "properties": {"type": "niet-bgt", "plus_type": "ponton"}},
         ]}
 
-        def fetch(collection, _bbox, **_kwargs):
-            return features.get(collection, []), SimpleNamespace()
-
         def ground(x, y):
             y = np.asarray(y, dtype=float)
             return np.where((y > 100) & (y < 150) | (y > 160), 3.0, -0.5) + 0.0 * np.asarray(x)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(harbour, "fetch_current", fetch):
+        with tempfile.TemporaryDirectory() as tmp:
             built = harbour.build_harbour(
-                bbox, Path(tmp), water=[basin, canal], quays=quays, surface_at=ground, **switches,
+                Plan.of(bbox, features), Path(tmp), water=[basin, canal], quays=quays, surface_at=ground, **switches,
             )
             saved = dict(np.load(Path(tmp) / "harbour.npz"))
         return built, saved
