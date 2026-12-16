@@ -109,6 +109,32 @@ class SheetTests(unittest.TestCase):
         self.assertAlmostEqual(float(sheet.top(100.0, 20.0)), 0.7, delta=0.05)
         self.assertAlmostEqual(float(sheet.top(20.0, 20.0)), 3.7, delta=0.05)
 
+    def test_a_bank_nothing_was_read_on_pulls_at_neither_side(self):
+        """Through the passage by the station a strip with no reading lay
+        between the path and the tracks' bank, 3.4 m over it, and the path
+        came 1.5 m up with it."""
+        def survey(x, y):
+            y = np.asarray(y, dtype=float)
+            return np.where(y < 18.0, 0.65, np.where(y < 20.0, np.nan, 4.0))
+
+        sheet = _lay([_street(), _street(y0=18.0, y1=20.0), _street(y0=20.0, y1=28.0)], survey)
+        x = np.arange(4.0, 116.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 16.0)), 0.65, atol=0.05)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 22.0)), 4.0, atol=0.05)
+        self.assertGreater(sheet.stats["nodes_on_a_bank"], 0)
+        self.assertEqual(sheet.stats["m2_strayed"], 0.0)
+
+    def test_terraces_do_not_take_the_street_down_with_them(self):
+        """Steps to sit on at the water by the station, 0.6 m wide and 0.4 m
+        high, each a part of its own."""
+        def survey(x, y):
+            return 3.7 - 0.4 * np.clip(np.ceil((np.asarray(y, dtype=float) - 18.0) / 0.75), 0, 4)
+
+        steps = [_street(y0=18.0 + 0.75 * k, y1=18.75 + 0.75 * k) for k in range(4)]
+        sheet = _lay([_street(), *steps], survey)
+        x = np.arange(4.0, 116.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 17.5)), 3.7, atol=0.05)
+
     def test_a_strip_too_narrow_to_read_inside_is_read_all_the_same(self):
         """Along the Oudegracht a strip half a metre wide ran on from its far
         end, and came out 4 m under the street it is the edge of."""

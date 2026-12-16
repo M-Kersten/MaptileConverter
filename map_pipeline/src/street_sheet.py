@@ -87,10 +87,22 @@ DECK_OFF_M = 1.3
 # for a deck is further over the street than that.
 STEP_M = 0.25
 STEP_GRADE = 0.25
+# Between two parts less makes a step: the terraces at the water by the
+# station, 0.4 m each, took the street above them down with them.
+PART_STEP_M = 0.1
+PART_STEP_GRADE = 0.15
 # A patch of a street at another level than the rest is something standing on
 # it when it is smaller than this: a lorry is 2.5 by 12 m.
 PATCH_M2 = 35.0
 MEET_M = 0.4
+# ... and this where the two parts are apart along most of what was read.
+MEET_APART_M = 0.12
+# A piece with nothing read on it that comes out steeper than this between its
+# neighbours is the bank between two levels, not a street from one to the
+# other: it follows both and pulls at neither.
+BANK_GRADE = 0.25
+# A square this far off the middle of what was read on it has strayed.
+STRAY_M = 0.25
 END_MEET_M = 1.6
 UNREAD_END_M = 2.5
 # A point this far outside a part still reads its sheet: the ground's mesh
@@ -445,6 +457,18 @@ def _raster(shapes, values, origin, size):
     return drawn
 
 
+def _edges(rasters: dict, total: int) -> np.ndarray:
+    """The length of each node's outline, metres."""
+    out = np.zeros(total)
+    for raster in rasters.values():
+        framed = np.pad(raster, 1, constant_values=-1)
+        own = framed[1:-1, 1:-1]
+        for beside in (framed[1:-1, :-2], framed[1:-1, 2:], framed[:-2, 1:-1], framed[2:, 1:-1]):
+            edge = own[(own >= 0) & (own != beside)]
+            out += np.bincount(edge, minlength=total) * FINE_M
+    return out
+
+
 def _points_in(node_raster, part_raster, origin, inset_m: float):
     """The survey's points on one level, `SAMPLE_M` apart and `inset_m` in
     from their part's edge: where they are and their node. A strip too narrow
@@ -596,22 +620,24 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
     seen |= np.bincount(owner, firm, total) > 0
     seen |= (level_of > 0) & np.isfinite(middle)
     fallback = np.asarray(grid_at(xy[:, 0], xy[:, 1]), dtype=np.float64)
-    with np.errstate(invalid="ignore"):
-        near = np.abs(middle[a] - middle[b]) <= STEP_M + STEP_GRADE * net.gap
     same = part[a] == part[b]
+    with np.errstate(invalid="ignore"):
+        near = np.abs(middle[a] - middle[b]) <= np.where(
+            same, STEP_M + STEP_GRADE * net.gap, PART_STEP_M + PART_STEP_GRADE * net.gap)
     both = seen[a] & seen[b]
     # A van fills its squares whole: with a step all round it is a level of
     # its own, and stood in the street as a block. A small patch over the rest
-    # of its part along most of its edge is not read at all.
+    # of its own part along most of its edge is not read at all; a strip as
+    # wide as its part has that only at its ends.
     level = same & both & near
     patch = _components(total, a[level], b[level])
-    edge, over = np.zeros(total), np.zeros(total)
-    outer = same & both & (patch[a] != patch[b])
+    inside = patch[a] == patch[b]
+    edge = np.bincount(patch, _edges(nodes, total), total) - 2.0 * np.bincount(patch[a[inside]], border[inside], total)
+    over = np.zeros(total)
     for one, other in ((a, b), (b, a)):
-        above = outer & ~near & (middle[one] > middle[other])
-        edge += np.bincount(patch[one[outer]], border[outer], total)
+        above = same & both & ~inside & ~near & (middle[one] > middle[other])
         over += np.bincount(patch[one[above]], border[above], total)
-    stands = seen & (level_of == 0) & (over[patch] > 0.7 * edge[patch])
+    stands = seen & (level_of == 0) & (over[patch] > 0.5 * edge[patch])
     stands &= np.bincount(patch, area, total)[patch] < PATCH_M2
     stands &= np.bincount(patch, np.bincount(owner, firm, total), total)[patch] == 0
     seen &= ~stands
@@ -645,18 +671,40 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
     gap = np.abs((shape[a, 0] + (shape[a, 1:] * half).sum(axis=1))
                  - (shape[b, 0] - (shape[b, 1:] * half).sum(axis=1)))
     unread = ~read[a] | ~read[b]
-    on |= ~at_end & ~both & (unread | (gap <= MEET_M))
+    two = part[a] * len(surfaces) + part[b]
+    known = both & ~same & ~at_end
+    _, of = np.unique(two, return_inverse=True)
+    apart = (np.bincount(of, border * (known & ~near)) > 0.5 * np.bincount(of, border * known))[of]
+    piece = _components(total, a[on], b[on])
+    on |= ~at_end & ~both & (unread | (gap <= np.where(apart & ~same, MEET_APART_M, MEET_M)))
     on |= at_end & (gap <= np.where(unread, UNREAD_END_M, END_MEET_M))
-    on_ground, held, extra = np.flatnonzero(level_of == 0), np.zeros(0, dtype=np.int64), None
-    for _ in range(PASSES):
-        shape, read = solve(on, weigh(shape), extra)
+    unread_node, bank = ~read & (level_of == 0), np.zeros(total, dtype=bool)
+    on_ground, held = np.flatnonzero(level_of == 0), np.zeros(0, dtype=np.int64)
+    above_tunnel, beside_bank, follows = None, None, np.zeros(0, dtype=np.int64)
+    for k in range(PASSES):
+        extra = [e for e in (above_tunnel, beside_bank) if e is not None]
+        shape, read = solve(on, weigh(shape), tuple(map(np.concatenate, zip(*extra))) if extra else None)
+        if k == 0 and unread_node.any():
+            steep = unread_node & (np.hypot(shape[:, 1], shape[:, 2]) > BANK_GRADE)
+            share = np.bincount(piece, area * steep, total) / np.maximum(np.bincount(piece, area, total), 1e-9)
+            bank = unread_node & (share[piece] > 0.2)
+            follows = np.flatnonzero(on & (bank[a] != bank[b]))
+            on[follows] = False
+        if len(follows):
+            # Each bank on its neighbours' edges, as they came out just now.
+            turn = bank[b[follows]]
+            mine = np.where(turn, b[follows], a[follows])
+            other = np.where(turn, a[follows], b[follows])
+            arm = half[follows] * np.where(turn, 1.0, -1.0)[:, None]
+            beside_bank = (mine, -arm, shape[other, 0] + (shape[other, 1:] * arm).sum(axis=1),
+                           WEIGHT_GROUND * border[follows] * CELL_M)
         if least is not None:
             low = np.asarray(least(xy[on_ground, 0], xy[on_ground, 1]), dtype=np.float64)
             with np.errstate(invalid="ignore"):
                 under = shape[on_ground, 0] < low - 0.02
             under |= np.isin(on_ground, held)
             held = on_ground[under]
-            extra = (held, np.zeros((len(held), 2)), low[under], WEIGHT_GROUND * 3.0 * area[held])
+            above_tunnel = (held, np.zeros((len(held), 2)), low[under], WEIGHT_GROUND * 3.0 * area[held])
     sheet.shape, sheet.read = shape, read
     drop = ~on & ~at_end & (part[a] != part[b]) & (level_of[a] == 0)
     sheet.apart = np.unique(np.sort(np.column_stack([part[a], part[b]])[drop], axis=1), axis=0).tolist()
@@ -666,10 +714,18 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
     sheet._first = np.concatenate([[0], np.cumsum(np.bincount(one, minlength=total))]).astype(np.int64)
     slope = sheet.slopes()
     ground = level_of == 0
+    with np.errstate(invalid="ignore"):
+        off_by = _group_median(heights - (shape[owner, 0] + (shape[owner, 1:] * off).sum(axis=1)), owner, total)
+        strays = ground & seen & (np.bincount(owner, firm, total) == 0) & (np.abs(off_by) > STRAY_M)
+    if len(held):
+        strays[held] = False
     sheet.stats = {
         "nodes": int(total),
         "nodes_read": int(seen.sum()),
         "nodes_under_something_standing": int(stands.sum()),
+        "nodes_on_a_bank": int(bank.sum()),
+        "m2_read": round(float(area[ground & seen].sum()), 1),
+        "m2_strayed": round(float(area[strays].sum()), 1),
         "pieces": int(len(np.unique(_components(total, a[on], b[on])))),
         "deck_ends_joined": int(on[at_end].sum()),
         "deck_ends_left_apart": int((~on[at_end]).sum()),
