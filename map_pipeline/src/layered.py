@@ -155,11 +155,32 @@ class GroundArea:
     material: str
     level: int = 0  # BGT relatieve_hoogteligging
     functie: str = ""  # the BGT's own word for it: "voetpad op trap" is a stair
+    kerb_m: float = 0.0  # how far a walkway stands over the road beside it (`flush_walkways`)
 
 
 def is_stair(functie: str) -> bool:
     """A BGT footpath that is a flight of steps: "voetpad op trap"."""
     return "trap" in str(functie or "").lower()
+
+
+def area_shape(area):
+    """One area's outline as a shapely polygon, empty where it has none."""
+    import shapely
+
+    rings = [np.asarray(r, dtype=np.float64)[:, :2] for r in area.rings if len(r) >= 4]
+    return shapely.make_valid(shapely.Polygon(rings[0], rings[1:])) if rings else shapely.Polygon()
+
+
+def stairs_of(areas):
+    """The flights of steps on the ground, as one shapely shape."""
+    import shapely
+
+    flights = [area_shape(a) for a in areas if a.level == 0 and is_stair(a.functie)]
+    return shapely.union_all(np.array(flights, dtype=object)) if flights else shapely.Polygon()
+
+
+# A step from a road up to a walkway higher than this is no kerb.
+MAX_KERB_M = 0.2
 
 
 def flush_walkways(
@@ -183,7 +204,8 @@ def flush_walkways(
     `ground_at(x, y)` is the bare-earth survey at its own resolution: a grid
     averaged to a metre smooths a 6 cm kerb into a slope. Walkways meeting no
     road, or too little of one to measure, keep their kerb. Changes `areas`
-    in place; returns what it measured.
+    in place, with the height of each kerb it measured (`GroundArea.kerb_m`);
+    returns what it measured.
     """
     import shapely
 
@@ -259,6 +281,8 @@ def flush_walkways(
         if step < flush_below_m:
             area.layer = ROAD
             stats["flush"] += 1
+        else:
+            area.kerb_m = min(step, MAX_KERB_M)
     steps = np.asarray(stats["steps_m"])
     stats["step_median_m"] = round(float(np.median(steps)), 3) if len(steps) else None
     LOG.info(
@@ -394,6 +418,7 @@ def build_layered_ground(
     under_decks=(),
     holes=(),
     laid=None,
+    streets=None,
 ) -> LayeredGround:
     """The terrain and its layers, from the survey and the BGT areas.
 
@@ -409,7 +434,9 @@ def build_layered_ground(
 
     `ground_at(x, y)`, the bare-earth survey at its own resolution, lets
     walkways level with the road beside them be laid as road, without a kerb
-    (`flush_walkways`); without it every walkway is kerbed.
+    (`flush_walkways`); without it every walkway is kerbed. `streets`, the
+    streets' sheet (`street_sheet.StreetSheet`), was laid after that was done
+    to these `areas`: every road and walkway is drawn on it.
 
     `walls` are retaining walls (shapely, RD): each is a region of its own,
     its edge on the high side at the ground there and on the low side at the
@@ -427,9 +454,8 @@ def build_layered_ground(
     the check that the ground is otherwise one closed sheet.
 
     `laid` marks the terrain grid's nodes laid on the tracks' beds
-    (`track_profile.lay_rail_beds`): the ground there stays as laid. Fitted
-    to the survey with the streets, the yard's gravel went back up to the top
-    of the ballast the survey reads, and the ballast flickered through it.
+    (`track_profile.lay_rail_beds`): the ground there stays as laid, under
+    the ballast.
 
     The terrain is laid out in quads (`layered_mesh`).
     """
@@ -445,7 +471,7 @@ def build_layered_ground(
 
     kerbs = (
         flush_walkways(areas, ground_at, flush_below_m=flush_below_m)
-        if ground_at is not None else None
+        if ground_at is not None and streets is None else None
     )
 
     # ---- regions: the BGT cut into one layer and material each -----------
@@ -552,7 +578,6 @@ def build_layered_ground(
             ground_at if ground_at is not None else terrain.sample,
         )
     shaded = 0
-    before_decks = z.copy()
     if under_decks:
         def water_level_at(point, reach_m=30.0):
             """The level of the water nearest a point, RD, within `reach_m`."""
@@ -568,24 +593,21 @@ def build_layered_ground(
         )
     face_layer, face_material = _split_code(codes)
     street = {}
-    if ground_at is not None:
-        # The streets and paths on one smooth surface each, from what the
-        # survey measured inside them (`profiles`): not each vertex's own
-        # read of a grid filled from all round.
-        # Not what was set under a canal bridge just above: the ground there
-        # is the bank beside it (`ground_under_decks`).
-        from .profiles import fit_streets
-        under = np.abs(z - before_decks) > 1e-6
+    if streets is not None:
+        # The streets and paths on their own sheet, under a canal bridge too:
+        # what was read along the water just above is the bank's there.
+        from .street_sheet import seat_ground
+
+        fixed = None
         if laid is not None:
             step = np.array([xs[1] - xs[0], ys[1] - ys[0]])
             node = np.rint(points / step).astype(np.int64)
             col = np.clip(node[:, 0], 0, len(xs) - 1)
             row = np.clip(node[:, 1], 0, len(ys) - 1)
-            under |= np.asarray(laid, dtype=bool)[row, col]
-        z, street = fit_streets(
-            points + [ox, oy], z, loops, sizes, face_layer, areas, ground_at, terrain.sample,
-            travelled=(ROAD, MOTORWAY, WALKWAY), skip=lambda area: is_stair(area.functie),
-            outline_m=float(outline_m), fixed=under,
+            fixed = np.asarray(laid, dtype=bool)[row, col]
+        z, street = seat_ground(
+            streets, points + [ox, oy], z, loops, sizes, np.isin(face_layer, (ROAD, MOTORWAY, WALKWAY)),
+            stairs=stairs_of(areas), survey_at=ground_at, fixed=fixed,
         )
     # The terrain wears a material only where the BGT names it; the water's
     # bed, the walls' drop and what the BGT names nothing wear the aerial.

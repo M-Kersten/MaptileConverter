@@ -65,6 +65,8 @@ def decks(run) -> None:
                 # along the rails by the ground stage.
                 tracks=run.layout.track_profiles,
                 bgt=run.layout.bgt,
+                # The decks over water lie on the streets' own sheet.
+                parts=run.works.bridge_parts, streets=run.ground.streets,
             )
             run.works.deck_plan, run.works.deck_at = deck_plan, deck_plan.at
         except Exception as exc:  # noqa: BLE001 - what stands on a deck stays on the ground

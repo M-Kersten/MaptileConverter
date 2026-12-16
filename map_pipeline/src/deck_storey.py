@@ -39,10 +39,6 @@ WELD_M = 0.005
 # Utrecht): it goes at a hundredth.
 UNDER_GAP_M = 0.3
 UNDER_SHARE = {"walkway": 0.01, "other": 0.25}
-# The street this far out from a deck's end is read against its line
-# (`decks.street_heights`): a vertex more than `PIT_M` under it is a pit.
-PIT_REACH_M = 2.0
-PIT_M = 0.3
 
 
 @dataclass
@@ -192,44 +188,6 @@ def _weld(points: np.ndarray, reach: float) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
-def _fill_pits(sheet, ends, shapes) -> int:
-    """Street vertices just past an end more than `PIT_M` under its line
-    (`decks.street_heights`) put on it: at the Viebrug's corner a road face
-    of the ground ran from the street down 2 m to the foot of the quay. Not
-    one `decks.END_DROP_M` under it: that is the wharf beside the bridge,
-    another level, which this lifted 4.3 m to the street on the Oudegracht."""
-    import shapely
-
-    from .decks import END_DROP_M, street_heights
-
-    paved = sheet.paved_faces()
-    face_of = np.repeat(np.arange(len(sheet.sizes)), sheet.sizes)
-    on_street = np.zeros(len(sheet.z), dtype=bool)
-    on_street[sheet.loops[paved[face_of]]] = True
-    covered = _union(shapes) if shapes else None
-    filled = 0
-    for end in ends:
-        if len(end.xy) < 2:
-            continue
-        line = shapely.LineString(end.xy)
-        x0, y0, x1, y1 = line.buffer(PIT_REACH_M).bounds
-        xy = sheet.xy
-        near = np.flatnonzero(on_street & (xy[:, 0] > x0) & (xy[:, 0] < x1)
-                              & (xy[:, 1] > y0) & (xy[:, 1] < y1))
-        near = near[shapely.distance(line, shapely.points(xy[near])) <= PIT_REACH_M]
-        if covered is not None and len(near):
-            near = near[~shapely.contains_xy(covered.buffer(-0.01), xy[near, 0], xy[near, 1])]
-        near = near[~np.isin(near, end.vertices)]
-        if not len(near):
-            continue
-        line_z = street_heights(xy[near], end.outward, sheet=sheet)
-        with np.errstate(invalid="ignore"):
-            low = (sheet.z[near] < line_z - PIT_M) & (sheet.z[near] > line_z - END_DROP_M)
-        sheet.mesh.vertices[near[low], 2] = line_z[low]
-        filled += int(low.sum())
-    return filled
-
-
 def _split_edges(layers, cuts: dict) -> dict:
     """Each of the ground's edges in `cuts` (``(u, v)`` to points on it)
     split at those points, both faces either side cut into triangles fanned
@@ -356,10 +314,9 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
     """The streets on every deck built whole (`plan.profiles`) as faces of
     the ground's layers, on `layers.storey`; what they leave of each deck on
     `plan.bare`. The ground is changed to meet them: each end's vertices at
-    the street's height the deck meets it at (`DeckEnd.z`), a pit in the
-    street just past an end filled, an edge split where a corner of the
-    street on the deck lies on it, and what lies under a deck out of sight
-    but the ways `through` under it (`_seat`).
+    the height the deck meets it at (`DeckEnd.z`), an edge split where a
+    corner of the street on the deck lies on it, and what lies under a deck
+    out of sight but the ways `through` under it (`_seat`).
     Returns the counts, which go on `plan.stats` too."""
     import shapely
 
@@ -401,11 +358,9 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
             if len(tris):
                 pieces.append((tris, layer, material, number))
 
-    # The street at each end at the height the deck meets it at, and the
-    # pits just past it filled.
+    # The street at each end at the height the deck meets it at.
     for _, end in every_end:
         sheet.mesh.vertices[end.vertices, 2] = end.z
-    stats["street_pits_filled"] = _fill_pits(sheet, [e for _, e in every_end], shapes)
     if not pieces:
         layers.storey = None
         plan.stats.update(stats)
@@ -497,10 +452,10 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
     plan.stats.update(_end_counts(all_ends, tops, Sheet(layers)))
     LOG.info(
         "streets on the decks: %d decks, %.0f of %.0f m2 drawn as the ground's layers, "
-        "%d faces, %d corners shared with the street; %d pits filled, %d faces of the "
+        "%d faces, %d corners shared with the street; %d faces of the "
         "ground under the decks made terrain, %d vertices lowered under them",
         stats["storey_decks"], stats["storey_m2"], stats["storey_deck_m2"], stats["storey_faces"],
-        stats["storey_vertices_shared"], stats["street_pits_filled"],
+        stats["storey_vertices_shared"],
         stats["ground_faces_under_decks"], stats["ground_vertices_lowered"],
     )
     return plan.stats

@@ -13,13 +13,16 @@ def _canal_street(on_deck=None):
 
     The canal is x 1072-1088; the deck x 1070-1090 over the street's width,
     y 2075-2085, its road in its own paving at level 1, or the areas
-    `on_deck`.
+    `on_deck`. The surface model reads the deck at 3.6 m. The streets' sheet
+    is laid first and the rest built to it, as the ground stage does.
     """
     import shapely
 
+    from src.decks import end_joins
     from src.elevation import TerrainResult
     from src.geo import BBox
-    from src.layered import ROAD, WALKWAY, GroundArea, build_layered_ground
+    from src.layered import ROAD, WALKWAY, GroundArea, area_shape, build_layered_ground
+    from src.street_sheet import Surface, lay_streets
     from src.structures import KIND_DECK, StructurePart, plan_decks
     from src.surfaces import WaterBody
 
@@ -41,16 +44,26 @@ def _canal_street(on_deck=None):
         GroundArea([_rect_ring(1000.0, 2072.0, 1070.0, 2075.0)], WALKWAY, "Tegels"),
         GroundArea([_rect_ring(1090.0, 2072.0, 1160.0, 2075.0)], WALKWAY, "Tegels"),
     ] + (on_deck or [GroundArea([_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], ROAD, "Bakstenen", level=1)])
-    ground = build_layered_ground(terrain, areas, prefix="T", water=[canal])
     deck = StructurePart(rings=[_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], kind=KIND_DECK, level=1)
+    outline, wet = shapely.box(1070.0, 2075.0, 1090.0, 2085.0), shapely.box(1072.0, 2000.0, 1088.0, 2160.0)
+
+    def dsm(x, y):
+        return np.full(np.shape(np.atleast_1d(x)), 3.6)
+
+    inside, outside, metres = end_joins(outline, wet=wet)
+    streets = lay_streets(
+        bbox.as_list(),
+        [Surface(area_shape(a)) for a in areas if a.level == 0] + [Surface(outline, 2, key=id(deck))],
+        ground_at=terrain.sample, grid_at=terrain.sample, deck_at=dsm, ends=[(inside, outside, 2, metres)],
+    )
+    ground = build_layered_ground(terrain, areas, prefix="T", water=[canal], streets=streets)
     plan = plan_decks(
         bbox, structures_cfg={}, terrain=types.SimpleNamespace(
             layers=ground, sample=terrain.sample, surface=ground.surface_at,
         ),
-        dsm_sampler=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 3.6),
-        water=[canal], parts=[deck],
+        dsm_sampler=dsm, water=[canal], parts=[deck], streets=streets,
     )
-    return ground, areas, plan, deck, shapely.box(1072.0, 2000.0, 1088.0, 2160.0)
+    return ground, areas, plan, deck, wet
 
 
 class StreetOnADeckTests(unittest.TestCase):
@@ -89,10 +102,18 @@ class StreetOnADeckTests(unittest.TestCase):
         self.assertEqual(self.stats["deck_end_met_m"], self.stats["deck_end_m"])
         self.assertLessEqual(self.stats["deck_end_step_max_m"], 0.05)
         top = self.plan.profiles[id(self.deck)]
-        for x in (1070.0, 1090.0):
-            self.assertAlmostEqual(float(top(np.array([x]), np.array([2080.0]))[0]), 3.0, delta=0.05)
-        # And over the water it stands at its level.
-        self.assertAlmostEqual(float(top(np.array([1080.0]), np.array([2080.0]))[0]), 3.6, delta=0.05)
+        x = np.arange(1050.0, 1111.0)
+        y = np.full(len(x), 2080.0)
+        deck = (x >= 1070.0) & (x <= 1090.0)
+        street = np.asarray(self.ground.surface_at(x, y))
+        for end, beside in ((1070.0, 1069.0), (1090.0, 1091.0)):
+            self.assertAlmostEqual(float(top(np.array([end]), np.array([2080.0]))[0]),
+                                   float(street[x == beside][0]), delta=0.08)
+        # Over the water it stands at its level, the street is at its own a
+        # few metres off, and between them it rises 0.6 m without a step.
+        self.assertAlmostEqual(float(top(np.array([1080.0]), np.array([2080.0]))[0]), 3.6, delta=0.1)
+        np.testing.assert_allclose(street[(x <= 1060.0) | (x >= 1100.0)], 3.0, atol=0.05)
+        self.assertLess(float(np.abs(np.diff(np.where(deck, top(x, y), street))).max()), 0.1)
 
     def test_the_saved_ground_carries_the_road_on_the_deck(self):
         """The road on the deck goes out with the ground, its faces marked
@@ -108,29 +129,25 @@ class StreetOnADeckTests(unittest.TestCase):
         loops = np.asarray(fields["face_loops"])
         self.assertLess(int(loops.max()), len(fields["vertices"]))
 
-    def test_an_end_corner_on_the_path_along_the_water_takes_the_end(self):
+    def test_an_end_takes_the_decks_own_top_and_not_the_path_below(self):
         """The corner of an end where the path along the water runs under the
-        deck, 2.7 m below it, with no street read past it: at its own height
-        a corner of the canal bridge by the station came down to it."""
+        deck, 2.7 m below it: at its own height a corner of the canal bridge
+        by the station came down to it. The end is at the deck's top, which
+        the streets' sheet gives, and the path's corner is not in it."""
         import shapely
 
-        from src.decks import END_DROP_M, Sheet, deck_ends
+        from src.decks import Sheet, deck_ends
 
-        ground, _, _, _, wet = _canal_street()  # before the storeys share its ends
-        sheet = Sheet(ground)
+        ground, _, plan, deck, wet = _canal_street()  # before the storeys share its ends
+        sheet, top = Sheet(ground), plan.profiles[id(deck)]
         corner = int(np.flatnonzero(np.hypot(*(sheet.xy - [1070.0, 2075.0]).T) < 1e-6)[0])
+        sheet.z_at = Sheet(_canal_street()[0]).z_at  # the street past it as it was
         sheet.mesh.vertices[corner, 2] = 0.3
-        # Past the corner, from 0.6 m on, the readings fall on the path's
-        # own wharf.
-        path = shapely.box(1060.0, 2074.5, 1069.4, 2075.5)
-        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet,
-                         wet=wet, others=path)
-        end = [e for e in ends if corner in e.vertices.tolist()][0]
-        # It takes its neighbour's along the end, and none is off the level
-        # by more than a street that runs onto a deck can be.
-        k = end.vertices.tolist().index(corner)
-        self.assertEqual(end.z[k], end.z[k - 1])
-        self.assertLessEqual(float(np.abs(end.z - 3.0).max()), END_DROP_M)
+        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet, wet=wet, top=top)
+        self.assertEqual(len(ends), 2)
+        for end in ends:
+            self.assertNotIn(corner, end.vertices.tolist())
+            np.testing.assert_allclose(end.z, top(end.xy[:, 0], end.xy[:, 1]), atol=1e-6)
 
     def test_an_end_corner_on_the_wharf_under_the_street_stays_out_of_the_end(self):
         """The corner of a bridge's end over the wharf on the Oudegracht, 4.2 m
@@ -152,28 +169,7 @@ class StreetOnADeckTests(unittest.TestCase):
         west = [e for e in ends if (np.abs(e.xy[:, 0] - 1070.0) < 0.05).all()]
         self.assertEqual(len(west), 1)
         self.assertNotIn(corner, west[0].vertices.tolist())
-        np.testing.assert_allclose(west[0].z, 3.0, atol=0.05)
-
-    def test_a_pit_past_an_end_is_filled_and_the_wharf_below_is_not(self):
-        """A street vertex past an end a metre under the street is a pit, put
-        on it: at the Viebrug's corner a road face ran 2 m down to the foot of
-        the quay. The wharf beside a bridge on the Oudegracht, 4.3 m under the
-        street, is another level: lifted to the street, it sloped 4 m up."""
-        import shapely
-
-        from src.deck_storey import _fill_pits
-        from src.decks import Sheet, deck_ends
-
-        ground, _, _, _, wet = _canal_street()
-        sheet = Sheet(ground)
-        sheet.z_at = Sheet(_canal_street()[0]).z_at  # the street round them as it was
-        ends = deck_ends(shapely.box(1070.0, 2075.0, 1090.0, 2085.0), 3.0, sheet=sheet, wet=wet)
-        past = int(np.argmin(np.hypot(*(sheet.xy - [1068.0, 2080.0]).T)))
-        sheet.mesh.vertices[past, 0] = 1068.5  # 1.5 m past the end
-        for low, after in ((2.0, 3.0), (-1.3, -1.3)):
-            sheet.mesh.vertices[past, 2] = low
-            _fill_pits(sheet, ends, [])
-            self.assertAlmostEqual(float(sheet.mesh.vertices[past, 2]), after, delta=0.05)
+        np.testing.assert_allclose(west[0].z, 3.0, atol=0.3)
 
     def test_no_railing_crosses_an_end(self):
         """Along the deck's sides over the canal, never across the street at

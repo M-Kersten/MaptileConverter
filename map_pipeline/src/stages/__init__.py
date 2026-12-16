@@ -13,9 +13,11 @@ which read the run too). Each package's `scene` and `metadata` (in
 
 What a run makes is kept in five records, one for each layer of the model,
 and each layer builds on the ones before it: the `Survey` (what was
-measured), the `Layout` (the plan in two dimensions, and the profiles along
-it), the `Ground`, the `Works` (walls, bridges, tunnels, rails and
-platforms) and the `Objects` (buildings, trees, signs and the rest). Each
+measured), the `Layout` (the plan in two dimensions, and the tracks' beds),
+the `Ground`, the `Works` (walls, bridges, tunnels, rails and platforms) and
+the `Objects` (buildings, trees, signs and the rest). Inside the `Ground` the
+streets' heights come first (`streets.py`): the grid, the surfaces and the
+decks over water are all laid to them, and the buildings only then. Each
 field starts as what a run with its stage off has. A stage that makes
 something new adds a field to its layer's record; a name that is in none of
 them is an error, not a new field.
@@ -57,6 +59,7 @@ if TYPE_CHECKING:
     from ..osm_ways import OsmData
     from ..plan import Plan
     from ..structures import DeckPlan
+    from ..street_sheet import StreetSheet
     from ..surfaces import SurfaceSet
     from ..track_profile import TrackProfiles
     from ..tunnels import TunnelPlan
@@ -92,6 +95,7 @@ class Ground:
 
     surfaces: SurfaceSet | None = None
     canal_decks: tuple = ()  # the decks over water, for the ground under them
+    streets: StreetSheet | None = None  # the heights of the streets and the decks they cross
     ground_layers: LayeredGround | None = None
     harbour: HarbourSet = field(default_factory=HarbourSet)
     werf: WerfSet | None = None
@@ -107,6 +111,7 @@ class Works:
 
     early_tunnels: TunnelPlan | None = None  # planned before the ground, round their mouths
     approaches: dict = field(default_factory=dict)  # dug into the survey, which predates them
+    bridge_parts: list = field(default_factory=list)  # the BGT's decks and piers, read once
     deck_plan: DeckPlan | None = None
     deck_at: Callable | None = None  # the decks' top (`DeckPlan.at`)
     barriers: BarrierSet = field(default_factory=BarrierSet)

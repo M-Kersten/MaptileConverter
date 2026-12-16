@@ -684,8 +684,9 @@ src/polyhaven.py   Poly Haven textures, fetched once and cached; the maps URP's 
 src/sources.py     the registry of datasets a model can be built from
 src/bgt.py         the BGT client the plan reads through: paging, version filter, rasterising
 src/plan.py        the BGT read once: every part's kind, level and outline, and its role from a table
-src/profiles.py    the heights roads and paths are built at, smooth, from what was measured
-src/track_profile.py the same along each run of track, the beds the rails lie on
+src/street_sheet.py one smooth sheet of heights over every street, path and bridge over water
+src/profiles.py    the walls the ground drops at
+src/track_profile.py the heights along each run of track, the beds the rails lie on
 src/trees.py       BGT tree points, heights from AHN DSM minus DTM
 src/surfaces.py    BGT water bodies, land cover and the ground's areas
 src/nwb.py         NWB-Wegen road centrelines, names and junctions
@@ -708,8 +709,9 @@ src/passages.py    tunnels through buildings standing over a road or water
 src/tunnels.py     tunnel mouths read from the survey, the floor between them, the ground cut behind each mouth
 src/usage.py       BAG building function, joined to 3DBAG on the building id
 src/addresses.py   BAG addresses per building, from the units in it
-src/stages/        the stages of the ground (ground.py), its structures
-                   (structures.py) and the buildings (buildings.py): pipeline.py
+src/stages/        the stages of the streets' heights (streets.py), the ground
+                   (ground.py), its structures (structures.py) and the
+                   buildings (buildings.py): pipeline.py
                    calls each in turn with the run they share, and writes the
                    blocks of scene.json and metadata.json they return; the run
                    keeps what each layer makes in its own record (__init__.py)
@@ -749,13 +751,15 @@ along the water was dragged into bumps.
    ballast, not a street over the track; a road or path under a deck runs
    through an underpass; a fence the BGT puts on the ground across a road
    belongs to the deck over it.
-3. **Profiles** (`src/profiles.py`, `src/track_profile.py`): one smooth line
-   of heights along each road, path and track, from what was measured, with
-   the steepest grade each kind may have.
-4. **Ground**: the surfaces, laid to the profiles.
-5. **Works**: walls, bridges, tunnels, rails and platforms. A deck's top
-   comes from what it carries, a deck's end joins only the ground at its own
-   level, and a path under a deck is a way through, with a ceiling its
+3. **Heights of what is travelled** (`src/track_profile.py`,
+   `src/tunnels.py`, `src/street_sheet.py`): first the tracks' beds, then the
+   floors of the tunnels, then one sheet over every street, path and bridge,
+   held to the two before it. See [The streets' sheet](#the-streets-sheet).
+4. **Ground**: the height grid is laid to that sheet, and the surfaces are
+   built on it.
+5. **Works**: walls, bridges, tunnels, rails and platforms. A deck over water
+   takes its top from the sheet, so it and the street at its end are one
+   surface; a path under a deck is a way through, with a ceiling its
    clearance up.
 6. **Objects**: buildings, trees, signs, lights and furniture, on what the
    layers under them built. A sign's pole keeps off the carriageway.
@@ -771,6 +775,42 @@ build and look at by hand, with the other golden areas. A clip of the BGT
 round its underpass is a test (`tests/test_golden_station.py`): the plan
 must find the paths under the railway deck, and the bridge over them must
 leave a way through.
+
+### The streets' sheet
+
+The streets hold a city together, so their heights are settled before
+anything is built. They used to be settled three times: the ground was
+drawn over the survey's holes, each street was then fitted to the survey on
+its own, and each bridge was bent down to whatever street it found. Every
+step repaired the one before it, and where the survey saw nothing the result
+depended on which repair reached it first.
+
+Now there is one sheet (`src/street_sheet.py`): a smoothing spline in two
+directions, like a thin springy plate laid over the survey's readings. It is
+cut in squares of 2 m, each with a height and two slopes, and each tied to
+the squares beside it. One solution gives all the heights at once.
+
+* **Where the survey read the street**, the sheet follows the readings. A
+  reading far off the rest (a van, a hedge) counts for little.
+* **Where it read nothing**, under a building, a tree or a bridge's ramp,
+  the sheet runs on from both sides at their slope.
+* **A bridge over water** is part of the sheet, on a level of its own, tied
+  to the street at its ends. The surface model reads the deck; a reading that
+  no street could climb to, such as a roof over the deck, is left out.
+* **Levels stay apart.** Where two parts lie at different heights along their
+  shared border, such as a street and the wharf under it, the sheet is cut
+  there, and the ground gets a wall if the BGT has none.
+* **Heights that are fixed** hold the sheet: the track beds at a level
+  crossing, and the floor of a tunnel at each mouth. A street over a tunnel
+  stays above the tunnel's roof.
+* **A flight of steps** is not in the sheet. It starts at the street at its
+  head and at its foot, and its sides keep their own heights.
+
+The net is solved exactly, by cutting it in two until the pieces are small,
+so the same downloads give the same model to the last bit. It runs on one
+BLAS thread (`OPENBLAS_NUM_THREADS`, set in `pipeline.py`), which is faster
+for pieces of this size. Viaducts and squares over land are not in the sheet:
+they are planes of their own (`src/raised.py`).
 
 The heavy CityJSON and raster work all happens on the Python side.
 `blender/scene/` only reads `scene.json`, the npz intermediates and the
@@ -2105,37 +2145,29 @@ the Maas the DSM returns a reading on all seventeen decks. The height is the
 caught the railings, the gantries, the trees leaning over it and whatever was
 driving across when it was flown, all of it above the deck.
 
-**A canal bridge is a hump.** A deck over water that stands higher than the
-street beyond an end comes down to that street (`decks.deck_profile`):
-its crown at the deck's height over the middle of the water, each side easing
-down to the street at its end, never steeper than 15%. The singel bridge at
-the Maliebaan stood flat 0.7 m and 0.9 m above the streets at its two ends,
-a step up onto it. An end that leads onto water or onto another deck part
-stays at the deck's height, so a bridge in several parts is one hump. The
-street is read a metre past the end at five points spread evenly across it, a
-fifth in from either side: read per edge, the short jogs at a skewed end's
-corners outvoted its middle, and the banks beside the bridge brought the
-Maliebaan's east end down to 3.2 m with the street at 3.4. The
-railings, the parapets and whatever else stands on the deck follow it.
-Piers are extruded from the deck down to whatever they stand on.
+**A canal bridge is a hump.** A deck over water is part of
+[the streets' sheet](#the-streets-sheet): it stands at the height the surface
+model read over the water and bends down to the street at each end, and the
+street bends up to meet it. The singel bridge at the Maliebaan stood flat
+0.7 m and 0.9 m above the streets at its two ends, a step up onto it. An end
+that leads onto water is left free, and a bridge in several parts is one hump,
+because the parts are tied to each other. The railings, the parapets and
+whatever else stands on the deck follow it. Piers are extruded from the deck
+down to whatever they stand on. A deck that carries track takes its top from
+the track's bed instead, and a bridge built without the sheet still eases
+down to its streets (`decks.deck_profile`).
 
 **The street up to a bridge is the street.** AHN files a canal bridge's ramps
 with the bridge, so the bare earth has a hole three to five metres into each
 street beyond the deck. The hole was filled in from all round, the canal
 included, and every street sloped down toward the water right where it met
 the deck: at the Maliebaan from 3.3 m to 1.5 m, a ditch in front of each end.
-The ramps are now filled from the street side (`structures.fill_approaches`):
-each empty point beyond a deck end takes the first surveyed height further
-out along the street. The fill goes one grid step and a half past the deck's
-end as well, under the deck: the ground between two grid nodes is read off
-both, and with the node across the end at the canal's bed the street still
-sloped a metre down to the deck's edge. That node is the abutment; the ground
-drops to the water under the bridge, out of sight. Further under the deck and
-in the water nothing changes, and a hole away from any bridge is still the
-general fill's. It runs once the water
-is known and before the roads are laid (`build_surfaces(before_roads=)`), so
-the road surface, the deck ends and everything standing there read the same
-ground.
+The ramps are now laid to the sheet (`street_sheet.lay_grid`), which crosses
+the hole from the street's own slope to the deck's. The ground beside the
+street, where the survey saw nothing either, is drawn in from the sheet and
+from the readings round it, with the water left out: the ground drops to the
+water at the quay, not in front of it. What lies under a raised deck, over a
+tunnel or on a flight of steps to an underpass keeps the height it had.
 
 **A deck is a slab.** It was its top alone, a sheet laid over the canal. From
 the water, from the quay and from a car under a viaduct a bridge is mostly its

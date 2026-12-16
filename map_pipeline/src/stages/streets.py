@@ -1,0 +1,110 @@
+"""The streets' heights, settled before the ground is built: what the sheet
+(`street_sheet`) is laid on, what it reads and what it is held to."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..elevation import raster_sampler
+from ..layered import MOTORWAY, ROAD, WALKWAY, area_shape, is_stair, stairs_of
+from ..street_sheet import Fixed, Surface, lay_streets
+from ..tunnels import MIN_ROOF_M, mouth_floors
+
+# Under a deck or a raised square a reading of the bare-earth model counts
+# only within this of the grid, which was laid under it (`fill_under_decks`).
+AGREE_M = 0.35
+# In front of a tunnel's mouth the street is in the cutting, not on the roof.
+MOUTH_CLEAR_M = 3.0
+# A flight this near a way under the ground goes down to it.
+FOOT_REACH_M = 2.5
+
+
+def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=None):
+    """The sheet over the streets and paths in `areas` (`layered.GroundArea`)
+    and the decks they run over, or None for none of them; with it what lies
+    under the decks, over the tunnels and on the steps, set already, and the
+    water.
+
+    Not the track beds (`laid` marks the grid's nodes on them), which the
+    sheet is held to where a street crosses; nor a flight of steps.
+    """
+    import shapely
+
+    from ..decks import end_joins
+    from ..structures import UNDER_SEEN_M, _rings_polygon, _wet, street_decks
+
+    terrain, plan = run.survey.terrain, run.layout.bgt
+    wet, _ = _wet(run.ground.surfaces.water)
+    surfaces = [
+        Surface(area_shape(a), 0, kerb_m=a.kerb_m) for a in areas
+        if a.level == 0 and a.layer in (ROAD, MOTORWAY, WALKWAY) and not is_stair(a.functie)
+        and "spoorbaan" not in str(a.functie).lower()
+    ]
+    every = [_rings_polygon(p.rings) for p in run.works.bridge_parts]
+    every = shapely.union_all(np.array(every, dtype=object)) if every else None
+    ends, over_water = [], []
+    for part, outline in street_decks(run.works.bridge_parts, water=run.ground.surfaces.water,
+                                      tracks=run.layout.track_profiles):
+        level = part.level + 1  # a level of its own, over the streets'
+        surfaces.append(Surface(outline, level, key=id(part)))
+        over_water.append(outline)
+        inside, outside, metres = end_joins(outline, wet=wet, others=every)
+        ends.append((inside, outside, level, metres))
+
+    # The bare-earth model, less what it read of the decks and squares above
+    # the ground as ground.
+    deck_at = raster_sampler(run.survey.level_dsm) if run.survey.level_dsm else None
+    raised = [p.shape for p in plan.parts if p.level >= 1 and p.shape.geom_type in ("Polygon", "MultiPolygon")]
+    raised = shapely.union_all(np.array(raised, dtype=object)) if raised else shapely.Polygon()
+    bridged = shapely.union_all(np.array(over_water, dtype=object)) if over_water else shapely.Polygon()
+    shapely.prepare(raised)
+    shapely.prepare(bridged)
+
+    def ground_at(x, y):
+        z = np.asarray(survey_at(x, y), dtype=np.float64).copy()
+        with np.errstate(invalid="ignore"):
+            under = shapely.contains_xy(raised, x, y)
+            z[under & ~(np.abs(z - terrain.sample(x, y)) <= AGREE_M)] = np.nan
+            under = shapely.contains_xy(bridged, x, y)
+            if deck_at is not None and under.any():
+                z[under & ~(np.asarray(deck_at(x, y), dtype=np.float64) - z >= UNDER_SEEN_M)] = np.nan
+        return z
+
+    fixed, least, over = [], None, shapely.Polygon()
+    if laid is not None and laid.any():
+        # Where a street crosses a track, not a metre beside it, where the
+        # grid is laid to the bed as well: there a bus lane runs below the
+        # tracks behind its wall, and came up to them.
+        row, col = np.nonzero(laid)
+        at = np.column_stack([terrain.xs[col], terrain.ys[row]]).astype(np.float64)
+        on = shapely.contains_xy(run.layout.track_profiles.footprint(), at[:, 0], at[:, 1])
+        fixed.append(Fixed(at[on], np.asarray(terrain.heights, dtype=np.float64)[row[on], col[on]]))
+    if mouth_list:
+        floors = mouth_floors(mouth_list, ground_at=terrain.sample)
+        fixed.append(Fixed(floors[:, :2], floors[:, 2]))
+    if tunnels is not None and len(tunnels.tunnels):
+        over = shapely.union_all(np.array([t.polygon for t in tunnels.tunnels], dtype=object))
+        roofed = over
+        if mouth_list:
+            lines = shapely.union_all(np.array([m.line for m in mouth_list], dtype=object))
+            roofed = over.difference(lines.buffer(MOUTH_CLEAR_M))
+
+        def least(x, y):
+            z = tunnels.ceiling_at(x, y) + MIN_ROOF_M
+            return np.where(shapely.contains_xy(roofed, x, y), z, np.nan)
+
+    streets = lay_streets(
+        plan.bbox.as_list(), surfaces, ground_at=ground_at, grid_at=terrain.sample,
+        deck_at=deck_at, ends=ends, fixed=fixed, least=least,
+    )
+    # A flight down to a passage under the ground keeps what the grid has, to
+    # the nodes round its corners: its foot is on no street of the sheet, and
+    # filled from those round its head it had none.
+    below = [p.shape for p in plan.parts if p.level < 0 and p.collection in ("wegdeel", "tunneldeel")]
+    below = shapely.union_all(np.array(below, dtype=object)) if below else shapely.Polygon()
+    steps = [g.buffer(float(terrain.grid_m)) for g in shapely.get_parts(stairs_of(areas))
+             if shapely.dwithin(g, below, FOOT_REACH_M)]
+    return streets, shapely.union_all([raised, over, *steps]), wet
+
+
+__all__ = ["street_heights"]

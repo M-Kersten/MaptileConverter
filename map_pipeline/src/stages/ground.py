@@ -17,21 +17,19 @@ from ..config import PipelineConfig
 from ..elevation import ensure_dsm, mesh_survey_error, raster_sampler
 from ..guardrails import GuardrailSet, build_guardrails
 from ..harbour import HarbourSet, build_harbour
-from ..layered import MOTORWAY, build_layered_ground
+from ..layered import MOTORWAY, build_layered_ground, flush_walkways
 from ..profiles import holding_walls
 from ..plan import Plan
 from ..railings import guarded_area
 from ..rails import KIND_NAMES as RAIL_KIND_NAMES
 from ..structures import KIND_NAMES as STRUCTURE_KIND_NAMES
 from ..track_profile import split_on_beds
-from ..structures import (
-    deck_outlines,
-    fill_approaches,
-    fill_under_decks,
-)
+from ..street_sheet import lay_grid
+from ..structures import bridge_parts, deck_outlines, fill_under_decks
 from ..surfaces import build_surfaces, write_land_cover
 from ..tunnel_ground import dig_approaches, lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
+from .streets import street_heights
 
 LOG = logging.getLogger(__name__)
 
@@ -76,21 +74,12 @@ def bgt_surfaces(run) -> None:
     if want_structures and config.structures.get("tunnels", True):
         run.works.approaches = dig_approaches(run.layout.bgt, terrain, surface=level_dsm)
 
-    # The survey has no ground on a canal bridge's ramps: AHN files
-    # them with the bridge, and the hole, filled in from all round,
-    # sank every street into the canal at the bridge. Filled from the
-    # street side instead, once the water is known and before the
-    # ground is built on it. And under a viaduct the ground is the road
-    # that runs under it, not the embankment either side nor the deck
-    # the survey read as ground.
+    # Under a viaduct the ground is the road that runs under it, not the
+    # embankment either side nor the deck the survey read as ground.
     approaches = {}
 
     def mend_approaches(water):
         approaches["decks"] = deck_outlines(run.layout.bgt, water=water)
-        filled = fill_approaches(terrain, approaches["decks"], water=water)
-        if filled:
-            LOG.info("%d terrain nodes on the streets up to bridges filled "
-                     "from the street", filled)
         if config.structures.get("ground_under_decks", True):
             approaches["under"] = fill_under_decks(
                 terrain, run.layout.bgt, water=water,
@@ -178,10 +167,39 @@ def terrain_and_layers(run) -> None:
             )
     survey = raster_sampler(dtm_tif) if dtm_tif.is_file() else None
     profiles = run.layout.track_profiles
+    # Cut along the tracks' beds, so the ground under them lies on them.
+    areas = split_on_beds(surfaces.areas, profiles.footprint()) if profiles is not None else surfaces.areas
+    kerbed = survey is not None and settings.get("kerbs", True) and settings.get("flush_walkways", True)
+    kerbs = flush_walkways(areas, survey) if kerbed else None
+    # The streets' heights, with the decks they run over, before the ground:
+    # the grid, the ground, the bridges and the quays are all laid to them.
+    if want_structures and config.structures.get("bridges", True):
+        run.works.bridge_parts = bridge_parts(run.layout.bgt)
+    streets, street_stats = None, {}
+    if survey is not None:
+        streets, keep, wet = street_heights(
+            run, areas, survey_at=survey, mouth_list=mouth_list, tunnels=early_tunnels, laid=laid,
+        )
+    if streets is not None:
+        street_stats = {**streets.stats, **lay_grid(
+            terrain, streets, survey_at=survey, laid=laid, keep=keep, wet=wet,
+        )}
+    run.ground.streets = streets
+    # The walls between a canal street and its wharf, every other wall the
+    # survey falls across (down a ramp), and where two streets border each
+    # other at two heights without one: the ground drops at them rather than
+    # down a bank.
+    walls = [
+        *(surfaces.walls if settings.get("werven", True) else ()),
+        *(holding_walls(run.layout.bgt, survey) if survey is not None else ()),
+    ]
+    if streets is not None:
+        drops = streets.drops(walls)
+        street_stats["drops_without_a_wall"] = len(drops)
+        walls += drops
     ground_layers = build_layered_ground(
         terrain,
-        # Cut along the tracks' beds, so the ground under them lies on them.
-        split_on_beds(surfaces.areas, profiles.footprint()) if profiles is not None else surfaces.areas,
+        areas,
         prefix=str(settings["prefix"]),
         tolerance_m=float(settings["tolerance_m"]),
         outline_m=float(settings["outline_m"]),
@@ -198,23 +216,15 @@ def terrain_and_layers(run) -> None:
         square_m=float(settings["square_m"]),
         # The survey at its own half metre: a kerb of 6 cm is a step
         # there and a slope on the terrain's grid.
-        ground_at=(
-            survey
-            if settings.get("kerbs", True) and settings.get("flush_walkways", True)
-            else None
-        ),
-        # The walls between a canal street and its wharf, and every other
-        # wall the survey falls across (down a ramp): the ground drops at
-        # them rather than down a bank.
-        walls=[
-            *(surfaces.walls if settings.get("werven", True) else ()),
-            *(holding_walls(run.layout.bgt, survey) if survey is not None else ()),
-        ],
+        ground_at=survey if kerbed else None,
+        streets=streets,
+        walls=walls,
         # The ground under a canal bridge is the ground beside it.
         under_decks=canal_decks,
         # No ground just behind a tunnel's mouth: its cap is there.
         holes=mouth_holes(mouth_list),
     )
+    ground_layers.stats.update({"streets": street_stats, **({"kerbs": kerbs} if kerbs is not None else {})})
     if mouth_list:
         # The road in the cutting meets the tunnel's floor exactly.
         seated = seat_mouths(ground_layers.mesh, mouth_list, ground_at=terrain.sample)

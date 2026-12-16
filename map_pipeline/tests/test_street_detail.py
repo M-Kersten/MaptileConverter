@@ -680,6 +680,33 @@ class BridgeBodyTests(unittest.TestCase):
         side = made[KIND_BRIDGE_SIDE]
         self.assertAlmostEqual(float(side[:, :, 2].max()), 4.05, places=3)
 
+    def test_a_beam_bridges_underside_is_cut_at_the_water(self):
+        """By the station a triangle ran from the slab over the water to the
+        foot on the bank, and hung in the water: the underside is the slab's
+        over the water and the abutment's over the bank, with nothing
+        between."""
+        import shapely
+
+        from src.structures import bridge_body
+
+        wet = shapely.box(-20.3, -50.0, 20.3, 50.0)  # no multiple of a strip
+
+        def ground(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where(np.abs(x) > 20.3, 3.0, -1.0) + 0.0 * np.asarray(y, dtype=float)
+
+        under = self._underside(bridge_body(
+            [_ring(-24.0, -2.0, 24.0, 2.0)], 3.0, ground_at=ground, wet=wet, water_level=0.6, lift=0.05,
+        ))
+        middle = under.mean(axis=1)
+        over = np.abs(middle[:, 0]) < 20.3
+        self.assertTrue(over.any() and (~over).any())
+        # No triangle crosses the water's edge ...
+        self.assertTrue((np.abs(under[over][:, :, 0]) <= 20.3 + 1e-6).all())
+        self.assertTrue((np.abs(under[~over][:, :, 0]) >= 20.3 - 1e-6).all())
+        # ... and none over the water comes near it.
+        self.assertGreater(float(under[over][:, :, 2].min()), 0.6 + 0.5)
+
     @staticmethod
     def _singel(street=3.1):
         """A canal along y, 6 m wide, the streets either side at `street`."""
@@ -909,11 +936,22 @@ class BridgeBodyTests(unittest.TestCase):
 
         from src.structures import KIND_ARCH, bridge_body
 
+        # Wider than the window round a narrow deck: it still spans across.
         wet = shapely.box(-40.0, -50.0, 40.0, 50.0)
-        made = dict((kind, tris) for tris, kind in bridge_body(
+        body = bridge_body(
             [_ring(-45.0, -5.0, 45.0, 5.0)], 9.0,
             ground_at=lambda x, y: np.where(np.abs(np.asarray(x, float)) > 40.0, 9.0, -2.0),
             wet=wet, water_level=0.0,
-        ))
-        over = made[KIND_ARCH][:, :, 2][np.abs(made[KIND_ARCH][:, :, 0]) < 39.0]
+        )
+        self.assertNotIn(KIND_ARCH, [kind for _, kind in body])
+        under = self._underside(body)
+        over = under[:, :, 2][np.abs(under[:, :, 0]) < 39.0]
+        self.assertGreater(len(over), 100)
         np.testing.assert_allclose(over, 9.0 - 0.9, atol=1e-6)
+
+    @staticmethod
+    def _underside(body):
+        """The triangles of a bridge's body that face down."""
+        every = np.concatenate([tris for tris, _ in body])
+        up = np.cross(every[:, 1] - every[:, 0], every[:, 2] - every[:, 0])
+        return every[up[:, 2] < -1e-9]

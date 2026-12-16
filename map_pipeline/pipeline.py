@@ -29,6 +29,12 @@ from types import SimpleNamespace
 REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT))
 
+# Before NumPy is imported. The streets' sheet is thousands of small systems of
+# equations (`src/street_sheet.py`), over which a thread a core spends four
+# times as long waiting on each other as solving; and one thread adds in the
+# same order every run, so a rebuild is the same to the last bit.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 if __name__ == "__main__":
     # Before the imports below, which need these packages: a missing one is
     # then a clear message in the first second rather than a traceback from
@@ -648,6 +654,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     with Stage("ground surfaces (BGT roads, paving and green)", next_step(), total):
         ground.bgt_surfaces(run)
 
+    # Before the buildings, whose walls run down to it: the streets first, and
+    # the ground between them.
+    with Stage("terrain and ground layers", next_step(), total):
+        ground.terrain_and_layers(run)
+
     if want_usage:
         with Stage("building function (BAG)", next_step(), total):
             buildings.building_function(run)
@@ -664,9 +675,6 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     if want_roofs:
         with Stage("roof textures (PDOK aerial)", next_step(), total):
             buildings.roof_textures(run)
-
-    with Stage("terrain and ground layers", next_step(), total):
-        ground.terrain_and_layers(run)
 
     # The top of every bridge deck, for the things that stand on one: a tree in
     # a planter on a station deck, a parapet along a canal bridge. Read once,

@@ -6,12 +6,12 @@ fitted through its corners: a step off the street at either end, the street's
 asphalt, cycle path and lane markings stopping at its edge, and on four decks
 a railing across the road where the water reached its end. Here:
 
+* **Top**: the streets' own sheet (`street_sheet`), which runs from the street
+  at one end (`end_joins`) over the deck to the street at the other. A deck no
+  sheet was laid on is a hump between its ends (`deck_profile`).
 * **Ends** (`deck_ends`): a deck ends where a street runs onto it, the
   stretches of its outline with the ground's paving beyond at about its
-  height. Each end is the chain of the ground's own vertices along it, at the
-  street's height read out along the span (`street_heights`).
-* **Top** (`deck_profile`): from each end, at the street's height there, up
-  to the deck's height over the middle of the water.
+  height. Each end is the chain of the ground's own vertices along it.
 * **The street on it** (`deck_storey`): the roads, cycle paths and walkways
   the BGT draws on a deck, drawn as the ground's own layers on that top.
 * **The ground under it** (`under_decks`): what lies either side of it.
@@ -22,7 +22,6 @@ a railing across the road where the water reached its end. Here:
 from __future__ import annotations
 
 import logging
-import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -44,13 +43,9 @@ MIN_END_M = 1.0
 # stretch, more than half a reading's step, they are on the deck's side.
 END_REACH_M = 0.4
 END_PAST_M = 0.15
-# The street's height at an end is read out along the span at these
-# distances (`street_heights`), on a slope no steeper than this.
-STREET_READS_M = np.arange(0.5, 3.01, 0.5)
-STREET_GRADE = 0.2
-# A vertex of the ground at an end further than this off the street's line
-# is a pit in it, and the end takes the line.
-END_FIX_M = 0.15
+# With the deck's top known, the ground's vertices at an end are the street's
+# where they are within this of it, and another level's where they are not.
+END_AT_TOP_M = 0.5
 # A railing stands this far in from the edge, where the water is at least
 # `RAILING_WATER_M` out past it or the ground there `RAILING_DROP_M` under the
 # deck; and none within `RAILING_CLEAR_M` of an end or another deck.
@@ -246,50 +241,30 @@ def _largest(polygon):
 # ---------------------------------------------------------------------------
 
 
-def street_heights(xy, outward, *, sheet: Sheet | None = None, ground_at=None, wet=None,
-                   others=None) -> np.ndarray:
-    """The street's height at points of a deck's end.
-
-    The ground is read every half metre out along the span, 0.5 to 3 m past
-    the end, on the street only; the line through those readings (the median
-    of their slopes, no steeper than `STREET_GRADE`) is taken back to the
-    end. A pit in the street at a deck's corner -- the survey reading the
-    foot of the quay, 2 m under the road beside it -- is one reading in six,
-    and a ramp up to the bridge is a slope, not a step. NaN where fewer than
-    three readings are on the street.
-    """
+def end_joins(polygon, *, wet=None, others=None):
+    """Where a street could run onto a deck, for the streets' sheet
+    (`street_sheet.lay_streets`): points just inside the deck's outline, the
+    points `END_PROBE_M` out past it, and the metres each stands for. On the
+    sides that face along the span, not onto water (`wet`) or another deck."""
     import shapely
 
-    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
-    if not len(xy):
-        return np.zeros(0)
-    out = np.broadcast_to(np.asarray(outward, dtype=np.float64).reshape(-1, 2), xy.shape)
-    d = STREET_READS_M
-    flat = (xy[:, None, :] + out[:, None, :] * d[None, :, None]).reshape(-1, 2)
-    if sheet is not None:
-        z, ok = sheet.z_at(flat), sheet.paved_at(flat)
-    elif ground_at is not None:
-        z = np.asarray(ground_at(flat[:, 0], flat[:, 1]), dtype=np.float64).reshape(-1)
-        ok = np.ones(len(flat), dtype=bool)
-    else:
-        return np.full(len(xy), np.nan)
-    ok &= np.isfinite(z)
+    from .structures import _span_axis
+
+    deck = _largest(polygon)
+    if deck is None or deck.area < 1.0:
+        return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)
+    span, _ = _span_axis(deck, wet)
+    middle, normal, weight = _samples(np.asarray(deck.exterior.coords), OUTLINE_STEP_M)
+    probe = middle + normal * END_PROBE_M
+    open_ = np.abs(normal @ span) >= END_FACING
     for beyond in (wet, others):
         if beyond is not None and not beyond.is_empty:
-            ok &= ~shapely.contains_xy(beyond, flat[:, 0], flat[:, 1])
-    z = np.where(ok, z, np.nan).reshape(len(xy), len(d))
-    i, j = np.triu_indices(len(d), 1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        grade = np.nanmedian((z[:, j] - z[:, i]) / (d[j] - d[i]), axis=1)
-        grade = np.clip(np.nan_to_num(grade), -STREET_GRADE, STREET_GRADE)
-        at_end = np.nanmedian(z - grade[:, None] * d[None, :], axis=1)
-    at_end[np.isfinite(z).sum(axis=1) < 3] = np.nan
-    return at_end
+            open_ &= ~shapely.contains_xy(beyond, probe[:, 0], probe[:, 1])
+    return (middle - normal * END_PROBE_M)[open_], probe[open_], weight[open_]
 
 
 def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = None, wet=None,
-              others=None) -> list[DeckEnd]:
+              others=None, top=None) -> list[DeckEnd]:
     """Where streets run onto a deck.
 
     The outline is read every `OUTLINE_STEP_M`, `END_PROBE_M` out past it.
@@ -298,9 +273,10 @@ def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = No
     `END_DROP_M` of the deck's `level`. With the ground built (`sheet`) each
     end is the chain of its vertices between that paving and what lies under
     the deck, which the street on the deck then shares; without it, the points
-    along the stretch. Each takes the street's height (`street_heights`)
-    where its own is more than `END_FIX_M` off it, and is left out where it
-    is more than `END_DROP_M` off it: another level's.
+    along the stretch. `top(x, y)` is the deck's top where the streets' sheet
+    gives it: each vertex takes it, and one more than `END_AT_TOP_M` off it --
+    the wharf's at the deck's corner, 4 m down -- is another level's and left
+    out. Without it each end is at the ground's own height.
 
     The end used to be a line fitted through every corner of the edges facing
     the span, the street read 1 m past it: on the Viebrug the notches pulled
@@ -342,34 +318,23 @@ def deck_ends(polygon, level: float, *, ground_at=None, sheet: Sheet | None = No
         if not found:
             found = [(np.full(len(run), -1), middle[run], street[run])]
         for vertices, xy, z in found:
-            line_z = street_heights(xy, outward, sheet=sheet, ground_at=ground_at, wet=wet,
-                                    others=others)
-            # Only the street's own edge joins it. A vertex the street past it
-            # stands `END_DROP_M` over is the wharf at the deck's corner: the
-            # end lifted it 4.2 m to the street, and the wharf beside the
-            # bridge sloped up to it. It stays at its own level, out of the end.
-            mine = ~(np.isfinite(line_z) & (np.abs(z - line_z) > END_DROP_M))
+            if top is not None:
+                z_top = np.asarray(top(xy[:, 0], xy[:, 1]), dtype=np.float64)
+                with np.errstate(invalid="ignore"):
+                    mine = np.abs(z - z_top) <= END_AT_TOP_M
+            else:
+                z_top = z
+                mine = np.isfinite(z) & (np.abs(z - float(level)) <= END_DROP_M)
             if not mine.any():
                 continue
-            vertices, xy, z, line_z = vertices[mine], xy[mine], z[mine], line_z[mine]
-            off = np.isfinite(line_z) & (np.abs(z - line_z) > END_FIX_M)
-            z = np.where(off, line_z, z)
-            # A vertex of the end `END_DROP_M` off the deck's level, with no
-            # street read past it, is the path under the deck along the
-            # water: at its own height a corner of the deck came down to it.
-            # It takes its neighbours' along the end.
-            far = ~np.isfinite(z) | (np.abs(z - float(level)) > END_DROP_M)
-            if far.all():
-                continue
-            if far.any():
-                k = np.arange(len(z))
-                z = np.where(far, np.interp(k, k[~far], z[~far]), z)
+            vertices, xy, z = vertices[mine], xy[mine], z_top[mine]
             ends.append(DeckEnd(sign, outward, vertices, xy, z))
     return ends
 
 
 def deck_profile(polygon, level: float, ends: list[DeckEnd], *, wet=None, lift: float = 0.0):
-    """`top(x, y)` of one deck, without its lift.
+    """`top(x, y)` of one deck the streets' sheet is not laid on, without its
+    lift.
 
     The span runs across the water (`structures._span_axis`); the crown, at
     `level` or the street at an end where that is higher, over the middle of
@@ -760,10 +725,10 @@ __all__ = [
     "deck_paving",
     "deck_profile",
     "deck_railings",
+    "end_joins",
     "end_lines",
     "end_steps",
     "footprint",
     "railing_cover",
-    "street_heights",
     "under_decks",
 ]

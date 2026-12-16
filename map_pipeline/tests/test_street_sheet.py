@@ -1,0 +1,287 @@
+"""The streets' sheet: one springy surface over every street and bridge, and
+the ground laid to it (src/street_sheet.py)."""
+
+import types
+import unittest
+
+import numpy as np
+import shapely
+
+from src.street_sheet import (
+    Fixed,
+    Surface,
+    _dissect,
+    lay_grid,
+    lay_streets,
+    seat_ground,
+)
+
+BOUNDS = (0.0, 0.0, 120.0, 40.0)
+
+
+def _flat(z):
+    return lambda x, y: np.full(np.broadcast(np.asarray(x), np.asarray(y)).shape, float(z))
+
+
+def _lay(surfaces, ground_at, grid_at=None, bounds=BOUNDS, **more):
+    return lay_streets(bounds, surfaces, ground_at=ground_at, grid_at=grid_at or _flat(0.0), **more)
+
+
+def _street(x0=0.0, x1=120.0, y0=10.0, y1=18.0, **more):
+    return Surface(shapely.box(x0, y0, x1, y1), **more)
+
+
+class SolverTests(unittest.TestCase):
+    def test_cutting_the_net_in_halves_gives_the_whole_systems_answer(self):
+        rng = np.random.default_rng(1)
+        x, y = np.meshgrid(np.arange(40.0), np.arange(9.0))
+        xy, number = np.column_stack([x.ravel(), y.ravel()]), np.arange(360).reshape(9, 40)
+        a = np.concatenate([number[:, :-1].ravel(), number[:-1].ravel()])
+        b = np.concatenate([number[:, 1:].ravel(), number[1:].ravel()])
+        between = rng.normal(size=(len(a), 3, 3))
+        own = np.eye(3) * 40.0 + np.zeros((360, 3, 3))
+        right = rng.normal(size=(360, 3))
+        whole = np.zeros((1080, 1080))
+        for k in range(360):
+            whole[3 * k:3 * k + 3, 3 * k:3 * k + 3] = own[k]
+        for k in range(len(a)):
+            whole[3 * a[k]:3 * a[k] + 3, 3 * b[k]:3 * b[k] + 3] += between[k]
+            whole[3 * b[k]:3 * b[k] + 3, 3 * a[k]:3 * a[k] + 3] += between[k].T
+        np.testing.assert_allclose(_dissect(xy, own, right, a, b, between).ravel(),
+                                   np.linalg.solve(whole, right.ravel()), atol=1e-9)
+
+    def test_the_same_streets_twice_are_the_same_to_the_last_bit(self):
+        def survey(x, y):
+            return 2.0 + 0.01 * np.asarray(x) + 0.02 * np.sin(7.0 * np.asarray(y))
+
+        one, two = (_lay([_street(), _street(40.0, 48.0, 18.0, 40.0)], survey) for _ in range(2))
+        np.testing.assert_array_equal(one.shape, two.shape)
+
+
+class SheetTests(unittest.TestCase):
+    def test_a_hole_in_the_survey_is_crossed_straight(self):
+        """Under a building or the trees the survey saw no ground, and the
+        grid filled the hole from the canal beside the street, 2 m down."""
+        def survey(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where((x > 40.0) & (x < 70.0), np.nan, 3.0 + 0.02 * x)
+
+        sheet = _lay([_street()], survey, grid_at=_flat(1.0))
+        x = np.arange(2.0, 118.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 14.0)), 3.0 + 0.02 * x, atol=0.02)
+
+    def test_a_parked_van_is_outvoted_and_the_crest_of_a_dike_is_not(self):
+        def survey(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            z = 3.0 + 2.0 * np.exp(-((x - 80.0) / 15.0) ** 2)
+            return np.where((np.abs(x - 30.0) < 2.5) & (np.abs(y - 11.0) < 1.0), z + 2.0, z)
+
+        sheet = _lay([_street()], survey)
+        self.assertAlmostEqual(float(sheet.top(30.0, 11.0)), 3.0, delta=0.1)
+        self.assertAlmostEqual(float(sheet.top(80.0, 14.0)), 5.0, delta=0.15)
+
+    def test_a_street_over_its_wharf_is_not_pulled_down_to_it(self):
+        """The two share a border, 4 m apart: two sheets, and a wall."""
+        def survey(x, y):
+            return np.where(np.asarray(y, dtype=float) > 18.0, 1.1, 5.1)
+
+        sheet = _lay([_street(), _street(y0=18.0, y1=24.0)], survey)
+        x = np.arange(2.0, 118.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 17.5)), 5.1, atol=0.02)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 18.5)), 1.1, atol=0.02)
+        walls = sheet.drops()
+        self.assertAlmostEqual(sum(w.area for w in walls), 120.0 * 0.3, delta=1.0)
+        self.assertTrue(all(abs(w.centroid.y - 18.0) < 0.05 for w in walls))
+        # Not where the BGT has the wall already.
+        self.assertEqual(sheet.drops([shapely.box(0.0, 17.8, 120.0, 18.2)]), [])
+
+    def test_a_street_beside_a_ramp_keeps_to_its_own_level(self):
+        """By the car park entrance in Utrecht the street either side of the
+        ramp sagged into it. At the top of the ramp the two are one street."""
+        def survey(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            return np.where((y > 18.0) & (y < 22.0), 3.7 - 0.1 * np.clip(x - 40.0, 0.0, 30.0), 3.7)
+
+        sheet = _lay([_street(), _street(y0=18.0, y1=22.0), _street(y0=22.0, y1=30.0)], survey)
+        x = np.arange(60.0, 118.0)
+        for y in (17.5, 22.5):
+            np.testing.assert_allclose(sheet.top(x, np.full(len(x), y)), 3.7, atol=0.05)
+        self.assertAlmostEqual(float(sheet.top(100.0, 20.0)), 0.7, delta=0.05)
+        self.assertAlmostEqual(float(sheet.top(20.0, 20.0)), 3.7, delta=0.05)
+
+    def test_a_strip_too_narrow_to_read_inside_is_read_all_the_same(self):
+        """Along the Oudegracht a strip half a metre wide ran on from its far
+        end, and came out 4 m under the street it is the edge of."""
+        strip = _street(y0=9.5, y1=10.0)
+        sheet = _lay([_street(), strip], _flat(5.1))
+        x = np.arange(2.0, 118.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 9.75)), 5.1, atol=0.02)
+
+    def test_a_walkway_lies_on_the_roads_sheet_less_its_kerb(self):
+        def survey(x, y):
+            return np.where(np.asarray(y, dtype=float) > 18.0, 3.1, 3.0)
+
+        sheet = _lay([_street(), _street(y0=18.0, y1=21.0, kerb_m=0.1)], survey)
+        self.assertAlmostEqual(float(sheet.top(60.0, 20.0)), 3.0, delta=0.01)
+
+
+class DeckTests(unittest.TestCase):
+    """A canal, x 50 to 70, with a bridge over it."""
+
+    @staticmethod
+    def _bridge(deck_z, streets=True, street_z=3.0):
+        def survey(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where((x > 46.0) & (x < 74.0) | (not streets), np.nan, street_z)
+
+        y = np.arange(10.25, 18.0, 0.5)
+        ends = [(np.column_stack([np.full(len(y), a), y]), np.column_stack([np.full(len(y), b), y]), 2, 0.5)
+                for a, b in ((50.2, 49.8), (69.8, 70.2))]
+        return _lay([_street(0.0, 50.0), _street(70.0, 120.0), _street(50.0, 70.0, level=2, key="deck")],
+                    survey, grid_at=_flat(street_z), deck_at=_flat(deck_z), ends=ends)
+
+    def test_a_deck_and_its_street_meet_at_one_height_without_a_kink(self):
+        sheet = self._bridge(3.6)
+        top = sheet.deck_top("deck")
+        for x in (50.0, 70.0):
+            self.assertAlmostEqual(float(top(x, 14.0)), float(sheet.top(x, 14.0)), delta=0.05)
+        self.assertGreater(float(top(60.0, 14.0)), 3.4)
+        x = np.arange(20.0, 100.0)
+        z = np.where((x > 50.0) & (x < 70.0), top(x, np.full(len(x), 14.0)), sheet.top(x, np.full(len(x), 14.0)))
+        self.assertLess(float(np.abs(np.diff(z)).max()), 0.08)
+        self.assertEqual(sheet.stats["deck_ends_left_apart"], 0)
+
+    def test_a_roof_read_for_the_deck_does_not_lift_the_street(self):
+        """At Hoog Catharijne the surface model has the roof over the deck, 23 m
+        up, and the street there is in a hole of the survey."""
+        for streets in (True, False):
+            sheet = self._bridge(23.0, streets=streets)
+            self.assertAlmostEqual(float(sheet.top(45.0, 14.0)), 3.0, delta=0.05)
+
+
+class HeldTests(unittest.TestCase):
+    def test_the_road_comes_down_to_the_tunnels_floor(self):
+        floor = Fixed(np.column_stack([np.full(9, 119.5), np.arange(10.0, 18.5)]), np.full(9, -4.5))
+
+        def survey(x, y):
+            return 0.5 - 0.0425 * np.asarray(x, dtype=float) + 0.3 * (np.asarray(x) > 110.0)
+
+        sheet = _lay([_street()], survey, fixed=[floor])
+        self.assertAlmostEqual(float(sheet.top(119.5, 14.0)), -4.5, delta=0.05)
+
+    def test_a_fixed_height_holds_the_street_it_is_on_and_not_the_one_beside(self):
+        """The tracks' bed held the path through the Noordertunnel, on the
+        other side of its wall, up at the tracks."""
+        bed = Fixed(np.column_stack([np.arange(30.0, 60.0), np.full(30, 18.1)]), np.full(30, 4.0))
+        sheet = _lay([_street()], _flat(0.6), fixed=[bed])
+        self.assertAlmostEqual(float(sheet.top(45.0, 17.9)), 0.6, delta=0.01)
+
+    def test_a_street_over_a_tunnel_stays_over_its_roof(self):
+        def least(x, y):
+            return np.where(np.abs(np.asarray(x, dtype=float) - 60.0) < 8.0, 3.5, np.nan)
+
+        def survey(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where(np.abs(x - 60.0) < 12.0, np.nan, 3.2)
+
+        sheet = _lay([_street()], survey, least=least)
+        self.assertGreater(float(sheet.top(60.0, 14.0)), 3.4)
+        self.assertAlmostEqual(float(sheet.top(10.0, 14.0)), 3.2, delta=0.05)
+
+
+class GridTests(unittest.TestCase):
+    """The ground up to a canal bridge is the street, not a slope to the canal.
+
+    AHN files a bridge's ramps with the bridge: the bare earth has a hole a few
+    metres into each street, and the hole, filled in from all round, sloped
+    each street down toward the canal right where it met the deck."""
+
+    def setUp(self):
+        axis_x, axis_y = np.arange(121.0), np.arange(41.0)
+        gx, _ = np.meshgrid(axis_x, axis_y)
+
+        def survey(x, y):
+            x = np.asarray(x, dtype=float)
+            return np.where((x >= 40.0) & (x <= 80.0), np.nan, np.where(x < 60.0, 3.4, 3.1))
+
+        heights = np.where((gx >= 40.0) & (gx <= 80.0), 1.5, np.where(gx < 60.0, 3.4, 3.1))
+        self.terrain = types.SimpleNamespace(xs=axis_x, ys=axis_y, heights=heights, measured=heights.copy())
+        self.wet = shapely.box(50.0, 0.0, 70.0, 40.0)
+        self.sheet = _lay([_street(0.0, 50.0), _street(70.0, 120.0)], survey, grid_at=_flat(1.5))
+        self.survey = survey
+
+    def test_the_street_and_the_ground_beside_it_are_at_street_height(self):
+        lay_grid(self.terrain, self.sheet, survey_at=self.survey, wet=self.wet)
+        for grid in (self.terrain.heights, self.terrain.measured):
+            np.testing.assert_allclose(grid[14, 38:50], 3.4, atol=0.02)
+            np.testing.assert_allclose(grid[14, 71:82], 3.1, atol=0.02)
+            # The quay's corner beside the street, which nothing read either.
+            np.testing.assert_allclose(grid[6, 40:50], 3.4, atol=0.05)
+            # The canal is as it was.
+            np.testing.assert_allclose(grid[14, 51:70], 1.5)
+
+    def test_what_is_laid_already_stays(self):
+        laid = np.zeros(self.terrain.heights.shape, dtype=bool)
+        laid[14, 42] = True
+        lay_grid(self.terrain, self.sheet, survey_at=self.survey, wet=self.wet, laid=laid,
+                 keep=shapely.box(40.0, 2.0, 49.0, 8.0))
+        self.assertEqual(self.terrain.heights[14, 42], 1.5)
+        self.assertEqual(self.terrain.heights[5, 45], 1.5)
+
+
+def _quads(nx, ny, step=2.0):
+    """A mesh of squares from the origin: vertices, loops, sizes, middles."""
+    x, y = np.meshgrid(np.arange(nx + 1) * step, np.arange(ny + 1) * step)
+    xy = np.column_stack([x.ravel(), y.ravel()])
+    a = (np.arange(ny)[:, None] * (nx + 1) + np.arange(nx)).ravel()
+    loops = np.column_stack([a, a + 1, a + nx + 2, a + nx + 1])
+    return xy, loops.ravel(), np.full(len(a), 4), xy[loops].mean(axis=1)
+
+
+class SeatTests(unittest.TestCase):
+    def _seat(self, survey, surfaces, z=0.0, **more):
+        xy, loops, sizes, middle = _quads(60, 20)
+        sheet = _lay(surfaces, survey)
+        shape = shapely.union_all([s.shape for s in surfaces] + [more.get("stairs") or shapely.Polygon()])
+        street = shapely.contains_xy(shape, middle[:, 0], middle[:, 1])
+        out, counts = seat_ground(sheet, xy, np.full(len(xy), z), loops, sizes, street,
+                                  survey_at=survey, **more)
+        return lambda x, y: float(out[np.argmin(np.hypot(*(xy - [x, y]).T))]), counts
+
+    def test_a_corner_of_two_levels_is_the_upper_ones_edge(self):
+        """Halfway between the street and the wharf, as the grid had it, every
+        such corner was a dent in the street."""
+        def survey(x, y):
+            return np.where(np.asarray(y, dtype=float) > 18.0, 1.1, 5.1)
+
+        at, counts = self._seat(survey, [_street(), _street(y0=18.0, y1=24.0)], z=3.0)
+        self.assertAlmostEqual(at(60.0, 18.0), 5.1, delta=0.03)
+        self.assertAlmostEqual(at(60.0, 20.0), 1.1, delta=0.03)
+        self.assertAlmostEqual(at(60.0, 30.0), 3.0)  # no street's
+        self.assertGreater(counts["street_vertices_at_a_drop"], 50)
+
+    def test_a_fixed_corner_stays(self):
+        xy = _quads(60, 20)[0]
+        fixed = np.hypot(*(xy - [60.0, 14.0]).T) < 0.1
+        at, _ = self._seat(_flat(5.1), [_street()], z=3.0, fixed=fixed)
+        self.assertEqual(at(60.0, 14.0), 3.0)
+        self.assertAlmostEqual(at(62.0, 14.0), 5.1, delta=0.02)
+
+    def test_a_flight_starts_at_the_street_and_its_side_is_its_own(self):
+        """Steps from the street at y 18, 5 m up, down to y 28, beside a path
+        that stays up along them."""
+        steps = shapely.box(40.0, 18.0, 44.0, 28.0)
+
+        def survey(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            return np.where((x > 40.0) & (x < 44.0) & (y > 18.0), 5.0 - 0.4 * (y - 18.0), 5.0)
+
+        at, counts = self._seat(survey, [_street(), _street(44.0, 50.0, 18.0, 28.0)], stairs=steps)
+        self.assertAlmostEqual(at(42.0, 18.0), 5.0, delta=0.03)
+        self.assertAlmostEqual(at(44.0, 26.0), 1.8, delta=0.25)
+        self.assertAlmostEqual(at(46.0, 26.0), 5.0, delta=0.03)
+        self.assertGreaterEqual(counts["street_vertices_beside_steps"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

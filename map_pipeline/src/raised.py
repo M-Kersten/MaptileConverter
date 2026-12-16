@@ -30,8 +30,8 @@ where its readings bend (`_halves`).
 Where two pieces meet within a hand of each other the corners they share are
 one point; a real step between them keeps its face.
 
-Decks over water stay as they were (`decks.deck_profile`,
-`structures.bridge_body`): a hump and an arch are another shape altogether.
+Decks over water are not planes: their tops are the streets' sheet
+(`street_sheet`), and the body under them is `structures.bridge_body`.
 """
 
 from __future__ import annotations

@@ -229,10 +229,12 @@ if __name__ == "__main__":
 class TestGroundStaysOnTheBeds(unittest.TestCase):
     def _gravel(self, laid):
         """A yard of gravel on ground laid at 2.0 m, where the survey reads
-        the ballast's top at 2.15 m: the gravel's heights."""
+        the ballast's top at 2.15 m, and the streets' sheet with it: the
+        gravel's heights."""
         from src.elevation import TerrainResult
         from src.geo import BBox
-        from src.layered import ROAD, GroundArea, build_layered_ground
+        from src.layered import ROAD, GroundArea, area_shape, build_layered_ground
+        from src.street_sheet import Surface, lay_streets
         from tests.helpers import _rect_ring
 
         bbox = BBox(0.0, 0.0, 40.0, 40.0)
@@ -243,10 +245,13 @@ class TestGroundStaysOnTheBeds(unittest.TestCase):
             nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
             coverage_id="t", resolution_m=0.5, measured=heights.copy(),
         )
+        def survey(x, y):
+            return np.full(np.shape(x), 2.15)
+
+        yard = GroundArea([_rect_ring(8.0, 8.0, 32.0, 32.0)], ROAD, "Grind", functie="spoorbaan")
         ground = build_layered_ground(
-            terrain, [GroundArea([_rect_ring(8.0, 8.0, 32.0, 32.0)], ROAD, "Grind", functie="spoorbaan")],
-            prefix="T", ground_at=lambda x, y: np.full(np.shape(x), 2.15),
-            laid=np.full((81, 81), laid),
+            terrain, [yard], prefix="T", ground_at=survey, laid=np.full((81, 81), laid),
+            streets=lay_streets(bbox.as_list(), [Surface(area_shape(yard))], ground_at=survey, grid_at=survey),
         )
         mesh = ground.mesh
         gravel = np.unique(np.asarray(mesh.face_loops)[np.repeat(np.asarray(mesh.face_kind) == ROAD, mesh.face_sizes)])

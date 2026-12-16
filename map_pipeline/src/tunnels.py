@@ -1515,6 +1515,35 @@ def hole_lid(mouth_list: list[Mouth], ground_at=None):
     return lid
 
 
+def _off_the_cutting(mouth: Mouth, xy, floor, ground_at) -> np.ndarray:
+    """How far the ground just in front of each of `xy` on a mouth's line
+    (`ground_at` at `OUTSIDE_AT_M`, as `find_portals` reads it) is off the
+    floor there and the ramp up from it; NaN where nothing is read. Near
+    nothing in the cutting; where the line runs on past it, the street's
+    height beside."""
+    out_at = np.asarray(OUTSIDE_AT_M, dtype=np.float64)
+    outward = np.asarray(mouth.outward, dtype=np.float64)
+    ahead = np.column_stack([
+        np.asarray(ground_at(xy[:, 0] + d * outward[0], xy[:, 1] + d * outward[1]), dtype=np.float64).ravel()
+        for d in out_at
+    ])
+    off = np.abs(ahead - (np.asarray(floor)[:, None] + mouth.rise * out_at[None, :]))
+    return np.fmin.reduce(off, axis=1)
+
+
+def mouth_floors(mouth_list: list[Mouth], *, ground_at, within_m: float = SEAT_WITHIN_M) -> np.ndarray:
+    """The tunnels' floors along their mouths, ``(n, 3)``, half a metre out on
+    the road in each cutting: what it comes down to (`street_sheet.Fixed`)."""
+    out = [np.zeros((0, 3))]
+    for mouth in mouth_list:
+        xy, floor = np.asarray(mouth.points, dtype=np.float64)[:, :2], np.asarray(mouth.floor, dtype=np.float64)
+        with np.errstate(invalid="ignore"):
+            mine = np.isfinite(floor) & ~(_off_the_cutting(mouth, xy, floor, ground_at) > within_m)
+        ahead = xy + 0.5 * np.asarray(mouth.outward, dtype=np.float64)
+        out.append(np.column_stack([ahead, floor + 0.5 * mouth.rise])[mine])
+    return np.vstack(out)
+
+
 def seat_mouths(mesh, mouth_list: list[Mouth], *, ground_at=None,
                 within_m: float = SEAT_WITHIN_M) -> dict:
     """Set the ground along each mouth's line on the tunnel's floor, in place.
@@ -1542,7 +1571,6 @@ def seat_mouths(mesh, mouth_list: list[Mouth], *, ground_at=None,
         return {"points_seated": 0, "points_left": 0, "largest_move_m": 0.0}
     xy = mesh.vertices[:, :2]
     z = mesh.vertices[:, 2]
-    out_at = np.asarray(OUTSIDE_AT_M, dtype=np.float64)
     seated, left, largest = 0, 0, 0.0
     for mouth in mouth_list:
         x0, y0, x1, y1 = mouth.line.buffer(ON_LINE_M).bounds
@@ -1558,21 +1586,11 @@ def seat_mouths(mesh, mouth_list: list[Mouth], *, ground_at=None,
             continue
         floor = np.interp(shapely.line_locate_point(mouth.line, where), _stations(mouth), mouth.floor)
         gap = z[near] - floor
-        # The survey just in front, against the cutting floor and its ramp.
-        outward = np.asarray(mouth.outward, dtype=np.float64)
+        off = np.abs(gap)
         if ground_at is not None:
-            ahead = np.column_stack([
-                np.asarray(ground_at(xy[near, 0] + d * outward[0], xy[near, 1] + d * outward[1]),
-                           dtype=np.float64).ravel()
-                for d in out_at
-            ])
-        else:
-            ahead = np.full((len(near), len(out_at)), np.nan)
-        off = np.abs(ahead - (floor[:, None] + mouth.rise * out_at[None, :]))
-        read = np.isfinite(off).any(axis=1)
-        closest = np.full(len(near), np.inf)
-        closest[read] = np.nanmin(off[read], axis=1)
-        move = np.where(read, closest <= within_m, np.abs(gap) <= within_m)
+            ahead = _off_the_cutting(mouth, xy[near], floor, ground_at)
+            off = np.where(np.isfinite(ahead), ahead, off)
+        move = off <= within_m
         z[near[move]] = floor[move]
         seated += int(move.sum())
         left += int((~move).sum())
@@ -1596,6 +1614,7 @@ __all__ = [
     "covered_part",
     "hole_lid",
     "kind_of",
+    "mouth_floors",
     "mouth_hole",
     "mouth_holes",
     "mouths",
