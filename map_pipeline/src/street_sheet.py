@@ -118,7 +118,9 @@ DROP_M = 0.3
 AROUND_M = 0.5
 # Along a border this long where two parts lie this far apart in height the
 # ground drops at a strip this wide, if no wall is drawn this near (`drops`).
-WALL_FALL_M = 0.5
+# More than a step to sit on: at half a metre the terrace on the canal at
+# Utrecht Centraal, five of those, dropped along a part of one and of another.
+WALL_FALL_M = 0.75
 WALL_LEAST_M = 0.5
 WALL_WIDE_M = 0.3
 WALL_NEAR_M = 0.3

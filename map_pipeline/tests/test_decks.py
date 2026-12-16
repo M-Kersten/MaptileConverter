@@ -348,3 +348,80 @@ class DeckPavingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GroundUnderANarrowDeckTests(unittest.TestCase):
+    """A deck 3 m deep has no corner of the ground under it alone: all are on
+    its edge, at the height of the grass beside it."""
+
+    DECK = (1069.0, 2078.5, 1091.0, 2081.5)
+
+    @classmethod
+    def setUpClass(cls):
+        import shapely
+
+        from src.deck_storey import UNDER_GAP_M, _seat
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.layered import GRASS, GroundArea, build_layered_ground
+
+        axis_x, axis_y = np.linspace(1000.0, 1160.0, 81), np.linspace(2000.0, 2160.0, 81)
+        heights = np.full((81, 81), 3.0)
+        terrain = TerrainResult(
+            heights=heights.copy(), xs=axis_x, ys=axis_y, bbox=BBox(1000.0, 2000.0, 1160.0, 2160.0),
+            center_z_nap=3.0, nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+            coverage_id="t", resolution_m=0.5, measured=heights.copy(),
+        )
+        deck = shapely.box(*cls.DECK)
+        around = [_rect_ring(1040.0, 2060.0, 1120.0, 2100.0), _rect_ring(*cls.DECK)]
+        cls.ground = build_layered_ground(terrain, [GroundArea(around, GRASS, "Gras")], prefix="T")
+        cls.top, cls.gap = 2.95, UNDER_GAP_M
+
+        def tops(x, y):
+            return np.where(shapely.dwithin(deck, shapely.points(x, y), 0.06), cls.top, np.nan)
+
+        cls.before = len(cls.ground.mesh.vertices)
+        _, cls.lowered = _seat(cls.ground, [deck], tops)
+
+    def _at(self, inset):
+        x0, y0, x1, y1 = self.DECK
+        gx, gy = np.meshgrid(np.linspace(x0 + inset, x1 - inset, 40), np.linspace(y0 + inset, y1 - inset, 12))
+        return np.asarray(self.ground.surface_at(gx, gy))
+
+    def test_the_ground_stays_under_the_deck(self):
+        self.assertGreater(self.lowered, 0)
+        self.assertLessEqual(float(self._at(0.05).max()), self.top - self.gap + 0.01)
+
+    def test_the_ground_beside_it_is_left(self):
+        beside = self._at(-0.01)
+        for edge in (beside[0], beside[-1], beside[:, 0], beside[:, -1]):
+            np.testing.assert_allclose(edge, 3.0, atol=1e-6)
+
+    def test_the_sheet_stays_closed(self):
+        from types import SimpleNamespace
+
+        from src.checks.report import CheckReport
+        from src.checks.terrain import check_terrain_mesh
+
+        report = CheckReport()
+        check_terrain_mesh(report, SimpleNamespace(mesh=self.ground.mesh))
+        self.assertTrue(all(c.passed for c in report.checks), [c.detail for c in report.checks])
+        faces = len(self.ground.mesh.face_sizes)
+        for array in (self.ground.mesh.face_kind, self.ground.mesh.face_part,
+                      self.ground.face_material, self.ground.face_object):
+            self.assertEqual(len(array), faces)
+        for array in (self.ground.mesh.measured_z, self.ground.mesh.vertex_on):
+            self.assertEqual(len(array), len(self.ground.mesh.vertices))
+        self.assertEqual(len(self.ground.mesh.vertices), self.before + self.lowered)
+
+    def test_the_check_reads_ground_that_comes_through(self):
+        from src.checks.structures import ground_through_decks
+
+        x0, y0, x1, y1 = self.DECK
+        x0, y0, x1, y1 = x0 + 0.05, y0 + 0.05, x1 - 0.05, y1 - 0.05
+        for top, share in ((self.top, 0.0), (self.top - self.gap - 0.1, 1.0)):
+            deck = np.array([[[x0, y0, top], [x1, y0, top], [x1, y1, top]],
+                             [[x0, y0, top], [x1, y1, top], [x0, y1, top]]])
+            through, whole = ground_through_decks(deck, self.ground)
+            self.assertAlmostEqual(whole, (x1 - x0) * (y1 - y0), places=6)
+            self.assertAlmostEqual(through, share * whole, places=6)

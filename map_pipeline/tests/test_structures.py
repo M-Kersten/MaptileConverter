@@ -454,3 +454,33 @@ class TestTableSets(unittest.TestCase):
             self.assertEqual(first, again)
             self.assertTrue(first.is_file())
             self.assertEqual(list(run.table_sets), ["M_structure"])
+
+
+class SideAcrossTheStreetTests(unittest.TestCase):
+    def test_the_side_of_a_bridge_the_area_cuts_follows_its_street(self):
+        """A street falls from its middle to its sides: the brick across it,
+        where the area's edge cuts the bridge, has that shape as well."""
+        import shapely
+
+        from src.structures import KIND_BRIDGE_SIDE, bridge_body
+
+        def profile(x, y):
+            return 4.0 - 0.4 * ((np.asarray(x) - 15.0) / 15.0) ** 2
+
+        made = bridge_body(
+            [_rect_ring(0.0, 0.0, 30.0, 10.0)], 4.0, ground_at=lambda x, y: np.full(np.shape(x), 3.5),
+            wet=shapely.box(-20.0, 2.0, 50.0, 20.0), water_level=0.5, lift=0.0, profile=profile, ends=[],
+        )
+        side = np.concatenate([t for t, kind in made if kind == KIND_BRIDGE_SIDE])
+        cut = side[(np.abs(side[:, :, 1] - 10.0) < 1e-6).all(axis=1)]
+        self.assertGreater(len(cut), 0)
+        x = np.linspace(0.5, 29.5, 59)
+        top = np.full(len(x), -np.inf)
+        for triangle in cut:
+            for p, q in zip(triangle, np.roll(triangle, -1, axis=0)):
+                if abs(q[0] - p[0]) < 1e-9:
+                    continue
+                t = (x - p[0]) / (q[0] - p[0])
+                on = (t >= 0.0) & (t <= 1.0)
+                top[on] = np.fmax(top[on], (p[2] + t * (q[2] - p[2]))[on])
+        np.testing.assert_allclose(top, profile(x, 10.0), atol=0.01)

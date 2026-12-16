@@ -66,6 +66,10 @@ ARCH_CROWN_M = 0.9
 SPRING_ABOVE_WATER_M = 0.3
 MIN_ARCH_RISE_M = 0.6
 STRIP_M = 0.4
+# ... and an edge of it across the span in pieces this long, for the fall of
+# the street from its middle to its sides. Where the area's edge cut the wide
+# bridge at Utrecht Centraal, one straight side of 30 m ran 0.4 m under it.
+SIDE_M = 2.0
 # Under this much water span an arch; over it, a beam bridge: a slab.
 MAX_ARCH_SPAN_M = 30.0
 
@@ -518,7 +522,7 @@ def bridge_body(
                 continue
             part = shapely.orient_polygons(part)
             if bare is None:
-                flat, tris = _earcut_polygon(part)
+                flat, tris = _earcut_polygon(shapely.segmentize(part, SIDE_M))
                 tops.append(np.dstack([flat[tris], top_at(flat)[tris][:, :, None]]))
             for cut, room in ((c, room) for way, room in _through(part, openings, opened)
                               for c in at_the_water(way)):
@@ -538,7 +542,7 @@ def bridge_body(
                         step = pts[1:] - pts[:-1]
                         facing = np.abs(step @ across) >= 0.5 * np.hypot(step[:, 0], step[:, 1])
                         on_outline &= ~(facing & (shapely.distance(street_ends, mids) <= 0.5))
-                    pa, pb = pts[:-1][on_outline], pts[1:][on_outline]
+                    pa, pb = _in_pieces(pts[:-1][on_outline], pts[1:][on_outline], SIDE_M)
                     ta, tb = top_at(pa), top_at(pb)
                     sides.extend(_wall(pa, pb, under_at(pa, ta, room), under_at(pb, tb, room), ta, tb))
                     # The walls of a way through, facing into it, from the
@@ -556,7 +560,7 @@ def bridge_body(
         # Centred across the span on the deck, so the strips reach over it.
         middle = across * float(c_all.mean())
         for part in _slices(bare, span, middle, np.arange(d0, d1, STRIP_M)):
-            flat, tris = _earcut_polygon(shapely.orient_polygons(part))
+            flat, tris = _earcut_polygon(shapely.segmentize(shapely.orient_polygons(part), SIDE_M))
             if len(tris):
                 tops.append(np.dstack([flat[tris], top_at(flat)[tris][:, :, None]]))
     out = []
@@ -1618,6 +1622,15 @@ def _through(part, openings, opened) -> list:
     cut = [(part.intersection(g), room) for g, room in openings] + [(part.difference(opened), None)]
     return [(shapely.orient_polygons(p), room) for geometry, room in cut
             for p in _parts(geometry) if p.area >= 1e-4]
+
+
+def _in_pieces(pa, pb, longest_m: float):
+    """The edges from `pa` to `pb`, each cut into equal ones of at most `longest_m`."""
+    count = np.maximum(np.ceil(np.hypot(*(pb - pa).T) / longest_m - 1e-9), 1).astype(np.int64)
+    of = np.repeat(np.arange(len(count)), count)
+    k = np.arange(len(of)) - np.repeat(np.cumsum(count) - count, count)
+    step = (pb - pa)[of] / count[of, None]
+    return pa[of] + step * k[:, None], pa[of] + step * (k + 1)[:, None]
 
 
 def _wall(pa, pb, low_a, low_b, high_a, high_b) -> list:

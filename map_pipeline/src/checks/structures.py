@@ -35,6 +35,35 @@ def ground_under_decks(terrain, x, y) -> np.ndarray:
     return np.where(np.isfinite(seen), seen, drawn)
 
 
+def ground_through_decks(tops, layers) -> tuple[float, float]:
+    """The m2 of the decks' tops the ground as built comes up through, and of
+    all of them: `tops` are the decks' own triangles that look up, and the
+    streets on them are `layers.storey`. Read at three points in each. The
+    terrain and the grass: a street that lies over a deck's end is that street."""
+    from ..layered import GRASS, TERRAIN
+
+    tops = [np.asarray(tops, dtype=np.float64).reshape(-1, 3, 3)]
+    storey = getattr(layers, "storey", None)
+    if storey is not None and len(storey):
+        own = np.vstack([layers.mesh.vertices, storey.vertices])
+        faces = np.where(storey.faces >= 0, storey.faces, len(layers.mesh.vertices) - 1 - storey.faces)
+        tops.append(own[faces])
+    tops = np.concatenate(tops)
+    ab, ac = tops[:, 1] - tops[:, 0], tops[:, 2] - tops[:, 0]
+    area = 0.5 * np.abs(ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])
+    through = 0.0
+    bare = np.isin(np.asarray(layers.mesh.face_kind), (TERRAIN, GRASS))
+    locator, (_, owner) = layers.mesh.locator(), layers.mesh.triangles()
+    for weights in np.full((3, 3), 1.0 / 6.0) + 0.5 * np.eye(3):
+        at = np.einsum("k,nkj->nj", weights, tops)
+        with np.errstate(invalid="ignore"):
+            up = np.asarray(layers.surface_at(at[:, 0], at[:, 1])) > at[:, 2] + 0.01
+        found, _ = locator.locate(at[:, 0], at[:, 1])
+        up &= (found >= 0) & bare[owner[found]]
+        through += float(area[up].sum()) / 3.0
+    return through, float(area.sum())
+
+
 def check_structures(report: CheckReport, structures, terrain) -> None:
     """Bridges are above what they cross; tunnels are below it."""
     from ..structures import (
@@ -117,6 +146,18 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
             f"under it (as surveyed, or as built where the survey saw none), "
             f"spanning {z.min():.2f} to {z.max():.2f} m NAP",
         )
+        layers = getattr(terrain, "layers", None)
+        if layers is not None:
+            # The reason this exists: the ends of the viaduct over the
+            # Maastunnel's ramp are 3 m deep, and the ground under them came
+            # up through the road.
+            through, whole = ground_through_decks(structures.tris[decks], layers)
+            report.add(
+                "the_ground_stays_under_the_decks",
+                through <= 2.0,
+                f"the ground comes up through {through:.1f} of {whole:.0f} m2 of deck",
+                severity="warning",
+            )
 
     tunnels = (structures.tri_kind == KIND_TUNNEL_ROAD)
     if tunnels.any():

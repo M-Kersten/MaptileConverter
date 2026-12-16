@@ -799,7 +799,8 @@ the squares beside it. One solution gives all the heights at once.
   no street could climb to, such as a roof over the deck, is left out.
 * **Levels stay apart.** Where two parts lie at different heights along their
   shared border, such as a street and the wharf under it, the sheet is cut
-  there, and the ground gets a wall if the BGT has none.
+  there. The ground drops at the border where the fall is more than 0.75 m
+  and the BGT has no wall: more than a step to sit on, less than most walls.
 * **Heights that are fixed** hold the sheet: the track beds at a level
   crossing, and the floor of a tunnel at each mouth. A street over a tunnel
   stays above the tunnel's roof.
@@ -1523,6 +1524,13 @@ Not in it yet: the modellers' hand-made buildings. The buildings are
 The ground is built from a height grid read off the survey (AHN), and laid out
 as [The ground](#the-ground) describes.
 
+**No heights, no model.** Both AHN models are needed: the bare earth for the
+ground, and the surface model for the bridges, the water and the raised
+squares. When either cannot be downloaded the build stops, says which one did
+not arrive and exits with code 1. It used to go on without the surface model,
+and the same square came out different from one run to the next. A busy server
+is asked again first, up to `terrain.max_retries` times.
+
 **Every quad is split one way, on purpose.** A quad of four heights is not
 flat, so the renderer draws it as two triangles, and which diagonal it picks
 moves the ground by up to half the height difference across it. Blender's export
@@ -2192,6 +2200,8 @@ it) 2.5 m over the passage's floor. The sides and the arch are brick, the
 deck the paving the BGT gives the street on the bridge. A pier in the canal
 (BGT `pijler`) splits the arch: the two bridges over the south Oudegracht
 stand on one mid-canal, so each has two arches landing on a brick pier.
+A side across the street, where the edge of the area cuts a bridge, is in
+pieces of 2 m, so it follows the street's fall from its middle to its sides.
 Over more than 30 m of water it is a beam bridge: a slab 0.9 m thick. A tunnel part under a deck
 is that passage, and no longer a road tunnel eighteen metres deep.
 `structures.bridge_bodies: false` keeps the flat deck.
@@ -2207,6 +2217,13 @@ Water under a deck stays under the water surface, and so does water within
 3 m of one: the survey's ridge spills past the deck's outline, and a point
 in the canal beside a bridge on the Oudegracht stood at 1.8 m, its faces a
 shoal across the water under the arch.
+
+**The ground stays 0.3 m under a deck over water.** At an abutment the two are
+at the same height, and the ground would show through the road. It goes down
+just inside the deck's edge (`deck_storey._let_down`), also under a deck too
+narrow to have a corner of the ground under it alone, such as the 3 m ends of
+the viaduct over the Maastunnel's ramp. `the_ground_stays_under_the_decks`
+warns where ground still comes through any deck, over land included.
 
 **A deck over land is a plane for each thing on it** (`src/raised.py`). A
 canal bridge is one deck at one height; Utrecht Centraal is not. Its decks

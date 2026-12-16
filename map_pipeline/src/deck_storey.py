@@ -32,12 +32,17 @@ SLIVER_M = 0.4
 # apart: Blender counted such corners as one, and the kerbs mitred off the
 # edges between them reached 0.28 m out and 0.75 m up.
 WELD_M = 0.005
-# The ground under a deck stays at least this far under its top, out of sight;
+# The ground under a deck stays at least this far under its top, out of sight,
+# going down this far in from the deck's edge where it is at the street's
+# height there (`_let_down`). A corner of the ground this near the edge is on
+# it: the ground's outlines are simplified, the deck's is the BGT's.
+UNDER_GAP_M = 0.3
+UNDER_EDGE_M = 0.03
+EDGE_NEAR_M = 0.3
 # A face of the ground this much under a deck is under it. A walkway's
 # kerbs are raised off the walkways laid flat, so one that overlaps the
 # walkway on a deck at all takes the kerb to the wrong one (0.75 m up in
 # Utrecht): it goes at a hundredth.
-UNDER_GAP_M = 0.3
 UNDER_SHARE = {"walkway": 0.01, "other": 0.25}
 
 
@@ -261,8 +266,10 @@ def _seat(layers, shapes, tops, through=None) -> tuple[int, int]:
     lie under the one on it, and the kerbs are built on the walkways laid
     flat. Not a way `through` under it (the plan's ``underpass``, shapely):
     made terrain, the cycle path through the Van Sijpesteijntunnel wore the
-    aerial photo. And every vertex under a deck alone, at the street's height
-    at an abutment, put `UNDER_GAP_M` under its top. Returns how many of each."""
+    aerial photo. And every vertex under a deck, at the street's height at an
+    abutment, put `UNDER_GAP_M` under its top; those on the deck's edge, which
+    the ground beside it has as well, in a copy (`_let_down`). Returns how many
+    of each."""
     import shapely
 
     from .decks import Sheet
@@ -302,7 +309,132 @@ def _seat(layers, shapes, tops, through=None) -> tuple[int, int]:
             high = np.isfinite(roof) & (sheet.z[alone] > roof - UNDER_GAP_M)
         mesh.vertices[alone[high], 2] = roof[high] - UNDER_GAP_M
         lowered = int(high.sum())
-    return int(made.sum()), lowered
+    return int(made.sum()), lowered + _let_down(layers, under, covered, tops)
+
+
+def _let_down(layers, under, covered, tops) -> int:
+    """The ground's faces wholly `under` a deck let down from the deck's edge.
+
+    A deck narrower than two of the ground's squares has no vertex of the
+    ground under it alone: all are on its edge, at the height of the street or
+    the grass beside it. The ends of the viaduct over the Maastunnel's ramp
+    are 3 m deep, and the ground came up through the road on them. Such
+    vertices are put on the deck's edge and get a copy for the faces under it,
+    `UNDER_GAP_M` under its top and `UNDER_EDGE_M` further in; a face between
+    the two keeps the sheet closed. One that would turn a face over stays.
+    Returns how many were let down.
+    """
+    import shapely
+
+    from .layered import TERRAIN
+
+    mesh = layers.mesh
+    sizes = np.asarray(mesh.face_sizes, dtype=np.int64)
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    loops = np.asarray(mesh.face_loops, dtype=np.int64).copy()
+    following = np.arange(len(loops)) + 1
+    following[starts + sizes - 1] = starts
+    owner = np.repeat(np.arange(len(sizes)), sizes)
+    xy = np.asarray(mesh.vertices, dtype=np.float64)[:, :2].copy()
+    count = len(xy)
+
+    def turned(at, corner):
+        """The vertices of the faces of `corner` that do not look up at `at`."""
+        base = at[loops[starts[owner[corner]]]]
+        p, q = at[loops[corner]] - base, at[loops[following[corner]]] - base
+        twice = np.bincount(owner[corner], p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1], minlength=len(sizes))
+        bad = np.zeros(count, dtype=bool)
+        bad[loops[corner[twice[owner[corner]] <= 1e-9]]] = True
+        return bad
+
+    close = covered.buffer(EDGE_NEAR_M)
+    shapely.prepare(close)
+    off = np.bincount(owner, ~shapely.intersects_xy(close, xy[loops, 0], xy[loops, 1]), minlength=len(sizes))
+    inside = under & (off == 0)
+    if not inside.any():
+        return 0
+    # The edge of what is under a deck: its sides no other face under it has.
+    a, b = loops, loops[following]
+    width = count + 1
+    side = np.flatnonzero(inside[owner])
+    side = side[~np.isin(a[side] * width + b[side], b[side] * width + a[side])]
+    alone = side[~np.isin(a[side] * width + b[side], b * width + a)]  # the area's own edge
+    a, b = a[side], b[side]
+    # One way in and one way out: two decks' corners meeting at a point stay.
+    once = np.flatnonzero((np.bincount(a, minlength=count) == 1) & (np.bincount(b, minlength=count) == 1))
+    if not len(once):
+        return 0
+    onto = shapely.get_coordinates(shapely.shortest_line(shapely.points(xy[once]), covered.boundary))[1::2]
+    near = np.hypot(*(onto - xy[once]).T) <= EDGE_NEAR_M
+    once, onto = once[near], onto[near]
+    roof = np.full(count, np.nan)
+    roof[once] = tops(onto[:, 0], onto[:, 1])
+    with np.errstate(invalid="ignore"):
+        down = mesh.vertices[:, 2] > roof - UNDER_GAP_M + 1e-6
+    if not down.any():
+        return 0
+
+    # Onto the deck's edge, for the faces either side.
+    there = xy.copy()
+    there[once] = onto
+    move = down.copy()
+    move[loops[alone]] = move[loops[following[alone]]] = False
+    around = np.flatnonzero(np.bincount(owner, move[loops], minlength=len(sizes))[owner] > 0)
+    while move.any():
+        back = turned(np.where(move[:, None], there, xy), around) & move
+        if not back.any():
+            break
+        move &= ~back
+    xy = np.where(move[:, None], there, xy)
+
+    # In from both sides it is on: the deck is on the left of each.
+    ab = xy[b] - xy[a]
+    normal = np.column_stack([-ab[:, 1], ab[:, 0]]) / np.maximum(np.hypot(*ab.T), 1e-12)[:, None]
+    first, second = np.zeros_like(xy), np.zeros_like(xy)
+    first[b], second[a] = normal, normal
+    turn = np.maximum(1.0 + (first * second).sum(axis=1), 0.25)
+    way_in = (first + second) / turn[:, None]
+    reach = np.where(down, UNDER_EDGE_M, 0.0)
+    corner = np.flatnonzero(inside[owner])
+    while down.any():
+        at = xy + reach[:, None] * way_in
+        back = turned(at, corner)
+        # The strip from the edge to the copies, as the face it is made.
+        u, v, w = xy[b] - xy[a], at[b] - xy[a], at[a] - xy[a]
+        strip = (u[:, 0] * v[:, 1] - v[:, 0] * u[:, 1]) + (v[:, 0] * w[:, 1] - w[:, 0] * v[:, 1])
+        wrong = (down[a] | down[b]) & (strip <= 1e-9)
+        back[a[wrong]] = back[b[wrong]] = True
+        if not (back & down).any():
+            break
+        # Less far in a sliver of a face, or not at all.
+        reach[back] = np.where(reach[back] > UNDER_EDGE_M / 10.0, reach[back] / 2.0, 0.0)
+        down = reach > 0.0
+    mesh.vertices = np.column_stack([xy, np.asarray(mesh.vertices)[:, 2]])
+    mesh._locator = None
+    if not down.any():
+        return 0
+
+    which = np.flatnonzero(down)
+    copy = np.arange(count)
+    copy[which] = count + np.arange(len(which))
+    made = [[p, q, *(int(c) for c, o in ((copy[q], q), (copy[p], p)) if c != o)]
+            for p, q in zip(a.tolist(), b.tolist()) if down[p] or down[q]]
+    of = owner[side[down[a] | down[b]]]
+    loops[corner] = copy[loops[corner]]
+    mesh.vertices = np.vstack([
+        mesh.vertices, np.column_stack([at[which], roof[which] - UNDER_GAP_M]),
+    ])
+    mesh.measured_z = np.concatenate([mesh.measured_z, np.asarray(mesh.measured_z)[which]])
+    mesh.vertex_on = np.concatenate([mesh.vertex_on, np.asarray(mesh.vertex_on)[which]])
+    mesh.face_loops = np.concatenate([loops, *(np.asarray(m, dtype=np.int64) for m in made)])
+    mesh.face_sizes = np.concatenate([sizes, [len(m) for m in made]]).astype(np.int32)
+    mesh.face_part = np.concatenate([mesh.face_part, np.asarray(mesh.face_part)[of]])
+    kind = np.asarray(mesh.face_kind)
+    mesh.face_kind = np.concatenate([kind, np.full(len(made), TERRAIN, dtype=kind.dtype)])
+    for name in ("face_material", "face_object"):
+        array = np.asarray(getattr(layers, name))
+        setattr(layers, name, np.concatenate([array, np.full(len(made), -1, dtype=array.dtype)]))
+    return len(which)
 
 
 # ---------------------------------------------------------------------------
@@ -436,7 +568,7 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
 
     # Out of sight under the decks, and the layers' outlines again.
     def roof(x, y):
-        return plan.at(x, y, reach=0.0)
+        return plan.at(x, y, reach=2.0 * UNDER_EDGE_M)
 
     stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(layers, shapes, roof, through)
     mesh = layers.mesh

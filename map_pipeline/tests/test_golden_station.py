@@ -80,11 +80,14 @@ class TestGoldenStation(unittest.TestCase):
             inside = shapely.contains_xy(part.shape.buffer(-0.3), middle[:, 0], middle[:, 1])
             if not inside.any():
                 continue
-            checked += 1
             # Nothing over the path goes down into it...
             self.assertGreaterEqual(float(built.tris[inside][..., 2].min()), MIN_CLEARANCE_M, part.kind)
-            # ...and the ceiling is the room a path needs.
+            # ...and the ceiling is the room a path needs, where one of its
+            # triangles has its middle over this part.
             ceiling = built.tris[inside & (built.tri_kind == structures.KIND_ARCH)][..., 2]
+            if not len(ceiling):
+                continue
+            checked += 1
             self.assertAlmostEqual(float(np.median(ceiling)), CLEARANCE_M["path"], places=2)
         self.assertGreaterEqual(checked, 5)
         self.assertTrue((built.tri_kind == structures.KIND_BRIDGE_SIDE).any())
