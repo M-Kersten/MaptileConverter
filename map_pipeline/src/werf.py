@@ -48,6 +48,10 @@ READ_M = (0.35, 0.8)
 FOOT_SINK_M = 0.25
 TOP_LIFT_M = 0.02
 VERTEX_EVERY_M = 1.0
+# The foot is the lowest of the wharf this near by, and a notch in the top no
+# wider than twice `NOTCH_M` is closed (`_even`).
+FOOT_REACH_M = 3.0
+NOTCH_M = 1.6
 
 # One cellar front to every `CELLAR_M` of the wall the wharf sees: an arched
 # plank door and an arched window, each a panel standing `PROUD_M` off the
@@ -155,6 +159,25 @@ def _levels(points: np.ndarray, band, ground_at) -> tuple[np.ndarray, np.ndarray
     return np.asarray(tops), np.asarray(feet)
 
 
+def _even(points: np.ndarray, tops: np.ndarray, feet: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The tops without their notches and the feet without their teeth.
+
+    Each point reads for itself, and round a corner one reads the street on
+    both sides and the next the canal: beside a bridge in the old town of
+    Utrecht the foot went from the water to the street and back every metre,
+    and the wall hung there in spikes. A foot too deep is in the ground and
+    seen by nobody, so it is the lowest near by.
+    """
+    apart = np.hypot(*(points[:, None, :] - points[None, :, :]).transpose(2, 0, 1))
+    steps = np.hypot(*(np.roll(points, -1, axis=0) - points).T)
+    at = np.concatenate([[0.0], np.cumsum(steps)[:-1]])
+    round_it = np.abs(at[:, None] - at[None, :])
+    beside = np.minimum(round_it, steps.sum() - round_it) <= NOTCH_M
+    highest = np.where(beside, tops[None, :], -np.inf).max(axis=1)
+    return (np.where(beside, highest[None, :], np.inf).min(axis=1),
+            np.where(apart <= FOOT_REACH_M, feet[None, :], np.inf).min(axis=1))
+
+
 def _densify(ring: np.ndarray, every: float) -> np.ndarray:
     out = []
     for a, b in zip(ring[:-1], ring[1:]):
@@ -246,6 +269,7 @@ def build_werf_walls(walls, ground_at, *, min_drop_m: float = MIN_DROP_M) -> Wer
         if float(np.median(tops - feet)) < min_drop_m:
             low += 1
             continue
+        tops, feet = _even(points, tops, feet)
         # One street and one wharf along each wall: the top flat across it, so
         # its coping is level where the street is.
         top = tops + TOP_LIFT_M

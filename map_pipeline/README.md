@@ -794,9 +794,18 @@ the squares beside it. One solution gives all the heights at once.
   reading far off the rest (a van, a hedge) counts for little.
 * **Where it read nothing**, under a building, a tree or a bridge's ramp,
   the sheet runs on from both sides at their slope.
+* **Where it read a building site**, the sheet bridges it. The BGT is newer
+  than the survey in places: at the Maasdeltatunnel the survey has trenches
+  6 m deep where the BGT has finished roads. Inside one road there is no
+  cliff, so a patch of readings with a cliff round it is left out, and the
+  ground within 8 m of it follows the road.
 * **A bridge over water** is part of the sheet, on a level of its own, tied
   to the street at its ends. The surface model reads the deck; a reading that
   no street could climb to, such as a roof over the deck, is left out.
+* **A viaduct over land** is too, if a street runs onto it at one end and off
+  it at the other with no steps on it and no roof over it. The slabs behind
+  its abutments, bridge parts the BGT has at ground level, are ground
+  (`structures.decks_on_the_ground`).
 * **Levels stay apart.** Where two parts lie at different heights along their
   shared border, such as a street and the wharf under it, the sheet is cut
   there. The ground drops at the border where the fall is more than 0.75 m
@@ -810,8 +819,8 @@ the squares beside it. One solution gives all the heights at once.
 The net is solved exactly, by cutting it in two until the pieces are small,
 so the same downloads give the same model to the last bit. It runs on one
 BLAS thread (`OPENBLAS_NUM_THREADS`, set in `pipeline.py`), which is faster
-for pieces of this size. Viaducts and squares over land are not in the sheet:
-they are planes of their own (`src/raised.py`).
+for pieces of this size. The other decks over land, such as a station's
+squares, are not in the sheet: they are planes of their own (`src/raised.py`).
 
 The heavy CityJSON and raster work all happens on the Python side.
 `blender/scene/` only reads `scene.json`, the npz intermediates and the
@@ -1844,7 +1853,14 @@ ground is
   beyond it: the ground drops at the wall;
 * a wall standing on it, from just under the wharf to flush with the street,
   brick, an arched cellar door and an arched window to every six metres of
-  it (`<prefix>_Werfmuren`, its texture `werf_wall.png`).
+  it (`<prefix>_Werfmuren`, its texture `werf_wall.png`). Its foot is the
+  lowest of the wharf within 3 m: round a corner beside a bridge one point
+  read the canal and the next the street, and its foot went up and down with
+  them;
+* the fence the BGT draws along it is the railing at the street's edge, hip
+  high and on top of the wall (`barriers._on_the_wall`). The ground drops under
+  the width of the wall, and read there the railings along the Oudegracht hung
+  ragged halfway down it.
 
 Steps down to a wharf run along the wall and no longer stand on it. Strips at
 level -1 are walls too: the cellar wall carried on into a bridge and the
@@ -2197,7 +2213,10 @@ the water at the quays to 0.9 m under the deck at its crown; over the land
 the body goes down into the ground, an abutment; and where the BGT draws a
 passage under the bridge (`tunneldeel` at level -1, a wharf going through
 it) 2.5 m over the passage's floor. The sides and the arch are brick, the
-deck the paving the BGT gives the street on the bridge. A pier in the canal
+deck the paving the BGT gives the street on the bridge. Where the pavement on
+the deck ends in a needle, or leaves a slit beside the street's, it has no kerb
+(`deck_storey._flat_at_sharp_corners`): the kerb's mitre ran 58 m up a slit of
+2 cm. A pier in the canal
 (BGT `pijler`) splits the arch: the two bridges over the south Oudegracht
 stand on one mid-canal, so each has two arches landing on a brick pier.
 A side across the street, where the edge of the area cuts a bridge, is in
@@ -2222,8 +2241,12 @@ shoal across the water under the arch.
 at the same height, and the ground would show through the road. It goes down
 just inside the deck's edge (`deck_storey._let_down`), also under a deck too
 narrow to have a corner of the ground under it alone, such as the 3 m ends of
-the viaduct over the Maastunnel's ramp. `the_ground_stays_under_the_decks`
-warns where ground still comes through any deck, over land included.
+the viaduct over the Maasdeltatunnel's ramp. `the_ground_stays_under_the_decks`
+warns where ground still comes through any deck, over land included. What lies
+2 m or more under a viaduct is seen from under it and keeps its own layer, and
+a wall on the ground that passes under a deck stays in the deck's thickness
+(`barriers._under_decks`): the walls of the Maasdeltatunnel's ramp stood half
+a metre high across the road on the viaduct over them.
 
 **A deck over land is a plane for each thing on it** (`src/raised.py`). A
 canal bridge is one deck at one height; Utrecht Centraal is not. Its decks
@@ -2592,6 +2615,10 @@ flown and is not there at all. So the height is not read off the survey.
   Behind the platform the forecourt is at platform height already and is not
   touched. It is the roads' `lower_under`, as little as that takes, and the
   terrain and the layered ground are saved again after it.
+- **A track through a yard has a bed of its own.** The ground is cut along the
+  ballast's edges and is gravel between them (`track_profile.split_on_beds`),
+  laid at the bed's height a whole grid square past them. The harbour track on
+  the Maas lay under 360 m2 of yard before; now none of it does.
 
 A platform with no train track at grade along it is left out and counted: one
 beside a tram or metro track is built to another height, and one on a viaduct

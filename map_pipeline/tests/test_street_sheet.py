@@ -151,6 +151,51 @@ class SheetTests(unittest.TestCase):
         self.assertAlmostEqual(float(sheet.top(60.0, 20.0)), 3.0, delta=0.01)
 
 
+class WorksTests(unittest.TestCase):
+    """The roads to the Maasdeltatunnel were flown while they were being built:
+    the survey has a trench where the BGT has the road."""
+
+    @staticmethod
+    def _trench(x, y):
+        """5 m deep, 6 m wide at its floor and its walls 4 m, at x 60."""
+        return 3.0 - 5.0 * np.clip((7.0 - np.abs(np.asarray(x, dtype=float) - 60.0)) / 4.0, 0.0, 1.0) + 0.0 * np.asarray(y)
+
+    def test_a_road_runs_on_over_a_trench_dug_across_it(self):
+        sheet = _lay([_street(road=True)], self._trench)
+        x = np.arange(2.0, 118.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 14.0)), 3.0, atol=0.15)
+        self.assertGreater(sheet.stats["m2_read_as_a_trench_or_a_heap"], 60.0)
+
+    def test_a_road_up_a_bank_is_one_slope_and_keeps_both_its_ends(self):
+        def survey(x, y):
+            return 3.0 + 3.0 * np.clip((np.asarray(x, dtype=float) - 58.0) / 4.0, 0.0, 1.0)
+
+        sheet = _lay([_street(road=True)], survey)
+        x = np.arange(2.0, 118.0, 0.5)
+        z = sheet.top(x, np.full(len(x), 14.0))
+        np.testing.assert_allclose(z[[0, -1]], [3.0, 6.0], atol=0.05)
+        self.assertLess(np.abs(np.diff(z)).max() / 0.5, 0.45)
+
+    def test_a_garage_ramp_steeper_than_most_streets_is_left_as_it_is(self):
+        def survey(x, y):
+            return 3.0 - 0.18 * np.clip(np.asarray(x, dtype=float) - 50.0, 0.0, 15.0)
+
+        sheet = _lay([_street(road=True)], survey)
+        self.assertEqual(sheet.stats["m2_read_as_a_trench_or_a_heap"], 0.0)
+        self.assertAlmostEqual(float(sheet.top(80.0, 14.0)), 0.3, delta=0.05)
+
+    def test_the_grass_between_two_lanes_is_filled_and_the_ground_further_off_is_not(self):
+        sheet = _lay([_street(road=True), _street(y0=24.0, y1=30.0, road=True)], self._trench)
+        axis_x, axis_y = np.arange(0.0, 121.0, 2.0), np.arange(0.0, 41.0, 2.0)
+        gx, gy = np.meshgrid(axis_x, axis_y)
+        terrain = types.SimpleNamespace(xs=axis_x, ys=axis_y, heights=self._trench(gx, gy), measured=None)
+        stats = lay_grid(terrain, sheet, survey_at=self._trench)
+        self.assertGreater(stats["grid_nodes_in_a_trench_or_a_heap"], 0)
+        at = terrain.heights[:, 30]  # x 60, over the trench
+        np.testing.assert_allclose(at[9:13], 3.0, atol=0.15)  # y 18 to 24, between the two
+        self.assertAlmostEqual(float(at[20]), -2.0, delta=0.1)  # y 40, 10 m past them
+
+
 class DeckTests(unittest.TestCase):
     """A canal, x 50 to 70, with a bridge over it."""
 

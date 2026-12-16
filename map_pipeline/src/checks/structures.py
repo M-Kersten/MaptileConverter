@@ -149,7 +149,7 @@ def check_structures(report: CheckReport, structures, terrain) -> None:
         layers = getattr(terrain, "layers", None)
         if layers is not None:
             # The reason this exists: the ends of the viaduct over the
-            # Maastunnel's ramp are 3 m deep, and the ground under them came
+            # Maasdeltatunnel's ramp are 3 m deep, and the ground under them came
             # up through the road.
             through, whole = ground_through_decks(structures.tris[decks], layers)
             report.add(

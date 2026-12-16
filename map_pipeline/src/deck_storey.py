@@ -44,6 +44,9 @@ EDGE_NEAR_M = 0.3
 # walkway on a deck at all takes the kerb to the wrong one (0.75 m up in
 # Utrecht): it goes at a hundredth.
 UNDER_SHARE = {"walkway": 0.01, "other": 0.25}
+# What lies this far under a viaduct is seen from under it, the road's verge
+# as well as the road, and keeps its layer.
+SEEN_UNDER_M = 2.0
 
 
 @dataclass
@@ -109,10 +112,10 @@ def _regions(shape, wanted, tree) -> tuple[list, object]:
     regions, taken = [], None
     for index in sorted(int(i) for i in tree.query(shape, predicate="intersects")):
         polygon, layer, material = wanted[index]
-        piece = shapely.intersection(polygon, shape, grid_size=GRID_M)
-        if taken is not None:
-            piece = shapely.difference(piece, taken, grid_size=GRID_M)
-        parts = _polygons(piece, 0.01)
+        # An area that meets the deck along a side as well leaves a line of it.
+        parts = _polygons(shapely.intersection(polygon, shape, grid_size=GRID_M), 0.01)
+        if parts and taken is not None:
+            parts = _polygons(shapely.difference(_union(parts), taken, grid_size=GRID_M), 0.01)
         if not parts:
             continue
         piece = _union(parts)
@@ -260,13 +263,14 @@ def _split_edges(layers, cuts: dict) -> dict:
     return made
 
 
-def _seat(layers, shapes, tops, through=None) -> tuple[int, int]:
+def _seat(layers, shapes, tops, through=None, viaducts=None) -> tuple[int, int]:
     """The ground's road, walkway and grass faces under a deck made terrain,
     out of the layers' objects: a footpath on a wharf under the bridge would
     lie under the one on it, and the kerbs are built on the walkways laid
     flat. Not a way `through` under it (the plan's ``underpass``, shapely):
     made terrain, the cycle path through the Van Sijpesteijntunnel wore the
-    aerial photo. And every vertex under a deck, at the street's height at an
+    aerial photo. Nor what lies `SEEN_UNDER_M` under one of the `viaducts`
+    (shapely), which have no walkway on them. And every vertex under a deck, at the street's height at an
     abutment, put `UNDER_GAP_M` under its top; those on the deck's edge, which
     the ground beside it has as well, in a copy (`_let_down`). Returns how many
     of each."""
@@ -292,6 +296,17 @@ def _seat(layers, shapes, tops, through=None) -> tuple[int, int]:
         under[layered[share >= limit]] = True
     if through is not None and not through.is_empty:
         under &= ~shapely.contains_xy(through, sheet.centre[:, 0], sheet.centre[:, 1])
+    if viaducts is not None and not viaducts.is_empty:
+        rows = np.flatnonzero(under)
+        middles = shapely.points(sheet.centre[rows])
+        rows = rows[shapely.dwithin(middles, viaducts, 5.0)]
+        # A face that only reaches in under it has its middle outside: the
+        # deck's height over it is that of the edge nearest by.
+        x, y = shapely.get_coordinates(
+            shapely.shortest_line(viaducts, shapely.points(sheet.centre[rows])))[0::2].T
+        high = np.array([sheet.z[sheet.loops[sheet.starts[f]: sheet.starts[f] + sheet.sizes[f]]].max() for f in rows])
+        with np.errstate(invalid="ignore"):
+            under[rows[np.asarray(tops(x, y), dtype=np.float64) - high > SEEN_UNDER_M]] = False
     made = under & (kind != TERRAIN)
     mesh.face_kind = np.where(made, TERRAIN, kind).astype(kind.dtype)
     layers.face_material = np.where(made, -1, layers.face_material)
@@ -317,7 +332,7 @@ def _let_down(layers, under, covered, tops) -> int:
 
     A deck narrower than two of the ground's squares has no vertex of the
     ground under it alone: all are on its edge, at the height of the street or
-    the grass beside it. The ends of the viaduct over the Maastunnel's ramp
+    the grass beside it. The ends of the viaduct over the Maasdeltatunnel's ramp
     are 3 m deep, and the ground came up through the road on them. Such
     vertices are put on the deck's edge and get a copy for the faces under it,
     `UNDER_GAP_M` under its top and `UNDER_EDGE_M` further in; a face between
@@ -437,6 +452,61 @@ def _let_down(layers, under, covered, tops) -> int:
     return len(which)
 
 
+def _flat_at_sharp_corners(layers, rounds: int = 12) -> int:
+    """The walkway on the decks without its kerb where its outline, the
+    ground's and the decks' together, has a needle or a slit: those faces
+    become road in their own paving. Returns how many.
+
+    `layered._blunt_walkway_tips` gives such a corner to what lies beside it,
+    and here nothing may: a needle along the deck's edge has only the canal,
+    and a slit between a deck's walkway and the street's only air. Where the
+    two ran 2 cm apart past the end of a bridge in the old town of Utrecht,
+    the mitre of the kerb ran 58 m up the slit.
+    """
+    from .layered import HAIRPIN_DEG, ROAD, WALKWAY
+
+    mesh, storey = layers.mesh, layers.storey
+    xy = np.asarray(mesh.vertices, dtype=np.float64)[:, :2]
+    own = np.asarray(storey.faces, dtype=np.int64)
+    own = np.where(own >= 0, own, len(xy) - 1 - own)
+    xy = np.vstack([xy, np.asarray(storey.vertices, dtype=np.float64)[:, :2]])
+    sizes = np.asarray(mesh.face_sizes, dtype=np.int64)
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    loops = np.asarray(mesh.face_loops, dtype=np.int64)
+    ahead = np.arange(len(loops)) + 1
+    ahead[starts + sizes - 1] = starts
+    street = np.repeat(np.asarray(mesh.face_kind) == WALKWAY, sizes)
+    ground = np.column_stack([loops, loops[ahead]])[street]
+    layer, count = np.asarray(storey.layer).copy(), len(xy)
+    changed = 0
+    for _ in range(rounds):
+        faces = own[layer == WALKWAY]
+        edges = np.concatenate([ground, *(np.roll(faces, k, axis=1)[:, :2] for k in range(3))])
+        # The outline: the edges no face comes back along, walkway on the left.
+        a, b = edges.T
+        a, b = (side[~np.isin(a * count + b, b * count + a)] for side in (a, b))
+        way = np.degrees(np.arctan2(*(xy[b] - xy[a]).T[::-1])) % 360.0
+        leaves, comes = {}, {}
+        for p, q, angle in zip(a.tolist(), b.tolist(), way.tolist()):
+            leaves.setdefault(p, []).append(angle)
+            comes.setdefault(q, []).append((angle + 180.0) % 360.0)
+        # Round a corner, anticlockwise: walkway from an edge that leaves it to
+        # the next that comes to it, and none from there to the next that leaves.
+        sharp = np.zeros(count, dtype=bool)
+        for p in np.unique(faces).tolist():
+            off, on = np.array(leaves.get(p, ())), np.array(comes.get(p, ()))
+            if len(off) and len(on):
+                wedge = (on[None, :] - off[:, None]) % 360.0
+                sharp[p] = min(wedge.min(axis=1).min(), (-wedge % 360.0).min(axis=0).min()) < HAIRPIN_DEG
+        hit = (layer == WALKWAY) & sharp[own].any(axis=1)
+        if not hit.any():
+            break
+        layer[hit] = ROAD
+        changed += int(hit.sum())
+    storey.layer = layer
+    return changed
+
+
 # ---------------------------------------------------------------------------
 # All of it
 # ---------------------------------------------------------------------------
@@ -453,13 +523,13 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
     import shapely
 
     from .decks import Sheet, _largest, footprint
-    from .layered import _blunt_walkway_tips, _layer_outlines
+    from .layered import WALKWAY, _blunt_walkway_tips, _layer_outlines
     from .structures import STRIP_M, _rings_polygon, _span_axis
 
     wanted = _areas_on_decks(areas, beds)
     tree = shapely.STRtree(np.array([w[0] for w in wanted], dtype=object)) if wanted else None
     sheet = Sheet(layers)
-    pieces, shapes, every_end, all_ends, tops = [], [], [], [], []
+    pieces, shapes, every_end, all_ends, tops, viaducts = [], [], [], [], [], []
     stats = {"storey_decks": 0, "storey_m2": 0.0, "storey_deck_m2": 0.0}
     for part in plan.parts:
         key = id(part)
@@ -481,6 +551,9 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
             continue
         stats["storey_decks"] += 1
         shapes.append(shape)
+        dry = plan.wet is None or not plan.wet.intersects(deck)
+        if dry and part.level >= 1 and all(layer != WALKWAY for layer, _, _ in regions):
+            viaducts.append(shape)
         span, _ = _span_axis(deck, plan.wet)
         s = np.asarray(deck.exterior.coords)[:, :2] @ span
         cuts = np.arange(float(s.min()), float(s.max()), STRIP_M)
@@ -570,7 +643,10 @@ def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
     def roof(x, y):
         return plan.at(x, y, reach=2.0 * UNDER_EDGE_M)
 
-    stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(layers, shapes, roof, through)
+    stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(
+        layers, shapes, roof, through, _union(viaducts) if viaducts else None,
+    )
+    stats["storey_faces_without_kerb"] = _flat_at_sharp_corners(layers)
     mesh = layers.mesh
     mesh.edges, mesh.edge_on, mesh.vertex_on = _layer_outlines(
         np.asarray(mesh.face_loops, dtype=np.int64), np.asarray(mesh.face_sizes, dtype=np.int64),

@@ -94,6 +94,15 @@ PART_STEP_GRADE = 0.15
 # A patch of a street at another level than the rest is something standing on
 # it when it is smaller than this: a lorry is 2.5 by 12 m.
 PATCH_M2 = 35.0
+# A road is drawn as one part because one can drive along it: inside it the
+# survey's cliffs are another year's, the trench or the heap of the works it
+# was built in. What it reads in a small patch beyond one is left out, and the
+# road runs on over it; not where that would leave out this much of the part.
+ROAD_LOST_SHARE = 0.5
+# ... and the ground this near it, where the survey has it this far off the
+# road: the verge and the grass between two lanes had the trench still.
+WORKS_REACH_M = 8.0
+WORKS_OFF_M = 0.5
 MEET_M = 0.4
 # ... and this where the two parts are apart along most of what was read.
 MEET_APART_M = 0.12
@@ -139,6 +148,8 @@ class Surface:
     # The kerb the survey read along a walkway: its readings are taken down by
     # it, for the kerb is drawn on the sheet afterwards.
     kerb_m: float = 0.0
+    # Driven or cycled along from end to end: there is no cliff inside it.
+    road: bool = False
 
 
 @dataclass
@@ -180,6 +191,23 @@ def _group_median(values: np.ndarray, group: np.ndarray, n: int, share: float = 
     count = np.diff(np.r_[first, len(g)])
     out[g[first]] = v[first + np.floor((count - 1) * share / 100.0 + 0.5).astype(np.int64)]
     return out
+
+
+def _pits(patch, area, low, high, small):
+    """Which patches are a pit: those with ground over them along every step
+    round them, and then those that only looked down on such a one. `low` and
+    `high` are the two nodes of each step, and only a `small` patch goes."""
+    n = len(patch)
+    low, high = patch[low], patch[high]
+    gone = np.zeros(n, dtype=bool)
+    while True:
+        here = ~gone[low] & ~gone[high]
+        under = np.bincount(low[here], minlength=n) > 0
+        over = np.bincount(high[here], minlength=n) > 0
+        new = small & under & ~over & ~gone
+        if not new.any():
+            return gone
+        gone |= new
 
 
 class _Net:
@@ -313,6 +341,7 @@ class StreetSheet:
     part: np.ndarray  # (n,) index into `surfaces`
     surfaces: list
     read: np.ndarray  # (n,) whether the survey read anything on it
+    works: np.ndarray | None = None  # (n,) whether what it read was left out as a trench or a heap
     apart: list = field(default_factory=list)  # pairs of `surfaces` on the ground not linked somewhere
     _first: np.ndarray = None
     _other: np.ndarray = None
@@ -642,11 +671,38 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
     stands = seen & (level_of == 0) & (over[patch] > 0.5 * edge[patch])
     stands &= np.bincount(patch, area, total)[patch] < PATCH_M2
     stands &= np.bincount(patch, np.bincount(owner, firm, total), total)[patch] == 0
-    seen &= ~stands
-    keep = ~stands[owner]
+    # A trench across a road, or the bank of one: the same, and deeper.
+    road = np.array([s.road for s in surfaces])[part] & (level_of == 0)
+    with np.errstate(invalid="ignore"):
+        slack = np.abs(middle[a] - middle[b]) <= PART_STEP_M + PART_STEP_GRADE * net.gap
+    flat = level & (slack | ~road[a])
+    flat &= ~stands[a] & ~stands[b]
+    patch = _components(total, a[flat], b[flat])
+    of_patch = np.bincount(patch, area * (seen & ~stands), total)
+    most = np.zeros(len(surfaces))
+    np.maximum.at(most, part, of_patch[patch])
+    small = (of_patch < PATCH_M2) & (np.bincount(patch, np.bincount(owner, firm, total), total) == 0)
+    small[patch] &= of_patch[patch] < most[part]
+    step = same & both & ~flat & ~stands[a] & ~stands[b] & (level_of[a] == 0) & (patch[a] != patch[b])
+    down = middle[a] < middle[b]
+    pit = _pits(patch, area, np.where(down, a, b)[step], np.where(down, b, a)[step], small)[patch]
+    broken = np.zeros(total, dtype=bool)
+    broken[patch[a[step]]] = broken[patch[b[step]]] = True
+    broken = broken[patch] & small[patch] & road
+    lost = np.bincount(part, area * broken, len(surfaces)) / np.maximum(
+        np.bincount(part, area * (seen & ~stands), len(surfaces)), 1e-9)
+    broken &= lost[part] < ROAD_LOST_SHARE
+    works = seen & ~stands & (pit | broken)
+    # A square on its rim is half road and half the way down.
+    rim = np.zeros(total, dtype=bool)
+    beside = same & (works[a] | works[b])
+    rim[a[beside]] = rim[b[beside]] = True
+    works |= rim & seen & ~stands & (np.bincount(owner, firm, total) == 0)
+    seen &= ~stands & ~works
+    keep = ~(stands | works)[owner]
     off, heights, owner, weight, firm = off[keep], heights[keep], owner[keep], weight[keep], firm[keep]
     both = seen[a] & seen[b]
-    on = np.where(both, near, same) & ~at_end
+    on = np.where(both, near | (same & road[a]), same) & ~at_end
 
     # The first say: each reading against its own node's middle.
     agree = np.where(firm, 1.0, 1.0 / (1.0 + ((heights - middle[owner]) / (2.0 * ROBUST_M)) ** 2))
@@ -707,7 +763,7 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
             under |= np.isin(on_ground, held)
             held = on_ground[under]
             above_tunnel = (held, np.zeros((len(held), 2)), low[under], WEIGHT_GROUND * 3.0 * area[held])
-    sheet.shape, sheet.read = shape, read
+    sheet.shape, sheet.read, sheet.works = shape, read, works
     drop = ~on & ~at_end & (part[a] != part[b]) & (level_of[a] == 0)
     sheet.apart = np.unique(np.sort(np.column_stack([part[a], part[b]])[drop], axis=1), axis=0).tolist()
     one, two = np.concatenate([a[on], b[on]]), np.concatenate([b[on], a[on]])
@@ -725,6 +781,7 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
         "nodes": int(total),
         "nodes_read": int(seen.sum()),
         "nodes_under_something_standing": int(stands.sum()),
+        "m2_read_as_a_trench_or_a_heap": round(float(area[works].sum()), 1),
         "nodes_on_a_bank": int(bank.sum()),
         "m2_read": round(float(area[ground & seen].sum()), 1),
         "m2_strayed": round(float(area[strays].sum()), 1),
@@ -759,7 +816,8 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
 
     The grid's holes had been filled from all round: between a bridge and the
     corner of the quay from the canal's bed as well, 2 m down. Filled from the
-    streets and the ground the survey saw, never from the water (`wet`). Not
+    streets and the ground the survey saw, never from the water (`wet`); and
+    so is a trench beside a road that runs on over it (`_beside_works`). Not
     the nodes `laid` on the tracks' beds, and not those in `keep` (under the
     decks, over the tunnels), which steps before this one set.
     """
@@ -773,7 +831,9 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
     held = np.zeros(new.shape, dtype=bool) if laid is None else np.asarray(laid, dtype=bool)
     street = (sheet.node_at(gx, gy, reach=0.0) >= 0).reshape(new.shape) & ~held
     new[street] = sheet.top(gx[street], gy[street], reach=0.0)
-    unseen = ~np.isfinite(np.asarray(survey_at(gx.ravel(), gy.ravel()), dtype=np.float64)).reshape(new.shape)
+    survey = np.asarray(survey_at(gx.ravel(), gy.ravel()), dtype=np.float64)
+    works = _beside_works(sheet, gx.ravel(), gy.ravel(), survey).reshape(new.shape)
+    unseen = works | ~np.isfinite(survey).reshape(new.shape)
     todo = unseen & ~street & ~held
     if keep is not None and not keep.is_empty:
         todo &= ~shapely.contains_xy(keep, gx, gy)
@@ -791,9 +851,28 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
     return {
         "grid_nodes_on_streets": int(street.sum()),
         "grid_nodes_filled_between": int(todo.sum()),
+        "grid_nodes_in_a_trench_or_a_heap": int((todo & works).sum()),
         "grid_moved_on_streets_p95_m": round(float(np.percentile(moved[street], 95)), 3) if street.any() else 0.0,
         "grid_moved_between_p95_m": round(float(np.percentile(moved[todo], 95)), 3) if todo.any() else 0.0,
     }
+
+
+def _beside_works(sheet: StreetSheet, x, y, z) -> np.ndarray:
+    """Which points off the streets, at the survey's heights `z`, are the same
+    trench or heap the sheet runs on over (`StreetSheet.works`)."""
+    out = np.zeros(len(x), dtype=bool)
+    if sheet.works is None or not sheet.works.any():
+        return out
+    at, height = sheet.xy[sheet.works], sheet.shape[sheet.works, 0]
+    low, high = at.min(axis=0) - WORKS_REACH_M, at.max(axis=0) + WORKS_REACH_M
+    rows = np.flatnonzero((x >= low[0]) & (x <= high[0]) & (y >= low[1]) & (y <= high[1]) & np.isfinite(z))
+    for start in range(0, len(rows), 4000):
+        mine = rows[start:start + 4000]
+        away = np.hypot(x[mine, None] - at[None, :, 0], y[mine, None] - at[None, :, 1])
+        near = np.argmin(away, axis=1)
+        out[mine] = (away[np.arange(len(mine)), near] <= WORKS_REACH_M) & (
+            np.abs(z[mine] - height[near]) > WORKS_OFF_M)
+    return out
 
 
 def _survey_round(survey_at, xy, inside=None) -> np.ndarray:

@@ -22,7 +22,7 @@ drawn to fit the mouths and the ground over it; see `tunnels`.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -788,6 +788,16 @@ class DeckPlan:
             if self._whole else None
         )
 
+    def outline(self):
+        """Every deck that is built, as one shape."""
+        import shapely
+
+        shapes = [polygon for polygon, _ in self._whole]
+        land = self.raised.outline() if self.raised is not None else None
+        if land is not None:
+            shapes.append(land)
+        return shapely.union_all(np.array(shapes, dtype=object)) if shapes else shapely.Polygon()
+
     def whole_top(self, x, y, reach: float = 0.0):
         """The top of the decks built whole, without the lift; NaN off them."""
         import shapely
@@ -930,7 +940,8 @@ def plan_decks(
     `street_sheet.StreetSheet` laid on these `parts`): the street runs onto it,
     over it and off it. One the sheet is not on is one level, read off the
     surface model at a low percentile (`deck_height`), with a hump down to
-    the streets at its ends (`decks.deck_profile`). A deck over land is planned in pieces, a
+    the streets at its ends (`decks.deck_profile`). A viaduct a street runs
+    over is on the sheet as well; any other deck over land is planned in pieces, a
     plane for each road, path and square the BGT draws on it (`raised`), and
     its flights of steps are cut into treads.
 
@@ -998,7 +1009,8 @@ def plan_decks(
         outline = outlines[id(part)]
         if outline.is_empty or not len(_triangulate(part.rings)):
             continue
-        if planes and part.level >= 1 and not over_water(outline):
+        on_the_streets = streets is not None and streets.has(id(part))
+        if planes and part.level >= 1 and not over_water(outline) and not on_the_streets:
             land.append(part)
             continue
         if len(roofs) and roofs.share_of(outline) >= ROOFED_SHARE:
@@ -1101,10 +1113,86 @@ def plan_decks(
     return plan
 
 
-def street_decks(parts, *, water=None, tracks=None) -> list:
+def decks_on_the_ground(parts, areas, *, water=None, ground_at=None, surface_at=None, tracks=None):
+    """The bridge parts and the ground's areas (`layered.GroundArea`), with
+    the decks that are ground made ground: ``(parts, areas, how many)``.
+
+    At either end of a viaduct the BGT has a strip of bridge at ground level,
+    the slab behind the abutment, and the road on the viaduct runs on over it
+    at level 1. Built as a deck it lay 5 cm over the road it is, a seam on
+    every side, the verge coming up through its edge. One with no water under
+    it that the bare-earth model (`ground_at`) reads as high as the surface
+    model (`surface_at`) is carried by the ground: it is left out, what the
+    BGT draws on it from above comes down to the ground there, and the rest
+    of it is paved like a verge.
+    """
+    import shapely
+
+    from .layered import MOTORWAY, ROAD, WALKWAY, GroundArea, area_shape
+
+    if ground_at is None or surface_at is None:
+        return list(parts), list(areas), 0
+    wet, _ = _wet(water)
+    kept, slabs = [], []
+    for part in parts:
+        outline = _rings_polygon(part.rings)
+        if (part.kind != KIND_DECK or part.level > 0 or outline.is_empty
+                or (wet is not None and outline.intersection(wet).area > 1.0)
+                or len(_carried(outline, tracks))):
+            kept.append(part)
+            continue
+        points = _inside_points(part.rings)
+        low, high = (np.asarray(at(points[:, 0], points[:, 1]), dtype=np.float64) if len(points)
+                     else np.zeros(0) for at in (ground_at, surface_at))
+        with np.errstate(invalid="ignore"):
+            same = np.abs(high - low) <= GROUND_IS_DECK_M
+        if len(points) and same.mean() >= GROUND_IS_DECK_SHARE:
+            slabs.append(outline)
+        else:
+            kept.append(part)
+    if not slabs:
+        return kept, list(areas), 0
+    slab = shapely.union_all(np.array(slabs, dtype=object))
+    # Not what a deck over it covers: that keeps the road it has.
+    over = [_rings_polygon(p.rings) for p in kept if p.kind == KIND_DECK and p.level > 0]
+    if over:
+        slab = slab.difference(shapely.union_all(np.array(over, dtype=object)))
+
+    def pieces(area, shape, level):
+        for p in shapely.get_parts(shape):
+            if p.geom_type == "Polygon" and p.area > 0.05:
+                yield replace(area, level=level, rings=[np.asarray(p.exterior.coords)]
+                              + [np.asarray(hole.coords) for hole in p.interiors])
+
+    out, down, taken = [], [], []
+    for area in areas:
+        shape = area_shape(area)
+        if shape.is_empty or not shape.intersects(slab):
+            out.append(area)
+        elif area.level <= 0:
+            out.append(area)
+            taken.append(shape)
+        elif area.layer in (ROAD, MOTORWAY, WALKWAY):
+            out.extend(pieces(area, shape.difference(slab), area.level))
+            down.append((area, shape.intersection(slab)))
+        else:
+            out.append(area)
+    for area, shape in down:
+        if taken:
+            shape = shape.difference(shapely.union_all(np.array(taken, dtype=object)))
+        out.extend(pieces(area, shape, 0))
+        taken.append(shape)
+    bare = slab.difference(shapely.union_all(np.array(taken, dtype=object))) if taken else slab
+    out.extend(pieces(GroundArea([], ROAD, "Verharding", 0, "berm"), bare, 0))
+    return kept, out, len(slabs)
+
+
+def street_decks(parts, *, water=None, tracks=None, viaduct=None) -> list:
     """The decks the streets' sheet runs over (`street_sheet`): those over
-    water or at ground level that carry no track, as ``(part, outline)``. The
-    decks over land are planes of their own (`raised`)."""
+    water or at ground level that carry no track, as ``(part, outline)``, and
+    of those over land the ones `viaduct(outline)` says a street runs over
+    from end to end. The other decks over land, the squares and halls of a
+    station, are planes of their own (`raised`)."""
     wet, _ = _wet(water)
     out = []
     for part in parts:
@@ -1114,7 +1202,8 @@ def street_decks(parts, *, water=None, tracks=None) -> list:
         if outline.is_empty or outline.area < 1.0 or len(_carried(outline, tracks)):
             continue
         if part.level >= 1 and (wet is None or outline.intersection(wet).area <= 1.0):
-            continue
+            if viaduct is None or not viaduct(outline):
+                continue
         out.append((part, outline))
     return out
 
@@ -1605,6 +1694,11 @@ def _carried(outline, tracks) -> np.ndarray:
 
 # Track this long on a deck makes it a railway deck (a bed point a metre).
 ON_DECK_TRACK_M = 2
+
+# A deck at ground level the bare-earth model reads this near the surface
+# model, over this share of it, is ground (`decks_on_the_ground`).
+GROUND_IS_DECK_M = 0.2
+GROUND_IS_DECK_SHARE = 0.7
 
 # Brick over the top of an arch, at its thinnest.
 MIN_CROWN_M = 0.35
@@ -2113,6 +2207,7 @@ __all__ = [
     "write_bridge_list",
     "deck_corner_heights",
     "deck_outlines",
+    "decks_on_the_ground",
     "KIND_NAMES",
     "KIND_PIER",
     "KIND_RAILING",

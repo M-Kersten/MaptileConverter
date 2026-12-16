@@ -338,14 +338,28 @@ def split_on_beds(areas, footprint, step_m: float = 1.0) -> list:
     corners: wherever those stood on the platform or the bus lane beside the
     track, the ground came up through the ballast, 15% of Utrecht Centraal's.
     Cut there, the ground has an outline along each edge of the bed, laid on
-    the bed with the grid under it (`lay_rail_beds`). Pieces thinner than
-    `step_m` stay with the area.
+    the bed with the grid under it (`lay_rail_beds`). A piece thinner than
+    `step_m` goes with the one beside it: a corner of bed with the ground, a
+    strip between two beds with them. One such piece used to keep the whole
+    area whole, and the yard on the Maas came up over the harbour's track.
+
+    A bed through grass or a yard is the railway's gravel from then on. The
+    ground joins areas of one layer and material before it is laid out
+    (`layered.build_layered_ground`), and a bed still called yard was joined
+    to the yard again, the cut along it gone.
     """
     import shapely
     from dataclasses import replace
 
+    from .layered import GRASS, ROAD, TERRAIN
+
     if footprint is None or footprint.is_empty:
         return list(areas)
+
+    def pieces(shape):
+        return [(p, p.buffer(-0.5 * step_m).is_empty) for p in shapely.get_parts(shape)
+                if p.geom_type == "Polygon" and p.area > 1e-4]
+
     out = []
     for area in areas:
         if area.level != 0:
@@ -356,14 +370,18 @@ def split_on_beds(areas, footprint, step_m: float = 1.0) -> list:
         if not polygon.intersects(footprint):
             out.append(area)
             continue
-        pieces = [p for cut in (polygon.intersection(footprint), polygon.difference(footprint))
-                  for p in shapely.get_parts(cut) if p.geom_type == "Polygon"]
-        if any(p.buffer(-0.5 * step_m).is_empty for p in pieces):
+        bed = [p for p, thin in pieces(polygon.intersection(footprint)) if not thin]
+        if not bed:
             out.append(area)
             continue
-        for piece in pieces:
+        bed = shapely.union_all(np.array(bed, dtype=object))
+        strips = [p for p, thin in pieces(polygon.difference(bed)) if thin and shapely.dwithin(p, bed, 1e-6)]
+        if strips:
+            bed = shapely.union_all(np.array([bed, *strips], dtype=object))
+        own = replace(area, layer=ROAD, material="Grind", functie="spoorbaan") if area.layer in (TERRAIN, GRASS) else area
+        for piece, kept in [(p, own) for p, _ in pieces(bed)] + [(p, area) for p, _ in pieces(polygon.difference(bed))]:
             # Closed rings, as the BGT's are (`surfaces`).
-            out.append(replace(area, rings=[np.asarray(piece.exterior.coords)]
+            out.append(replace(kept, rings=[np.asarray(piece.exterior.coords)]
                                + [np.asarray(hole.coords) for hole in piece.interiors]))
     return out
 

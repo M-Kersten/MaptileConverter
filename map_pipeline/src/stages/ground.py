@@ -25,7 +25,7 @@ from ..rails import KIND_NAMES as RAIL_KIND_NAMES
 from ..structures import KIND_NAMES as STRUCTURE_KIND_NAMES
 from ..track_profile import split_on_beds
 from ..street_sheet import lay_grid
-from ..structures import bridge_parts, deck_outlines, fill_under_decks
+from ..structures import bridge_parts, deck_outlines, decks_on_the_ground, fill_under_decks
 from ..surfaces import build_surfaces, write_land_cover
 from ..tunnel_ground import dig_approaches, lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
@@ -167,14 +167,20 @@ def terrain_and_layers(run) -> None:
             )
     survey = raster_sampler(dtm_tif) if dtm_tif.is_file() else None
     profiles = run.layout.track_profiles
+    # The decks, first: one the ground carries is ground like the rest of it.
+    if want_structures and config.structures.get("bridges", True):
+        run.works.bridge_parts, surfaces.areas, slabs = decks_on_the_ground(
+            bridge_parts(run.layout.bgt), surfaces.areas, water=surfaces.water, ground_at=survey,
+            surface_at=raster_sampler(level_dsm) if level_dsm else None, tracks=profiles,
+        )
+        if slabs:
+            LOG.info("bridges: %d decks at ground level left to the ground that carries them", slabs)
     # Cut along the tracks' beds, so the ground under them lies on them.
     areas = split_on_beds(surfaces.areas, profiles.footprint()) if profiles is not None else surfaces.areas
     kerbed = survey is not None and settings.get("kerbs", True) and settings.get("flush_walkways", True)
     kerbs = flush_walkways(areas, survey) if kerbed else None
     # The streets' heights, with the decks they run over, before the ground:
     # the grid, the ground, the bridges and the quays are all laid to them.
-    if want_structures and config.structures.get("bridges", True):
-        run.works.bridge_parts = bridge_parts(run.layout.bgt)
     streets, street_stats = None, {}
     if survey is not None:
         streets, keep, wet = street_heights(

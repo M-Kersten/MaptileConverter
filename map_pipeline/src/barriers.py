@@ -455,6 +455,17 @@ CANOPY_MIN_M2 = 4.0
 # the concourse they were a ceiling a tall man could touch, thirteen metres
 # under the roof they are.
 HALL_AWNING_M2 = 40.0
+# A wall on the ground with no more than this share of it under a deck runs on
+# under it, its top this far under the deck's: in the slab, seen from neither
+# side (`_under_decks`).
+# A fence with this share of it on a wharf's wall, or this near one, is the
+# railing on top of it (`_along_a_wall`), and stands on the highest ground this
+# far round each point (`_on_the_wall`).
+ON_WALL_SHARE = 0.5
+ON_WALL_NEAR_M = 0.3
+ON_WALL_READ_M = (0.6, 1.2)
+UNDER_DECK_SHARE = 0.5
+UNDER_DECK_M = 0.3
 
 
 def _off_buildings(rings, footprints_under):
@@ -1332,6 +1343,71 @@ def _carried_part(geometry: dict, deck_at, step_m: float = 0.5) -> dict | None:
     return None if part.is_empty else mapping(part)
 
 
+def _along_a_wall(geometry, band) -> bool:
+    """Whether a line of the BGT's runs along a wharf's wall: `ON_WALL_SHARE`
+    of it on the walls' footprints `band`, or `ON_WALL_NEAR_M` from them."""
+    import shapely
+
+    if band is None or str(geometry.get("type") or "") not in ("LineString", "MultiLineString"):
+        return False
+    line = shapely.geometry.shape(geometry)
+    if line.is_empty or not line.dwithin(band, ON_WALL_NEAR_M):
+        return False
+    return line.intersection(band.buffer(ON_WALL_NEAR_M)).length >= ON_WALL_SHARE * line.length
+
+
+def _on_the_wall(ground):
+    """What a fence along a wharf's wall stands on: the highest of `ground`
+    round each point, the street behind the wall.
+
+    The ground drops from the street to the wharf under the width of the wall,
+    0.3 m, and the line the BGT draws the fence along wavers from one side to
+    the other: along the Oudegracht the railings hung ragged halfway down the
+    wall, and beside a bridge the posts stood at 5 m, in the canal and at 5 m
+    again, a row of spikes.
+    """
+    angles = np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False)
+    round_it = [(0.0, 0.0)] + [(r * np.cos(a), r * np.sin(a)) for r in ON_WALL_READ_M for a in angles]
+
+    def top(x, y):
+        x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+        return np.fmax.reduce([np.asarray(ground(x + dx, y + dy), dtype=np.float64) for dx, dy in round_it])
+
+    return top
+
+
+def _under_decks(shape, top_on, style, deck_at, decks) -> list:
+    """A wall on the ground (a line or polygon) cut where it goes in under a
+    deck: ``[(piece, what its top stands over)]``, the pieces under one no
+    higher than the deck's underside.
+
+    The walls of the Maasdeltatunnel's ramp go on under the viaduct over it. The
+    survey has the deck there, not the wall, and drawn over the ground behind
+    it the wall crossed the road at both ends of the deck, half a metre high.
+    A wall with most of itself on a deck does not go under it: it is the
+    bridge's own, and stays as it is.
+    """
+    import shapely
+
+    if decks is None or deck_at is None or not shape.intersects(decks):
+        return [(shape, top_on)]
+    size = shapely.area if shape.geom_type != "LineString" else shapely.length
+    below = shape.intersection(decks)
+    if not 0.0 < size(below) <= UNDER_DECK_SHARE * size(shape):
+        return [(shape, top_on)]
+
+    def lower(x, y):
+        top = np.asarray(top_on(x, y), dtype=np.float64)
+        deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(top.shape)
+        return np.fmin(top, deck - UNDER_DECK_M - style.height_m)
+
+    wanted = "LineString" if shape.geom_type == "LineString" else "Polygon"
+    least = 0.1 if wanted == "LineString" else 0.02
+    return [(part, over) for cut, over in ((shape.difference(decks), top_on), (below, lower))
+            for part in shapely.get_parts(shapely.line_merge(cut) if wanted == "LineString" else cut)
+            if part.geom_type == wanted and size(part) >= least]
+
+
 def build_barriers(
     plan,
     work_dir: Path,
@@ -1349,6 +1425,7 @@ def build_barriers(
     blocked=None,
     trees=None,
     surfaces=None,
+    decks=None,
 ) -> BarrierSet:
     """Every barrier in the plan (`plan.Plan`) as draped geometry.
 
@@ -1378,6 +1455,9 @@ def build_barriers(
     on what lay below, the parapets of a deck under Hoog Catharijne ran
     across the canal at the water's level, and the station's upper floors'
     walls across the tracks of its yard.
+
+    `decks` is the outline of every deck (`structures.DeckPlan.outline`). A
+    wall on the ground that runs on under one stays under it (`_under_decks`).
 
     `collision` adds a second, fattened prism per thin run, for a simulation
     that needs a fence something cannot tunnel through. It costs another sweep
@@ -1472,6 +1552,10 @@ def build_barriers(
                          and _at_a_decks_end(geometry, deck_at, terrain.surface))
             if at_an_end:
                 counts["fences_at_a_decks_end"] = counts.get("fences_at_a_decks_end", 0) + 1
+            on_a_wall = (not raised and not at_an_end and plain is not None and plain.name == "fence"
+                         and _along_a_wall(geometry, blocked))
+            if on_a_wall:
+                counts["fences_on_a_wharf_wall"] = counts.get("fences_on_a_wharf_wall", 0) + 1
             if raised:
                 carried = _carried_part(geometry, deck_at)
                 if carried is not None and plain is not None and plain.lift_m > 0:
@@ -1485,6 +1569,8 @@ def build_barriers(
                     counts["raised_cut_to_their_deck"] = counts.get("raised_cut_to_their_deck", 0) + 1
                 geometry, geometry_type = carried, str(carried.get("type") or "")
             ground = on_deck if (raised or at_an_end) and deck_at is not None else terrain.surface
+            if on_a_wall:
+                ground = _on_the_wall(terrain.surface)
             base = None
             wall = plain is not None and plain.name == "wall"
             if not raised and wall and survey.is_wing(geometry):
@@ -1497,7 +1583,7 @@ def build_barriers(
             on_the_ground = wall and not raised
 
             if geometry_type in ("LineString", "MultiLineString"):
-                style = styled(LINE_STYLES, collection, plus_type, raised or at_an_end)
+                style = styled(LINE_STYLES, collection, plus_type, raised or at_an_end or on_a_wall)
                 if style is None:
                     continue
                 band = parapets if style.name == "railing" else None
@@ -1517,24 +1603,30 @@ def build_barriers(
                         drawn, top_on, foot_on = style, ground, base
                         if on_the_ground:
                             drawn, top_on, foot_on = survey.stand(shapely.LineString(piece), style)
-                        dense, _profile = _drape_points(
-                            piece, foot_on or top_on, step_m, drape_tolerance_m
-                        )
-                        verts, tris, uvs = _sweep_line(
-                            dense, top_on, drawn, base=foot_on
-                        )
-                        if len(tris):
-                            chunks.append(
-                                (verts, tris, uvs, drawn)
+                        made = 0
+                        for part, top_on in _under_decks(
+                            shapely.LineString(piece), top_on, drawn, deck_at, decks if on_the_ground else None,
+                        ):
+                            dense, _profile = _drape_points(
+                                shapely.get_coordinates(part), foot_on or top_on, step_m, drape_tolerance_m
                             )
-                            counts[drawn.name] = counts.get(drawn.name, 0) + 1
-                            fat = collider_for(drawn)
-                            if fat is not None:
-                                c_verts, c_tris, _ = _sweep_line(
-                                    dense, top_on, fat, base=foot_on
+                            verts, tris, uvs = _sweep_line(
+                                dense, top_on, drawn, base=foot_on
+                            )
+                            if len(tris):
+                                made += 1
+                                chunks.append(
+                                    (verts, tris, uvs, drawn)
                                 )
-                                if len(c_tris):
-                                    collision_chunks.append((c_verts, c_tris))
+                                fat = collider_for(drawn)
+                                if fat is not None:
+                                    c_verts, c_tris, _ = _sweep_line(
+                                        dense, top_on, fat, base=foot_on
+                                    )
+                                    if len(c_tris):
+                                        collision_chunks.append((c_verts, c_tris))
+                        if made:
+                            counts[drawn.name] = counts.get(drawn.name, 0) + 1
 
             elif geometry_type in ("Polygon", "MultiPolygon"):
                 drawn_as = styled(AREA_STYLES, collection, plus_type, raised)
@@ -1608,21 +1700,30 @@ def build_barriers(
                             if top is not None:
                                 key = f"{style.name}_measured"
                                 counts[key] = counts.get(key, 0) + 1
-                        verts, tris, uvs = _extrude_rings(
-                            rings, top_on, style, step_m,
-                            tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
-                        )
-                        if len(tris):
-                            chunks.append((verts, tris, uvs, style))
+                        made, parts = 0, [(rings, top_on)]
+                        if on_the_ground and decks is not None and shape.intersects(decks):
+                            parts = [
+                                ([np.asarray(r.coords) for r in (part.exterior, *part.interiors)], over)
+                                for part, over in _under_decks(shape, top_on, style, deck_at, decks)
+                            ]
+                        for cut, over in parts:
+                            verts, tris, uvs = _extrude_rings(
+                                cut, over, style, step_m,
+                                tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
+                            )
+                            if len(tris):
+                                made += 1
+                                chunks.append((verts, tris, uvs, style))
+                                fat = collider_for(style)
+                                if fat is not None:
+                                    c_verts, c_tris, _ = _extrude_rings(
+                                        cut, over, fat, step_m,
+                                        tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
+                                    )
+                                    if len(c_tris):
+                                        collision_chunks.append((c_verts, c_tris))
+                        if made:
                             counts[style.name] = counts.get(style.name, 0) + 1
-                            fat = collider_for(style)
-                            if fat is not None:
-                                c_verts, c_tris, _ = _extrude_rings(
-                                    rings, top_on, fat, step_m,
-                                    tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
-                                )
-                                if len(c_tris):
-                                    collision_chunks.append((c_verts, c_tris))
 
     flights = _public_flights(
         stair_outlines, osm, terrain.surface, survey_at, styled(AREA_STYLES, "gebouwinstallatie", "toegangstrap"),

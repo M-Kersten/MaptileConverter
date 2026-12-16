@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 from pathlib import Path
 
 from ..barriers import build_barriers
@@ -143,6 +144,7 @@ def walls_and_fences(run) -> None:
         # The harbour builds quay walls as the face of the quay.
         skip_styles=("quay_wall",) if len(harbour) else (),
         deck_at=deck_at,
+        decks=run.works.deck_plan.outline() if run.works.deck_plan is not None else None,
         # A canopy's roof, where the survey can see it and no
         # building's roof is.
         surface_at=surface_at,
@@ -337,7 +339,11 @@ def rail_beds(run):
     profiles = run.layout.plan_tracks()
     # The railway's own areas, and under every bed a grid square beyond
     # it, whatever the BGT calls the ground there: the track owns it.
-    laid_stats, laid = lay_rail_beds(terrain, profiles, rail_areas(surfaces.areas) + [profiles.footprint().buffer(1.0)])
+    # A whole square: the bed's edge is read from all four corners of the one
+    # it crosses, and one left on the bank beside it held the edge up.
+    square = math.hypot(terrain.xs[1] - terrain.xs[0], terrain.ys[1] - terrain.ys[0])
+    laid_stats, laid = lay_rail_beds(
+        terrain, profiles, rail_areas(surfaces.areas) + [profiles.footprint().buffer(max(square, 1.0))])
     profiles.counts.update({f"ground_{key}": value for key, value in laid_stats.items()})
     LOG.info(
         "ground on the tracks' beds: %d grid nodes laid, %d raised (at most %.2f m), "

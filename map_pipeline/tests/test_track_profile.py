@@ -201,6 +201,28 @@ class TestTrackProfiles(unittest.TestCase):
         # A sliver thinner than a grid square leaves the area whole.
         self.assertEqual(len(split_on_beds([yard], shapely.box(-5, 19.6, 45, 30))), 1)
 
+    def test_a_thin_corner_of_bed_does_not_keep_the_whole_yard_whole(self):
+        """The yard on the Maas: a track through it, and the corner of another
+        one's bed cut by its outline. Nothing was cut, and the yard came up
+        through the ballast."""
+        import shapely
+
+        from src.layered import ROAD, TERRAIN, GroundArea
+        from src.track_profile import split_on_beds
+
+        yard = GroundArea([np.array([[0, 0], [40, 0], [40, 20], [0, 20], [0, 0]], float)], 1, "Grind")
+        bed = shapely.union_all([shapely.box(-5, 8, 45, 12), shapely.box(38, 19.7, 45, 24)])
+        sizes = sorted(shapely.Polygon(p.rings[0]).area for p in split_on_beds([yard], bed))
+        np.testing.assert_allclose(sizes, [160.0, 320.0, 320.0])
+        # A strip between two beds lies with them.
+        beds = shapely.union_all([shapely.box(-5, 6, 45, 9.7), shapely.box(-5, 10.3, 45, 14)])
+        sizes = sorted(shapely.Polygon(p.rings[0]).area for p in split_on_beds([yard], beds))
+        np.testing.assert_allclose(sizes, [240.0, 240.0, 320.0])
+        # And is gravel in a yard of another kind, or the two are joined again.
+        pieces = split_on_beds([GroundArea(yard.rings, TERRAIN, "Erf")], beds)
+        self.assertEqual(sorted((p.layer, p.material) for p in pieces),
+                         sorted([(ROAD, "Grind"), (TERRAIN, "Erf"), (TERRAIN, "Erf")]))
+
     def test_track_in_a_road_is_a_street_tram(self):
         from src.geo import BBox
         from src.plan import Plan
