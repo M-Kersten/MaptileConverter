@@ -14,6 +14,7 @@ import logging
 import re
 import threading
 import time
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -181,6 +182,16 @@ def _keep(path: Path, content: bytes) -> None:
     staging.replace(path)
 
 
+def passes_by_itself(status: int) -> bool:
+    """Whether asking again may help: the service is busy, or the answer is
+    not the service's. A status in no standard comes from what stands in
+    between: a proxy answered one AHN request with 470 and let the same one
+    through a minute later."""
+    return status in (429, 500, 502, 503, 504) or (
+        status >= 400 and status not in {s.value for s in HTTPStatus}
+    )
+
+
 def get_with_retry(
     url: str,
     params: dict[str, Any] | None = None,
@@ -193,8 +204,8 @@ def get_with_retry(
 ) -> requests.Response:
     """GET with exponential backoff.
 
-    Retries on transport errors, on 5xx and 429, and — when `expect_binary` is
-    set — on OGC exception documents returned under HTTP 200.
+    Retries on transport errors, on 5xx and 429, and on a status that is in no
+    standard (`passes_by_itself`).
 
     What it returns is kept (see `keep_downloads`); offline, the kept copy is
     returned instead, and a request with none stops the run.
@@ -228,7 +239,7 @@ def get_with_retry(
                 short_error(exc),
             )
         else:
-            if response.status_code in (429, 500, 502, 503, 504):
+            if passes_by_itself(response.status_code):
                 last_error = ServiceError(
                     f"{description} returned HTTP {response.status_code}"
                 )
@@ -240,7 +251,7 @@ def get_with_retry(
                     response.status_code,
                 )
             elif not response.ok:
-                # 4xx other than 429 will not fix itself; fail immediately.
+                # Any other 4xx will not fix itself; fail immediately.
                 #
                 # An OGC service puts the reason in an ExceptionText buried
                 # under about 400 characters of XML preamble, so printing the

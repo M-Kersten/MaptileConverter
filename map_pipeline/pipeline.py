@@ -54,7 +54,7 @@ from src.export import (  # noqa: E402
     write_metadata,
     write_scene_description,
 )
-from src.http_util import host_of, keep_downloads, probe_targets  # noqa: E402
+from src.http_util import ServiceError, host_of, keep_downloads, probe_targets  # noqa: E402
 from src.sources import (  # noqa: E402
     BY_ID,
     down_sources,
@@ -690,7 +690,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             timeout=float(config.terrain["timeout_s"]),
             max_retries=int(config.terrain["max_retries"]),
         )
-        run.survey.surface_at = raster_sampler(surface_dsm) if surface_dsm else None
+        run.survey.surface_at = raster_sampler(surface_dsm)
         structures.decks(run)
 
     tree_texture = None
@@ -1107,6 +1107,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         LOG.error("interrupted")
         return 130
+    except ServiceError as exc:
+        # A download the model cannot do without: what went wrong in one line,
+        # as no setting and no code here is at fault.
+        LOG.error("the build stopped: %s", exc)
+        LOG.debug("where it stopped", exc_info=True)
+        return 1
     finally:
         # Written even on failure: a partial run still says what the stages
         # that did complete actually cost on this machine. Only a run that

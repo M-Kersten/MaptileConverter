@@ -199,7 +199,7 @@ def bridges_and_tunnels(run) -> None:
         structures_cfg=config.structures,
         terrain=terrain,
         waterworks=waterworks,
-        dsm_sampler=raster_sampler(dsm_path) if dsm_path else None,
+        dsm_sampler=raster_sampler(dsm_path),
         # The ground cuts canal beds below the water; a pier
         # stands on the bed, not on the surveyed ground above it.
         ground_at=ground_layers.surface_at,
@@ -330,7 +330,7 @@ def rail_beds(run):
         plan_profiles,
         rails.lines,
         dtm=raster_sampler(dtm) if dtm.is_file() else None,
-        dsm=raster_sampler(dsm) if dsm else None,
+        dsm=raster_sampler(dsm),
         fallback=terrain.sample,
         platforms=outlines,
     )

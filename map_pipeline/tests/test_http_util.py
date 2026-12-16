@@ -35,6 +35,49 @@ class TestImagery(unittest.TestCase):
         self.assertFalse(looks_like_xml(b"\xff\xd8\xff\xe0\x00\x10JFIF"))
 
 
+class TestHeightsThatDoNotArrive(unittest.TestCase):
+    """A build without its heights stops: one went on without the surface
+    model, and its bridges and its ground were built from different surveys."""
+
+    def _fetch(self, *statuses):
+        """`ensure_dsm` against a service that answers `statuses` in turn."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from src.elevation import ensure_dsm
+
+        answers = [SimpleNamespace(status_code=s, ok=s < 400, text="Action: Deny.", headers={},
+                                   content=b"II*\0heights" if s < 400 else b"Action: Deny.") for s in statuses]
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        with mock.patch("src.http_util.requests.get", side_effect=answers) as self.get, \
+                mock.patch("src.http_util.time.sleep"), self.assertLogs("src", "INFO"):
+            return ensure_dsm(BBox(136500, 455700, 136900, 456100), self.work, wcs_url="https://ahn.test/wcs")
+
+    def test_a_surface_model_that_is_refused_stops_the_build(self):
+        from src.http_util import ServiceError
+
+        with self.assertRaises(ServiceError) as caught:
+            self._fetch(404)
+        self.assertIn("surface model could not be downloaded", str(caught.exception))
+        self.assertIn("404", str(caught.exception))
+        self.assertEqual(self.get.call_count, 1)  # asking again would not help
+        self.assertEqual(list(self.work.glob("*.tif")), [])
+
+    def test_a_status_from_something_in_between_is_asked_again(self):
+        path = self._fetch(470, 470, 200)
+        self.assertEqual(path.read_bytes(), b"II*\0heights")
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_and_stops_the_build_when_it_stays(self):
+        from src.http_util import ServiceError
+
+        with self.assertRaises(ServiceError) as caught:
+            self._fetch(470, 470, 470, 470)
+        self.assertIn("470", str(caught.exception))
+
+
 class TestServiceFailures(unittest.TestCase):
     """A dead service should be cheap to discover and obvious to read."""
 

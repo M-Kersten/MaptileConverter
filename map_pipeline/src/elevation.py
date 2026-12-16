@@ -279,12 +279,16 @@ def ensure_dsm(
     resolution_m: float = 0.5,
     timeout: float = 300.0,
     max_retries: int = 4,
-) -> Path | None:
+) -> Path:
     """The surface model over this area, fetched only if it is not already there.
 
     One file per area, shared by whoever needs it: the trees stage subtracts it
     from the terrain for canopy heights, and bridges and elevated track read
     deck heights straight off it.
+
+    Without it the build stops, as it does without the bare earth. It used to
+    go on: refused once and fetched by a later stage, it left a model whose
+    ground was built without the decks and whose bridges were built with them.
     """
     path = work_dir / "ahn_dsm.tif"
     if path.is_file():
@@ -300,9 +304,13 @@ def ensure_dsm(
             max_retries=max_retries,
             verify_capabilities=False,
         )
-    except Exception as exc:  # noqa: BLE001 - a missing DSM is a fallback, not a failure
-        LOG.warning("could not fetch the AHN surface model (%s)", short_error(exc))
-        return None
+    except Exception as exc:
+        path.unlink(missing_ok=True)  # half a mosaic is not for a later stage
+        raise ServiceError(
+            f"the AHN surface model could not be downloaded: {short_error(exc)}. "
+            f"The bridges, the water and the raised squares take their heights from "
+            f"it, so nothing is built without it. Run the build again later."
+        ) from exc
     return path
 
 
