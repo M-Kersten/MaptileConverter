@@ -164,6 +164,40 @@ class TestSignPoles(unittest.TestCase):
             areas.append(GroundArea([_rect_ring(-20, -3, 20, 0)], WALKWAY, "tegels", functie="voetpad"))
         return areas, Site
 
+    def test_furniture_in_the_lane_stands_on_the_pavement_and_a_bollard_stays(self):
+        """Mapillary's lamppost 2 m into the lane goes to the pavement, with
+        its foot there; a bollard in the lane is where bollards stand."""
+        from src.furniture import FurnitureSet
+        from src.sign_poles import stand_free
+        from src.street_objects import KIND_BOLLARD, KIND_LAMP, SOURCE_MAPILLARY
+
+        areas, Site = self._street()
+        site = Site(surface_at=lambda x, y: np.zeros(np.shape(x)), areas=areas)
+        furniture = FurnitureSet(
+            xy=np.array([[0.0, 4.0], [5.0, 4.0], [10.0, 7.5]]),
+            ground_z_nap=np.full(3, 9.0), kind=np.array([KIND_LAMP, KIND_BOLLARD, KIND_LAMP]),
+            spin=np.zeros(3), size=np.zeros(3), source=np.array([SOURCE_MAPILLARY, 0, 0]),
+        )
+        stood = stand_free(furniture, site)
+        self.assertEqual(stood["moved"], 1)
+        self.assertGreater(furniture.xy[0, 1], 6.0)
+        self.assertEqual(furniture.ground_z_nap[0], 0.0)
+        self.assertEqual(furniture.xy[1].tolist(), [5.0, 4.0])
+        self.assertEqual(furniture.xy[2].tolist(), [10.0, 7.5])
+
+    def test_mapillary_brings_no_sign_and_its_lamppost_is_the_registers(self):
+        from src.street_objects import (KIND_LAMP, SOURCE_BGT, SOURCE_MAPILLARY, StreetObject,
+                                        mapillary_objects, merge)
+
+        seen = mapillary_objects([
+            {"kind": "traffic_sign", "value": "regulatory--no-entry--g1", "x": 0.0, "y": 0.0},
+            {"kind": "lamp", "value": "object--street-light", "x": 5.0, "y": 0.0},
+        ])
+        self.assertEqual([o.kind for o in seen], [KIND_LAMP])
+        kept, stats = merge([StreetObject(KIND_LAMP, 0.0, 0.0, SOURCE_BGT)] + seen)
+        self.assertEqual([o.source for o in kept], [SOURCE_BGT])
+        self.assertEqual(stats["duplicates_dropped"], 1)
+
     def test_a_pole_recorded_in_the_lane_stands_on_the_pavement_beside_it(self):
         """The survey car saw the plate from the lane: the pole goes to the
         nearer pavement, clear of the kerb. One on the pavement stays."""

@@ -106,6 +106,7 @@ class Works:
     """Walls, bridges, tunnels, rails and platforms."""
 
     early_tunnels: TunnelPlan | None = None  # planned before the ground, round their mouths
+    approaches: dict = field(default_factory=dict)  # dug into the survey, which predates them
     deck_plan: DeckPlan | None = None
     deck_at: Callable | None = None  # the decks' top (`DeckPlan.at`)
     barriers: BarrierSet = field(default_factory=BarrierSet)

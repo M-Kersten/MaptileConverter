@@ -217,7 +217,7 @@ ROWS: tuple[Material, ...] = (
     # The sign board over a shop front: painted steel or board, its colour
     # the shop's (`facades.materials.FASCIA_RGB`); the paint set's grain.
     _row("Pui_Bord", srgb(38, 40, 44), 0.5, "green_metal_rust", 1.0, neutral=True, smoothness=0.5),
-    # The shops' names on those boards and on the shop signs, drawn once each
+    # The shops' names on those boards, drawn once each
     # on their own sheet (`src/shop_names.py`), which shows as drawn.
     _row("M_shop_names", (1.0, 1.0, 1.0), 0.5),
 

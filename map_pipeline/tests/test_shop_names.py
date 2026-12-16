@@ -86,11 +86,10 @@ class TestPlaces(unittest.TestCase):
 
 
 class TestNamingShops(unittest.TestCase):
-    """Three buildings, four boards, five signs, on made-up geometry."""
+    """Three buildings, four boards, on made-up geometry."""
 
     def setUp(self):
         from src.buildings import BuildingSet
-        from src.furniture import FurnitureSet
         from src.shop_names import name_shops
 
         self.tmp = tempfile.TemporaryDirectory()
@@ -109,46 +108,36 @@ class TestNamingShops(unittest.TestCase):
                                                _fascia(2, 70, 74)], materials=[])
         parts = _boards(self.walls, [self.pale, self.dark, self.dark, self.pale])
         self.before = len(parts.tris)
-        furniture = FurnitureSet(
-            xy=np.array([[5.0, -0.06], [14.0, -0.7], [35.0, -0.06], [5.0, 30.0], [6.0, -0.5]]),
-            ground_z_nap=np.zeros(5), kind=np.array([16, 17, 16, 16, 3]))
-        self.names = name_shops(osm, buildings, self.walls, parts, furniture, Path(self.tmp.name))
+        self.names = name_shops(osm, buildings, self.walls, parts, Path(self.tmp.name))
 
-    def test_each_board_and_sign_takes_the_nearest_name_in_its_building(self):
+    def test_each_board_takes_the_nearest_name_in_its_building(self):
         from src.shop_names import NAME_MATERIAL
 
         stats = self.names.stats
         # b has no place, and c's is too far from its board.
         self.assertEqual((stats["fascias"], stats["fascias_named"]), (4, 2))
-        self.assertEqual((stats["signs"], stats["signs_named"]), (4, 2))
-        self.assertEqual((stats["names"], stats["cells"]), (2, 3))
-        named = np.isfinite(self.names.sign_uv).all(axis=1)
-        self.assertEqual(named.tolist(), [True, True, False, False, False])
+        self.assertEqual((stats["names"], stats["cells"]), (2, 2))
         self.assertEqual(self.names.material.name, NAME_MATERIAL)
         self.assertIn(self.names.material, self.walls.materials)
 
-    def test_the_sheet_draws_each_name_once_per_cell_on_its_board(self):
+    def test_the_sheet_draws_each_name_once_in_its_boards_colour(self):
         from PIL import Image
 
+        from src.facades.parts import PART_KINDS
         from src.shop_names import NAMES_FILE
 
         with Image.open(Path(self.tmp.name) / NAMES_FILE) as image:
             sheet = np.asarray(image.convert("RGB"), dtype=np.float64)
         h, w = sheet.shape[:2]
         self.assertLessEqual(max(w, h), 4096)
-        cells = []
-        for uv in self.names.sign_uv[:2]:
-            u0, v0, u1, v1 = uv
-            self.assertTrue(0.0 <= u0 < u1 <= 1.0 and 0.0 <= v0 < v1 <= 1.0)
-            cells.append(sheet[int(round((1 - v1) * h)):int(round((1 - v0) * h)),
-                               int(round(u0 * w)):int(round(u1 * w))])
-        bart, panel = cells
-        # The flat sign's name is the pale board's: its colour round the
-        # edge, near-black letters; the hanging sign's on white.
+        parts = self.names.parts
+        decal = (parts.kind == PART_KINDS.index("name")) & (parts.opening == 0)  # Bakker Bart's, pale
+        u, v = parts.uv[decal][..., 0], parts.uv[decal][..., 1]
+        bart = sheet[int(round((1 - v.max()) * h)):int(round((1 - v.min()) * h)),
+                     int(round(u.min() * w)):int(round(u.max() * w))]
+        # The pale board's colour round the edge, near-black letters.
         np.testing.assert_allclose(bart[2, 2], self.pale, atol=2)
         self.assertLess(bart.sum(axis=2).min(), 200)
-        np.testing.assert_allclose(panel[2, 2], (250, 250, 248), atol=2)
-        self.assertGreater(panel.shape[0], panel.shape[1])
 
     def test_a_board_wears_its_name_in_front_facing_the_street(self):
         from src.facades.parts import PART_KINDS
@@ -172,58 +161,12 @@ class TestNamingShops(unittest.TestCase):
 
         parts = self.names.parts
         decal = parts.kind == PART_KINDS.index("name")
-        sign_cell = self.names.sign_uv[0]  # the flat sign's cell is the first board's
-        for tri, uv, opening in zip(parts.tris[decal], parts.uv[decal], parts.opening[decal]):
-            if opening == 0:
-                # Inside the cell, as float32 holds it.
-                np.testing.assert_allclose(sorted(set(uv[:, 0])) + sorted(set(uv[:, 1])),
-                                           np.asarray(sign_cell)[[0, 2, 1, 3]], atol=1e-6)
+        for tri, uv in zip(parts.tris[decal], parts.uv[decal]):
             # Seen from the south, east is to the right: U grows with x, V with z.
             for a in range(3):
                 for b in range(3):
                     self.assertGreaterEqual((uv[a, 0] - uv[b, 0]) * (tri[a, 0] - tri[b, 0]), 0.0)
                     self.assertGreaterEqual((uv[a, 1] - uv[b, 1]) * (tri[a, 2] - tri[b, 2]), 0.0)
-
-
-class TestSignFaces(unittest.TestCase):
-    """blender/scene/furniture.py: a named sign wears its cell on its board's street faces."""
-
-    def test_a_named_sign_wears_its_cell_on_the_street_face(self):
-        calls = []
-        namespace = _stubbed_process(lambda name, *args, **kw: calls.append((name, args)))
-        namespace["bpy"] = SimpleNamespace(data=SimpleNamespace(materials={"M_shop_names": "N"}))
-        flat, hanging = (0.1, 0.2, 0.3, 0.25), (0.5, 0.5, 0.6, 0.62)
-        # Both on a south wall: the flat sign's local Y out to the south, the
-        # hanging sign's local X.
-        spins = [np.arctan2(0.0, -1.0), np.arctan2(-1.0, 0.0), 0.0]
-        with tempfile.TemporaryDirectory() as tmp:
-            np.savez(Path(tmp) / "furniture.npz", xy=np.array([[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]),
-                     ground_z_nap=np.zeros(3), kind=np.array([16, 17, 16]), spin=np.array(spins),
-                     name_uv=np.array([flat, hanging, (np.nan,) * 4]))
-            scene = {"origin_rd": [0.0, 0.0], "ground_z_offset_nap": 0.0,
-                     "furniture": {"file": "furniture.npz", "atlas_uv": {}},
-                     "shop_names": {"material": "M_shop_names"}}
-            namespace["build_furniture"](scene, Path(tmp), "M")
-        (name, (vertices, loops, _, _, uvs, slots, materials)), = calls
-        self.assertEqual((name, materials), ("FacadeDetail", ["M", "N"]))
-        tris = np.asarray(vertices)[np.asarray(loops).reshape(-1, 3)]
-        uvs = np.asarray(uvs).reshape(-1, 3, 2)
-        on = np.asarray(slots) == 1
-        self.assertEqual(int(on.sum()), 2 + 4)  # a flat sign's street face, a panel's two
-        normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-        normal /= np.linalg.norm(normal, axis=1)[:, None]
-        for tri, uv, n in zip(tris[on], uvs[on], normal[on]):
-            cell = flat if tri[:, 0].mean() < 5 else hanging
-            if cell is flat:
-                np.testing.assert_allclose(n, (0.0, -1.0, 0.0), atol=1e-9)  # to the street
-            self.assertTrue(((uv >= np.array(cell[:2]) - 1e-9) & (uv <= np.array(cell[2:]) + 1e-9)).all())
-            right = np.cross(-n, (0.0, 0.0, 1.0))  # a reader's right, facing it
-            for a in range(3):
-                for b in range(3):
-                    self.assertGreaterEqual((uv[a, 0] - uv[b, 0]) * ((tri[a] - tri[b]) @ right), -1e-12)
-                    self.assertGreaterEqual((uv[a, 1] - uv[b, 1]) * (tri[a, 2] - tri[b, 2]), -1e-12)
-        # The rest keeps its patch of the furniture atlas, one UV a triangle.
-        self.assertEqual(float(np.ptp(uvs[~on], axis=1).max()), 0.0)
 
 
 if __name__ == "__main__":

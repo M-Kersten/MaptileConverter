@@ -589,3 +589,162 @@ class TestTunnels(unittest.TestCase):
 
         warnings = _retired_keys({"structures": {"tunnel_depth_m": 18.0, "tunnel_ramp_m": 350.0}})
         self.assertEqual(len(warnings), 2)
+
+
+class TestApproaches(unittest.TestCase):
+    """Approaches the survey was flown before, drawn from the BGT.
+
+    The ground here: an old survey of +1 m everywhere, flown before the
+    tunnel was dug. The BGT is newer: a motorway below ground through a
+    tunnel 100 m long and 10 m wide along x, and at ground level out of both
+    ends, and a cycle path over the tunnel that touches both its sides.
+    """
+
+    MOTORWAY, PATH = "rijbaan autosnelweg", "fietspad"
+
+    @staticmethod
+    def _old(x, y):
+        return np.full(np.shape(np.atleast_1d(x)), 1.0)
+
+    def _parts(self):
+        import shapely
+
+        from src.plan import Part
+
+        def part(kind, level, box, ident):
+            return Part("wegdeel", kind, level, shapely.box(*box), ident)
+
+        return [
+            Part("tunneldeel", "tunnel", -1, shapely.box(0.0, -5.0, 100.0, 5.0), "t"),
+            part(self.MOTORWAY, -1, (0.0, -5.0, 100.0, 5.0), "below"),
+            part(self.MOTORWAY, 0, (-300.0, -5.0, 0.0, 5.0), "west"),
+            part(self.MOTORWAY, 0, (100.0, -5.0, 400.0, 5.0), "east"),
+            part(self.PATH, 0, (40.0, -20.0, 60.0, 20.0), "over"),
+        ]
+
+    def _approaches(self, survey, decks=()):
+        import shapely
+
+        from src.tunnel_ground import plan_approaches
+        from src.tunnels import group_parts
+
+        parts = self._parts()
+        return plan_approaches(
+            group_parts([p.shape for p in parts if p.collection == "tunneldeel"]),
+            roads_below=[(p.shape, p.kind) for p in parts if p.level < 0 and p.collection == "wegdeel"],
+            at_grade=[(p.shape, p.kind) for p in parts if p.level == 0],
+            decks=decks,
+            area=shapely.box(-300.0, -60.0, 400.0, 60.0),
+            survey=survey,
+        )
+
+    def test_an_approach_the_survey_predates_is_drawn_from_the_bgt(self):
+        """The Maasdeltatunnel's motorway ran over the old ground into the
+        tunnel's roof: the survey had no cutting, so no mouth was read."""
+        from src.tunnels import CLEARANCE_M, GRADE, ROOF_M
+
+        approaches = self._approaches(self._old)
+        # Both ends; not the cycle path, which crosses over the tunnel.
+        self.assertEqual(len(approaches), 2)
+        cover, grade = CLEARANCE_M["road"] + ROOF_M, GRADE["road"]
+        west = min(approaches, key=lambda a: a.line[:, 0].mean())
+        self.assertAlmostEqual(west.floor_nap, 1.0 - cover, delta=1e-6)
+        np.testing.assert_allclose(west.outward, [-1.0, 0.0], atol=0.02)
+        # Up from the mouth at the tunnel's grade, along the road only.
+        self.assertAlmostEqual(float(west.floor_at(-50.0, 0.0)[0]), 1.0 - cover + 50.0 * grade, delta=0.05)
+        self.assertTrue(np.isnan(west.floor_at(-50.0, 20.0)[0]))
+        self.assertTrue(np.isnan(west.floor_at(50.0, 15.0)[0]))
+        # Out to where it meets the ground, not down the whole road.
+        meets = cover / grade
+        self.assertTrue(np.isnan(west.floor_at(-(meets + 30.0), 0.0)[0]))
+
+    def test_under_a_bridge_over_it_an_approach_keeps_a_tunnels_cover(self):
+        """Risen at its grade, the motorway out of the Maasdeltatunnel's
+        north mouth came up a metre under the bridge 180 m out."""
+        import shapely
+
+        from src.tunnels import CLEARANCE_M, GRADE, ROOF_M
+
+        cover, grade = CLEARANCE_M["road"] + ROOF_M, GRADE["road"]
+        bridge = shapely.box(-70.0, -20.0, -60.0, 20.0)
+        west = min(self._approaches(self._old, decks=[(bridge, 3.0)]), key=lambda a: a.line[:, 0].mean())
+        for x in (-30.0, -50.0, -65.0, -69.5):
+            self.assertLessEqual(float(west.floor_at(x, 0.0)[0]), 3.0 - cover + 1e-6)
+        # Never down again on the way out, and up at its grade past it.
+        z = west.floor_at(np.linspace(-1.0, -150.0, 150), np.zeros(150))
+        self.assertTrue((np.diff(z[np.isfinite(z)]) >= -1e-9).all())
+        self.assertAlmostEqual(float(west.floor_at(-90.0, 0.0)[0]), 3.0 - cover + 20.0 * grade, delta=0.05)
+        # A bridge it passes under anyway changes nothing.
+        high = min(self._approaches(self._old, decks=[(bridge, 20.0)]), key=lambda a: a.line[:, 0].mean())
+        self.assertAlmostEqual(float(high.floor_at(-65.0, 0.0)[0]), 1.0 - cover + 65.0 * grade, delta=0.05)
+
+    def test_a_mouth_the_survey_reads_is_left_to_it(self):
+        self.assertEqual(self._approaches(TestTunnels._survey_filled), [])
+
+        # And one where it saw no ground on the tunnel, but a structure: it
+        # was flown after the tunnel was built.
+        def after(x, y):
+            x, y = np.atleast_1d(x), np.atleast_1d(y)
+            return np.where((x > 0.0) & (x < 100.0) & (np.abs(y) < 5.0), np.nan, self._old(x, y))
+
+        self.assertEqual(self._approaches(after), [])
+
+    def test_the_approaches_are_dug_into_the_survey_and_its_grid(self):
+        """Into the grid, and into the survey, which the mouths, the walls
+        and the kerbs are read from; not into the surface model, which is
+        kept between runs."""
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        from src.elevation import TerrainResult, raster_sampler
+        from src.geo import BBox
+        from src.tunnel_ground import dig_approaches, plan_area_tunnels
+        from src.tunnels import CLEARANCE_M, GRADE, ROOF_M
+
+        floor = 1.0 - CLEARANCE_M["road"] - ROOF_M
+        with tempfile.TemporaryDirectory() as folder:
+            def tif(name):
+                path = Path(folder) / name
+                with rasterio.open(path, "w", driver="GTiff", height=120, width=700, count=1,
+                                   dtype="float32", crs="EPSG:28992",
+                                   transform=from_origin(-300.0, 60.0, 1.0, 1.0)) as out:
+                    out.write(np.full((120, 700), 1.0, dtype=np.float32), 1)
+                return path
+
+            dtm, dsm = tif("ahn_dtm.tif"), tif("ahn_dsm.tif")
+            xs, ys = np.arange(-300.0, 400.0 + 1e-9, 5.0), np.arange(-60.0, 60.0 + 1e-9, 5.0)
+            heights = np.full((len(ys), len(xs)), 1.0, dtype=np.float32)
+            terrain = TerrainResult(
+                heights=heights.copy(), xs=xs, ys=ys, bbox=BBox(-300.0, -60.0, 400.0, 60.0),
+                center_z_nap=1.0, nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=dtm,
+                coverage_id="t", resolution_m=5.0, measured=heights.copy(),
+            )
+            plan = SimpleNamespace(parts=self._parts(), bbox=terrain.bbox)
+            stats = dig_approaches(plan, terrain, surface=dsm)
+            self.assertEqual(stats["approaches_drawn"], 2)
+
+            def node(grid, x, y):
+                return float(grid[np.flatnonzero(ys == y)[0], np.flatnonzero(xs == x)[0]])
+
+            ramp = floor + 50.0 * GRADE["road"]
+            for grid in (terrain.heights, terrain.measured):
+                self.assertAlmostEqual(node(grid, -50.0, 0.0), ramp, delta=0.05)
+                self.assertEqual(node(grid, -50.0, 20.0), 1.0)  # off the road
+                self.assertEqual(node(grid, 50.0, 0.0), 1.0)  # on the tunnel
+                self.assertLessEqual(float(grid.max()), 1.0)  # never raised
+            self.assertAlmostEqual(float(raster_sampler(dtm)(-50.0, 0.5)[0]), ramp, delta=0.05)
+            self.assertEqual(float(raster_sampler(dsm)(-50.0, 0.5)[0]), 1.0)
+
+            # The mouths are read off the survey as dug, at the drawn floor.
+            tunnels = plan_area_tunnels(plan, {}, terrain)
+            floors = sorted(p.floor_nap for p in tunnels.tunnels[0].portals)
+            np.testing.assert_allclose(floors, [floor, floor], atol=0.3)
+
+            # Dug once is dug: the survey reads the cutting now.
+            before = terrain.heights.copy()
+            self.assertEqual(dig_approaches(plan, terrain, surface=dsm), {})
+            np.testing.assert_array_equal(terrain.heights, before)

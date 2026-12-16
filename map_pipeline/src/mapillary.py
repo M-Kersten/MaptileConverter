@@ -330,10 +330,6 @@ FEATURE_KINDS = {
     "object--manhole": "manhole",
     "object--catch-basin": "manhole",
     "object--water-valve": "manhole",
-    "object--sign--store": "facade_sign",
-    "object--sign--advertisement": "facade_sign",
-    "object--banner": "facade_sign",
-    "object--sign--information": "facade_sign",
 }
 FEATURE_FIELDS = ("id", "object_value", "geometry", "last_seen_at", "aligned_direction")
 
@@ -498,7 +494,8 @@ def download_images(
 
     The camera is rescaled to the size actually downloaded, since a 2048 px
     thumbnail of a 4000 px original has the same lens on a smaller grid.
-    Photos that already have a file keep it and cost nothing.
+    Photos that already have a file keep it and cost nothing. Each photo's
+    segmentation is kept beside it (`photo_masks.download_masks`).
     """
     from dataclasses import replace
 
@@ -569,6 +566,12 @@ def download_images(
                 camera=photo.camera.scaled(width, height),
             )
         )
+    from .photo_masks import download_masks
+
+    download_masks(
+        {mapillary_id(p): p.path for p in out if p.source == SOURCE_MAPILLARY and p.path},
+        session=session, api_url=api_url, timeout=timeout, max_retries=max_retries,
+    )
     return out
 
 

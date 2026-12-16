@@ -6,15 +6,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import bpy
 import numpy as np
 
 from scene.common import build_mesh_object, log
-
-# The faces of a shop sign's board (its last piece) that carry the shop's
-# name, in pairs of `_box` triangles: a flat sign's street face (+Y), both
-# faces of a hanging sign's panel.
-NAME_FACES = {16: ((8, 9),), 17: ((4, 5), (8, 9))}
 
 
 def _box(cx, cy, cz, sx, sy, sz, spin=0.0):
@@ -284,19 +278,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
             (_box(x, y, base + 0.45, 0.42, 0.42, 0.9, spin), black),
             (_box(x, y, base + 0.92, 0.48, 0.48, 0.05, spin), metal),
         ]
-    if kind == 16:  # shop sign, flat on the wall above the shop front
-        z = base + (lift if np.isfinite(lift) else 3.1)
-        return [
-            (_box(x, y, z, 1.9, 0.04, 0.55, spin), black),
-            (_box(x, y, z, 1.8, 0.07, 0.45, spin), white),
-        ]
-    if kind == 17:  # sign or banner out from the wall on a bracket
-        z = base + (lift if np.isfinite(lift) else 3.1)
-        bx, by = _along(x, y, spin, -0.35)
-        return [
-            (_box(bx, by, z + 0.36, 0.8, 0.04, 0.04, spin), metal),
-            (_box(x, y, z, 0.6, 0.04, 0.7, spin), canvas),
-        ]
     if kind == 18:  # manhole cover, gully grating, valve lid
         side = size if np.isfinite(size) else 0.6
         return [(_box(x, y, base + 0.006, side, side * (0.7 if side < 0.5 else 1.0), 0.012, spin), metal)]
@@ -468,27 +449,11 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
     return []
 
 
-def _name_uv(vertices, faces, cell):
-    """UVs for a pair of `_box` triangles, one face of a board, into the
-    name's `cell` (u0, v0, u1, v1): upright, and read from in front."""
-    corners = vertices[faces]
-    normal = np.cross(corners[0, 1] - corners[0, 0], corners[0, 2] - corners[0, 0])
-    right = np.cross(-normal, (0.0, 0.0, 1.0))  # a reader's right, facing it
-    across = corners @ (right / np.linalg.norm(right))
-    up = corners[:, :, 2]
-    u = (across - across.min()) / max(np.ptp(across), 1e-9)
-    v = (up - up.min()) / max(np.ptp(up), 1e-9)
-    u0, v0, u1, v1 = cell
-    return np.stack([u0 + u * (u1 - u0), v0 + v * (v1 - v0)], axis=-1).reshape(-1, 2)
-
-
 def build_furniture(scene: dict, work_dir: Path, material):
     """Street furniture as small groups of boxes, one shape per BGT type.
 
     Every piece shares one material and one atlas, so a couple of thousand
-    objects cost one draw call rather than a couple of thousand. A shop sign
-    with a name (`name_uv`) wears it on its board's faces (`NAME_FACES`), on
-    the names' material, which the buildings made (`src/shop_names.py`).
+    objects cost one draw call rather than a couple of thousand.
     """
     furniture_file = scene.get("furniture", {}).get("file")
     if not furniture_file or not (work_dir / furniture_file).is_file():
@@ -515,14 +480,6 @@ def build_furniture(scene: dict, work_dir: Path, material):
         return np.full(len(xy), np.nan)
 
     spins, heights, sizes, lifts = column("spin"), column("height_m"), column("size"), column("z_m")
-    names = np.full((len(xy), 4), np.nan)
-    if "name_uv" in data.files and data["name_uv"].shape == names.shape:
-        names = np.asarray(data["name_uv"], dtype=np.float64)
-    named = np.isfinite(names).all(axis=1) & np.isin(kinds, list(NAME_FACES))
-    names_material = None
-    if named.any():
-        names_material = bpy.data.materials.get(str((scene.get("shop_names") or {}).get("material") or ""))
-        named &= names_material is not None
 
     # Where each material sits in the atlas, from the scene file rather than
     # duplicated here. Falls back to the built-in table so an older
@@ -558,9 +515,8 @@ def build_furniture(scene: dict, work_dir: Path, material):
             uv[name] = uv[stand_in]
 
     # One object per group, so a designer can hide the summer terraces or
-    # the signs on the facades in one click; one material for all of them.
-    furniture_groups = {24: "Terraces", 25: "Terraces", 16: "FacadeDetail",
-                        17: "FacadeDetail", 26: "FacadeDetail"}
+    # the lanterns on the facades in one click; one material for all of them.
+    furniture_groups = {24: "Terraces", 25: "Terraces", 26: "FacadeDetail"}
     groups: dict[str, dict] = {}
     rng = np.random.default_rng(808)
     drawn = 0
@@ -584,20 +540,12 @@ def build_furniture(scene: dict, work_dir: Path, material):
             drawn += 1
         group = groups.setdefault(
             furniture_groups.get(kind, "StreetFurniture"),
-            {"vertices": [], "faces": [], "uvs": [], "slots": [], "offset": 0},
+            {"vertices": [], "faces": [], "uvs": [], "offset": 0},
         )
-        for k, ((piece_verts, piece_faces), uv_patch) in enumerate(pieces):
-            uvs = np.tile(uv_patch, (len(piece_faces) * 3, 1))
-            slots = np.zeros(len(piece_faces))
-            if named[index] and k == len(pieces) - 1:
-                for pair in NAME_FACES[kind]:
-                    loops = (np.asarray(pair)[:, None] * 3 + np.arange(3)).reshape(-1)
-                    uvs[loops] = _name_uv(piece_verts, piece_faces[list(pair)], names[index])
-                    slots[list(pair)] = 1
+        for (piece_verts, piece_faces), uv_patch in pieces:
             group["vertices"].append(piece_verts)
             group["faces"].append(piece_faces + group["offset"])
-            group["uvs"].append(uvs)
-            group["slots"].append(slots)
+            group["uvs"].append(np.tile(uv_patch, (len(piece_faces) * 3, 1)))
             group["offset"] += len(piece_verts)
 
     made = []
@@ -606,7 +554,6 @@ def build_furniture(scene: dict, work_dir: Path, material):
             continue
         all_faces = np.vstack(group["faces"])
         n_triangles = len(all_faces)
-        slots = np.concatenate(group["slots"])
         made.append(build_mesh_object(
             name,
             np.vstack(group["vertices"]),
@@ -614,8 +561,8 @@ def build_furniture(scene: dict, work_dir: Path, material):
             np.arange(0, n_triangles * 3, 3),
             np.full(n_triangles, 3),
             np.vstack(group["uvs"]),
-            slots,
-            [material, names_material] if slots.any() else [material],
+            np.zeros(n_triangles),
+            [material],
             shade_smooth=False,
         ))
         log(f"street furniture: {name}, {n_triangles} triangles")

@@ -199,6 +199,27 @@ class TestBuildingKinds(unittest.TestCase):
         data = parse_elements(elements)
         self.assertEqual([w.id for w in data.buildings], [10, 13], "a name says something")
 
+    def test_osm_keeps_what_a_building_and_its_parts_are_clad_in(self):
+        """Utrecht Centraal, and the Bruggebouw over Hoog Catharijne as a
+        building:part, are mapped as glass; a part that says nothing of what
+        it is made of is the registers' business."""
+        from src.osm_ways import parse_elements
+
+        elements = [
+            {"type": "node", "id": 1, "lon": 5.1100, "lat": 52.0850},
+            {"type": "node", "id": 2, "lon": 5.1101, "lat": 52.0850},
+            {"type": "node", "id": 3, "lon": 5.1101, "lat": 52.0851},
+            {"type": "way", "id": 20, "nodes": [1, 2, 3, 1],
+             "tags": {"building": "train_station", "building:material": "glass", "name": "Utrecht Centraal"}},
+            {"type": "way", "id": 21, "nodes": [1, 2, 3, 1],
+             "tags": {"building:part": "retail", "building:material": "glass"}},
+            {"type": "way", "id": 22, "nodes": [1, 2, 3, 1], "tags": {"building:part": "yes"}},
+            {"type": "way", "id": 23, "nodes": [1, 2, 3, 1], "tags": {"building:material": "glass"}},
+        ]
+        data = parse_elements(elements)
+        self.assertEqual(sorted(w.id for w in data.clad), [20, 21])
+        self.assertEqual(data.clad[0].tags["building:material"], "glass")
+
     def test_buildings_with_nothing_in_them_are_sheds_garages_and_barns(self):
         from src.buildings import (
             ARCH_BARN, ARCH_CHURCH, ARCH_GARAGES, ARCH_HALL, ARCH_HOUSE, ARCH_OUTBUILDING,

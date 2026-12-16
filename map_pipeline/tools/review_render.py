@@ -36,6 +36,11 @@ Views, all at 24 mm unless recorded otherwise:
               eye, heading, pitch and lens, so a board stands beside that
               run's board (street_N and facade_N of the Gate 0 baseline)
   drone       45 m up, looking down at the middle
+  wander_N    --wander N adds N cameras at random places on the ground,
+              every other one at eye height and the rest 18 m up looking
+              down, as one flies round the model; --seed picks the places
+              (the run prints it). The fixed views show where a fault was;
+              these show where nobody looked.
   overview    from a corner, high
 
 views.json beside the pictures records every camera. --board tiles the
@@ -78,6 +83,8 @@ def args_after_dashes():
     parser.add_argument("--spots", default="", help="stand at the review spots of this metadata.json")
     parser.add_argument("--views", default="", help="replay the cameras of this views.json")
     parser.add_argument("--board", action="store_true", help="tile the views into <out>_board.jpg")
+    parser.add_argument("--wander", type=int, default=0, help="add this many cameras at random places")
+    parser.add_argument("--seed", type=int, default=-1, help="the places --wander picks; random if left out")
     return parser.parse_args(argv)
 
 
@@ -279,12 +286,41 @@ def plan(args, blend: Path, lo, hi) -> dict[str, dict]:
         for n, spot in enumerate(spots or [], 1):
             eye, heading = from_unity(spot)
             cameras[f"spot_{n}"] = view(eye, math.degrees(heading))
+    cameras.update(wander(getattr(args, "wander", 0), getattr(args, "seed", -1), lo, hi))
     centre = (lo + hi) * 0.5
     span = max(hi.x - lo.x, hi.y - lo.y)
     eye = Vector((centre.x - span * 0.16, centre.y - span * 0.20, lo.z + 45.0 + (centre.z - lo.z)))
     cameras.setdefault("drone", view_towards(eye, (centre.x, centre.y, lo.z + 8.0 + (centre.z - lo.z) * 0.5), 24.0))
     eye = Vector((centre.x - span * 0.55, centre.y - span * 0.62, lo.z + span * 0.42))
     cameras.setdefault("overview", view_towards(eye, (centre.x, centre.y, lo.z + 10.0), 35.0))
+    return cameras
+
+
+def wander(count: int, seed: int, lo, hi) -> dict[str, dict]:
+    """`count` cameras over random ground, not in a building or the water:
+    level at eye height, or from 18 m looking 35 degrees down."""
+    import random
+
+    if count <= 0:
+        return {}
+    seed = seed if seed >= 0 else random.randrange(10**6)
+    print(f"[views] wander seed {seed}", flush=True)
+    pick = random.Random(seed)
+    scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
+    cameras: dict[str, dict] = {}
+    for _ in range(count * 40):
+        if len(cameras) >= count:
+            break
+        x = lo.x + (hi.x - lo.x) * pick.uniform(0.08, 0.92)
+        y = lo.y + (hi.y - lo.y) * pick.uniform(0.08, 0.92)
+        hit, where, _, _, obj, _ = scene.ray_cast(
+            depsgraph, Vector((x, y, hi.z + 50.0)), Vector((0, 0, -1)), distance=hi.z - lo.z + 200.0,
+        )
+        if not hit or obj is None or obj.get("maptile_role") not in ("road", "walkway", "grass", "terrain"):
+            continue
+        high = len(cameras) % 2 == 1
+        eye = where + Vector((0, 0, 18.0 if high else 1.7))
+        cameras[f"wander_{len(cameras) + 1}"] = view(eye, pick.uniform(-180.0, 180.0), -35.0 if high else -4.0)
     return cameras
 
 

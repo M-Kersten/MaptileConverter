@@ -129,6 +129,10 @@ RULES = (
     # under them; a gate with no deck over it stays a gate.
     Rule("across_way", Pick(("scheiding_lijn", "scheiding_vlak"), None, "ground"), "across",
          Pick(("wegdeel",), TRAVELLED, "ground"), 0.05),
+    # Track in a road is set in it, flush, with no ballast (`rails`): the
+    # fast tram along the bus lanes by Utrecht Centraal had its ballast drawn
+    # in patches under the asphalt, which the road owns.
+    Rule("street_track", Pick(("spoor",), None, "ground"), "on", Pick(("wegdeel",), DRIVEN, "ground"), 0.5),
 )
 
 

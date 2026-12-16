@@ -25,7 +25,8 @@ more), and what is left of the deck between them. Each piece gets
 * or, for a flight of steps, treads from the piece at its foot to the one at
   its head (`stairs.cut_flight`).
 
-A piece too large and too bent for one plane is cut in two until it fits.
+A piece too large and too bent for one plane is cut in two until it fits,
+where its readings bend (`_halves`).
 Where two pieces meet within a hand of each other the corners they share are
 one point; a real step between them keeps its face.
 
@@ -384,20 +385,51 @@ def _seed(polygon) -> int:
     return int(abs(centre.x) * 10.0 + abs(centre.y) * 1000.0) % (2 ** 32)
 
 
-def _halves(polygon) -> list:
-    """A polygon cut in two across its long side, at its middle."""
+def _plane_misfit(points, z) -> float:
+    """How far readings lie from the one plane through them, all told."""
+    design = np.column_stack([points, np.ones(len(z))])
+    coefficients, *_ = np.linalg.lstsq(design, z, rcond=None)
+    return float(np.abs(design @ coefficients - z).sum())
+
+
+def _halves(polygon, points=None, z=None) -> list:
+    """A polygon cut in two where its readings (`points`, `z`) bend: along
+    the straight line that leaves each side best fitted by one plane. The
+    Jaarbeursplein, a square and a ramp down to the street in one BGT
+    footpath, cut at its middle, took a plane under the square in the half
+    with the ramp. With too few readings, across its long side at its middle.
+    """
     import shapely
 
     from .stairs import long_axis
 
     axis, _ = long_axis(polygon)
-    across = np.array([-axis[1], axis[0]])
     centre = np.asarray(polygon.centroid.coords[0])
+    normal, at = axis, 0.0
+    if points is not None and len(z) >= 2 * MIN_READINGS:
+        points = np.asarray(points, dtype=np.float64)[:, :2] - centre
+        z = np.asarray(z, dtype=np.float64)
+        best = None
+        for angle in np.radians(np.arange(0.0, 180.0, 22.5)):
+            direction = np.array([np.cos(angle), np.sin(angle)])
+            s = points @ direction
+            for t in np.quantile(s, np.arange(0.1, 0.91, 0.1)):
+                side = s < t
+                if min(side.sum(), (~side).sum()) < MIN_READINGS:
+                    continue
+                misfit = _plane_misfit(points[side], z[side]) + _plane_misfit(points[~side], z[~side])
+                if best is None or misfit < best[0]:
+                    # Halfway between the readings either side of it.
+                    best = (misfit, direction, 0.5 * float(s[side].max() + s[~side].min()))
+        if best is not None:
+            _, normal, at = best
+    along = np.array([-normal[1], normal[0]])
     x0, y0, x1, y1 = polygon.bounds
     far = float(np.hypot(x1 - x0, y1 - y0)) + 10.0
+    start = centre + normal * at
     one = shapely.Polygon([
-        centre - across * far, centre + across * far,
-        centre + across * far + axis * far, centre - across * far + axis * far,
+        start - along * far, start + along * far,
+        start + along * far + normal * far, start - along * far + normal * far,
     ])
     return _polygons(polygon.intersection(one), MIN_PIECE_M2) + _polygons(
         polygon.difference(one), MIN_PIECE_M2
@@ -991,7 +1023,7 @@ def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = No
             fit is not None and not piece.stair and fit.share < GOOD_FIT_SHARE
             and piece.depth < SPLIT_DEPTH and piece.polygon.area >= SPLIT_MIN_M2
         ):
-            halves = _halves(piece.polygon)
+            halves = _halves(piece.polygon, points, z)
             if len(halves) >= 2:
                 count("cut_in_two")
                 todo.extend(

@@ -297,12 +297,14 @@ def _split_edges(layers, cuts: dict) -> dict:
     return made
 
 
-def _seat(layers, shapes, tops) -> tuple[int, int]:
+def _seat(layers, shapes, tops, through=None) -> tuple[int, int]:
     """The ground's road, walkway and grass faces under a deck made terrain,
     out of the layers' objects: a footpath on a wharf under the bridge would
     lie under the one on it, and the kerbs are built on the walkways laid
-    flat. And every vertex under a deck alone, at the street's height at an
-    abutment, put `UNDER_GAP_M` under its top. Returns how many of each."""
+    flat. Not a way `through` under it (the plan's ``underpass``, shapely):
+    made terrain, the cycle path through the Van Sijpesteijntunnel wore the
+    aerial photo. And every vertex under a deck alone, at the street's height
+    at an abutment, put `UNDER_GAP_M` under its top. Returns how many of each."""
     import shapely
 
     from .decks import Sheet
@@ -323,6 +325,8 @@ def _seat(layers, shapes, tops) -> tuple[int, int]:
         share = shapely.area(shapely.intersection(polygons, covered)) / np.maximum(shapely.area(polygons), 1e-9)
         limit = np.where(kind[layered] == WALKWAY, UNDER_SHARE["walkway"], UNDER_SHARE["other"])
         under[layered[share >= limit]] = True
+    if through is not None and not through.is_empty:
+        under &= ~shapely.contains_xy(through, sheet.centre[:, 0], sheet.centre[:, 1])
     made = under & (kind != TERRAIN)
     mesh.face_kind = np.where(made, TERRAIN, kind).astype(kind.dtype)
     layers.face_material = np.where(made, -1, layers.face_material)
@@ -348,18 +352,19 @@ def _seat(layers, shapes, tops) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 
-def build_storeys(plan, areas, layers, beds=None) -> dict:
+def build_storeys(plan, areas, layers, beds=None, through=None) -> dict:
     """The streets on every deck built whole (`plan.profiles`) as faces of
     the ground's layers, on `layers.storey`; what they leave of each deck on
     `plan.bare`. The ground is changed to meet them: each end's vertices at
     the street's height the deck meets it at (`DeckEnd.z`), a pit in the
     street just past an end filled, an edge split where a corner of the
-    street on the deck lies on it, and what lies under a deck out of sight.
+    street on the deck lies on it, and what lies under a deck out of sight
+    but the ways `through` under it (`_seat`).
     Returns the counts, which go on `plan.stats` too."""
     import shapely
 
     from .decks import Sheet, _largest, footprint
-    from .layered import _layer_outlines
+    from .layered import _blunt_walkway_tips, _layer_outlines
     from .structures import STRIP_M, _rings_polygon, _span_axis
 
     wanted = _areas_on_decks(areas, beds)
@@ -464,14 +469,21 @@ def build_storeys(plan, areas, layers, beds=None) -> dict:
     vertices = np.column_stack([own[~shared], z[~shared]])
     faces = ids[index].reshape(-1, 3)
     good = (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
-    layers.storey = Storey(vertices, faces[good], layer[good].astype(np.int64),
-                           material[good].astype(np.int64), owner[good].astype(np.int64))
+    # A needle of pavement the deck's edge cut, blunted as the ground's are:
+    # off one at the Catharijnesingel the kerb's mitre ran 21 m over the canal.
+    corners = np.where(faces[good] >= 0, faces[good], len(sheet.xy) - 1 - faces[good])
+    layer, material, stats["storey_needle_faces"] = _blunt_walkway_tips(
+        np.vstack([sheet.xy, vertices[:, :2]]), corners.ravel(), np.full(len(corners), 3),
+        layer[good], material[good],
+    )
+    layers.storey = Storey(vertices, faces[good], layer.astype(np.int64),
+                           material.astype(np.int64), owner[good].astype(np.int64))
 
     # Out of sight under the decks, and the layers' outlines again.
     def roof(x, y):
         return plan.at(x, y, reach=0.0)
 
-    stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(layers, shapes, roof)
+    stats["ground_faces_under_decks"], stats["ground_vertices_lowered"] = _seat(layers, shapes, roof, through)
     mesh = layers.mesh
     mesh.edges, mesh.edge_on, mesh.vertex_on = _layer_outlines(
         np.asarray(mesh.face_loops, dtype=np.int64), np.asarray(mesh.face_sizes, dtype=np.int64),

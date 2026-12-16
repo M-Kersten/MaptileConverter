@@ -10,18 +10,15 @@ Hindeloopen come out with bare streets. Two more sources fill in:
   in a tourist village than in a city, since that is where people map;
 * **Mapillary's map features** (`mapillary.fetch_map_features`): objects its
   detectors found in several photos and placed by triangulating them, which
-  is how the shop signs, the bins and the bike racks of a street with photos
+  is how the bins, the bike racks and the manholes of a street with photos
   but no mapper get in. Their positions are good to a few metres.
 
 They are merged by trust: the BGT first, OSM where the BGT has nothing of the
 same kind close by, Mapillary where neither has. A ground object that lands
 inside a building is moved out to the wall when it is just inside, the error
 a position triangulated from photos has, and dropped when it is deep in.
-Shop signs are hung on the nearest wall: store and advertising signs flat
-against it, banners out from it on a bracket. Mapillary also gives each
-feature a direction, but over the Ganzenmarkt 88 of 163 shop signs point
-more than 60 degrees off their wall's normal: that is the way the cameras
-looked along the street, not the way the signs face, so it decides nothing.
+Its shop signs are not taken: the facades draw a sign board over every
+shop front, and the shop's name on it (`shop_names`).
 Statues take their height from the survey: the surface model over the
 plinth, less the ground.
 """
@@ -51,8 +48,6 @@ LOG = logging.getLogger(__name__)
 # Kinds the BGT has no type for, after furniture's own.
 KIND_BIKE_RACK = 14
 KIND_BIN = 15
-KIND_SHOP_SIGN = 16  # flat against the wall
-KIND_HANGING_SIGN = 17  # standing out from the wall on a bracket
 KIND_MANHOLE = 18
 KIND_FOUNTAIN = 19
 KIND_PLANTER = 20
@@ -66,8 +61,6 @@ KIND_WALL_LAMP = 26  # a lantern on a bracket on the facade
 NEW_KIND_NAMES = {
     KIND_BIKE_RACK: "bike rack",
     KIND_BIN: "litter bin",
-    KIND_SHOP_SIGN: "shop sign",
-    KIND_HANGING_SIGN: "hanging sign",
     KIND_MANHOLE: "manhole",
     KIND_FOUNTAIN: "fountain",
     KIND_PLANTER: "planter",
@@ -93,23 +86,24 @@ SOURCE_NAMES = {
 FAMILY = {
     KIND_LAMP: "lamp", KIND_BOLLARD: "bollard", KIND_BENCH: "bench", KIND_PICNIC: "bench",
     KIND_SIGN: "sign", KIND_CABINET: "cabinet", KIND_WASTE: "bin", KIND_BIN: "bin",
-    KIND_BIKE_RACK: "bike_rack", KIND_SHOP_SIGN: "shop_sign", KIND_HANGING_SIGN: "shop_sign",
+    KIND_BIKE_RACK: "bike_rack",
     KIND_MANHOLE: "manhole", KIND_FOUNTAIN: "fountain", KIND_PLANTER: "planter",
     KIND_POSTBOX: "postbox", KIND_POLE: "pole", KIND_STATUE: "art", KIND_ART: "art",
     KIND_MONUMENT: "art", KIND_WALL_LAMP: "lamp",
 }
+# Mapillary's objects are where its photos put them, metres off: over
+# Utrecht Centraal 224 of its 1,052 signs stood 2 to 5 m from NDW's pole for
+# the same sign. One of them this near another report of its kind is that one.
+MAPILLARY_WITHIN_M = 6.0
 SAME_WITHIN_M = {
     "lamp": 4.0, "bollard": 1.2, "bench": 3.0, "sign": 3.0, "cabinet": 3.0, "bin": 3.0,
-    "bike_rack": 5.0, "shop_sign": 2.5, "manhole": 1.5, "fountain": 5.0, "planter": 2.0,
+    "bike_rack": 5.0, "manhole": 1.5, "fountain": 5.0, "planter": 2.0,
     "postbox": 3.0, "pole": 3.0, "art": 8.0,
 }
 
 # A ground object this far inside a building is moved out to the wall; deeper
 # than this it is something mapped indoors, or wrong, and is left out.
 MOVE_OUT_M = 1.5
-# Shop signs further than this from any wall are not shop signs.
-SIGN_WALL_M = 6.0
-SIGN_HEIGHT_M = 3.1  # above the pavement: the top of a Dutch shop front
 # A street light Mapillary places this close to a facade hangs on it. Round
 # the Ganzenmarkt 33 of the 52 it found beyond the BGT's lampposts are within
 # 2 m of a wall, where only 8 of the BGT's 63 posts stand: the old centres
@@ -240,12 +234,12 @@ def mapillary_objects(features: list[dict]) -> list[StreetObject]:
         mapped = {
             "lamp": KIND_LAMP, "bench": KIND_BENCH, "bin": KIND_BIN, "bike_rack": KIND_BIKE_RACK,
             "cabinet": KIND_CABINET, "pole": KIND_POLE, "bollard": KIND_BOLLARD,
-            "manhole": KIND_MANHOLE, "traffic_sign": KIND_SIGN, "facade_sign": KIND_SHOP_SIGN,
+            "manhole": KIND_MANHOLE,
         }.get(kind)
+        # Not its traffic signs: NDW has every one with its face, and one of
+        # Mapillary's was a blank plate on a pole, often in the road.
         if kind == "box":
             mapped = KIND_POSTBOX if "mailbox" in value else KIND_CABINET
-        if mapped == KIND_SHOP_SIGN and "banner" in value:
-            mapped = KIND_HANGING_SIGN
         if mapped is None:
             continue
         size = float("nan")
@@ -270,6 +264,8 @@ def merge(objects: list[StreetObject]) -> tuple[list[StreetObject], dict]:
     for obj in sorted(objects, key=lambda o: o.source):
         family = FAMILY.get(obj.kind, f"kind{obj.kind}")
         radius = SAME_WITHIN_M.get(family, 2.0)
+        if obj.source == SOURCE_MAPILLARY:
+            radius = max(radius, MAPILLARY_WITHIN_M)
         families = [family] + (["lamp", "sign"] if family == "pole" else [])
         duplicate = False
         for fam in families:
@@ -352,34 +348,11 @@ def place(
     *,
     water_at=None,
 ) -> tuple[list[StreetObject], dict]:
-    """Ground objects out of buildings and water; signs onto their walls."""
+    """Ground objects out of buildings and water; street lights near a
+    facade onto it."""
     kept: list[StreetObject] = []
-    stats = {"moved_out": 0, "dropped_indoors": 0, "dropped_on_water": 0,
-             "signs_hung": 0, "signs_without_wall": 0}
+    stats = {"moved_out": 0, "dropped_indoors": 0, "dropped_on_water": 0}
     for obj in objects:
-        if obj.kind in (KIND_SHOP_SIGN, KIND_HANGING_SIGN) and obj.source != SOURCE_BGT:
-            wall = footprints.wall_at(obj.x, obj.y, SIGN_WALL_M) if footprints else None
-            if wall is None:
-                stats["signs_without_wall"] += 1
-                continue
-            foot, normal, _ = wall
-            # A flat sign along the wall, its local Y out to the street: the
-            # face its name goes on (`blender/scene/furniture.py`).
-            wall_spin = float(np.arctan2(-normal[0], normal[1]))
-            if obj.kind == KIND_HANGING_SIGN:
-                at = foot + normal * 0.7
-                kept.append(StreetObject(
-                    KIND_HANGING_SIGN, float(at[0]), float(at[1]), obj.source,
-                    spin=float(np.arctan2(normal[1], normal[0])), z_m=SIGN_HEIGHT_M,
-                ))
-            else:
-                at = foot + normal * 0.06
-                kept.append(StreetObject(
-                    KIND_SHOP_SIGN, float(at[0]), float(at[1]), obj.source,
-                    spin=wall_spin, z_m=SIGN_HEIGHT_M,
-                ))
-            stats["signs_hung"] += 1
-            continue
         if water_at is not None and obj.kind != KIND_FOUNTAIN and bool(water_at(obj.x, obj.y)):
             stats["dropped_on_water"] += 1
             continue
@@ -531,10 +504,9 @@ def add_street_objects(
         stats["terraces"] = terrace_stats
     LOG.info(
         "street objects: %d from the BGT, %d from OpenStreetMap, %d from Mapillary; "
-        "%d duplicates merged, %d moved out of buildings, %d dropped indoors, "
-        "%d shop signs hung on walls",
+        "%d duplicates merged, %d moved out of buildings, %d dropped indoors",
         len(objects), len(found_osm), len(found_mly), merge_stats["duplicates_dropped"],
-        place_stats["moved_out"], place_stats["dropped_indoors"], place_stats["signs_hung"],
+        place_stats["moved_out"], place_stats["dropped_indoors"],
     )
     return to_furniture(placed, surface_at, sources=stats), stats
 
@@ -559,13 +531,11 @@ __all__ = [
     "KIND_BIKE_RACK",
     "KIND_BIN",
     "KIND_FOUNTAIN",
-    "KIND_HANGING_SIGN",
     "KIND_MANHOLE",
     "KIND_PARASOL",
     "KIND_PLANTER",
     "KIND_POLE",
     "KIND_POSTBOX",
-    "KIND_SHOP_SIGN",
     "KIND_STATUE",
     "KIND_TABLE",
     "KIND_WALL_LAMP",

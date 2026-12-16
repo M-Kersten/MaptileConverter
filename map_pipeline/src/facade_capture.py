@@ -48,6 +48,11 @@ PANO_FLOOR_DEG = -35.0
 # a crown is mostly air, and a wall seen only through branches is still
 # better measured than not at all.
 TREE_WEIGHT = 0.15
+# How much of a reading survives what Mapillary's segmentation says stands
+# in front of the wall in that photo (`photo_masks.IN_FRONT`): a cyclist, a
+# car, a lamp post, a tree. Not zero: a spot only one photo sees, behind a
+# passer-by, is better faint than a hole.
+MASKED_WEIGHT = 0.05
 # A reading this far from the per-pixel consensus, in relative luminance, is
 # taken to be something standing in front of the wall.
 OUTLIER_LUMINANCE = 0.22
@@ -140,9 +145,24 @@ class PhotoPixels:
     first asked for and dropped when the cache is full.
     """
 
-    def __init__(self, max_cached: int = 6) -> None:
+    def __init__(self, max_cached: int = 6, masks: bool = True) -> None:
         self.max_cached = max_cached
+        self.masks = masks
         self._cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._masks: OrderedDict[str, np.ndarray | None] = OrderedDict()
+
+    def mask(self, path: str) -> np.ndarray | None:
+        """The segmentation kept beside the photo in `path`
+        (`photo_masks.load_mask`), or None."""
+        if not self.masks:
+            return None
+        if path not in self._masks:
+            from .photo_masks import load_mask
+
+            self._masks[path] = load_mask(path)
+            while len(self._masks) > self.max_cached:
+                self._masks.popitem(last=False)
+        return self._masks[path]
 
     def get(self, path: str) -> np.ndarray:
         if path in self._cache:
@@ -284,8 +304,12 @@ def rectify_view(
     target_px_per_m: float | None = None,
     parking=None,
     street_z: float | None = None,
+    mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One photo's view of one wall, straightened. Returns ``(rgb, weight)``."""
+    """One photo's view of one wall, straightened. Returns ``(rgb, weight)``.
+
+    `mask` is the photo's segmentation (`photo_masks`): what stands in front
+    of the wall in it counts for `MASKED_WEIGHT`."""
     points, u, z = face_grid(face, m_per_px)
     h, w = points.shape[:2]
     camera = photo.camera.scaled(image.shape[1], image.shape[0])
@@ -297,6 +321,13 @@ def rectify_view(
     rgb.reshape(-1, 3)[ok] = _bilinear(
         image, pixels[ok, 0], pixels[ok, 1], wrap=camera.kind == SPHERICAL
     )
+    if mask is not None:
+        from .photo_masks import IN_FRONT
+
+        mh, mw = mask.shape
+        col = np.clip((pixels[ok, 0] / image.shape[1] * mw).astype(np.int64), 0, mw - 1)
+        row = np.clip((pixels[ok, 1] / image.shape[0] * mh).astype(np.int64), 0, mh - 1)
+        weight.reshape(-1)[ok] *= np.where(mask[row, col] == IN_FRONT, MASKED_WEIGHT, 1.0)
 
     c = photo.centre
     if camera.kind == SPHERICAL:
@@ -600,6 +631,7 @@ def capture_wall(
             face, face_index, photo, image,
             m_per_px=m_per_px, faces_index=faces_index, crowns=crowns,
             target_px_per_m=target_px_per_m, parking=parking, street_z=street_z,
+            mask=pixels.mask(path),
         )
         if float(weight.mean()) < 0.02:
             continue

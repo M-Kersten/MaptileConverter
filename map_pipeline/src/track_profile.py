@@ -318,6 +318,56 @@ class TrackProfiles:
         return out
 
 
+    def footprint(self):
+        """What the ballast of the tracks at grade covers, as one shapely
+        shape: the track's own ground (`split_on_beds`)."""
+        import shapely
+
+        bedded, _ = self._beds()
+        strips = [shapely.buffer(self.lines[i], PROFILES[self.kinds[i]].ballast_half_width, cap_style="flat")
+                  for i in bedded]
+        return shapely.union_all(strips) if strips else shapely.Polygon()
+
+
+def split_on_beds(areas, footprint, step_m: float = 1.0) -> list:
+    """The ground's areas (`layered.GroundArea`) cut along the edge of the
+    tracks' ballast (`TrackProfiles.footprint`), each piece the area it was.
+
+    The ground is laid out in squares of several metres between the outlines
+    of its areas, and a square across a 3.9 m bed is one plane from its
+    corners: wherever those stood on the platform or the bus lane beside the
+    track, the ground came up through the ballast, 15% of Utrecht Centraal's.
+    Cut there, the ground has an outline along each edge of the bed, laid on
+    the bed with the grid under it (`lay_rail_beds`). Pieces thinner than
+    `step_m` stay with the area.
+    """
+    import shapely
+    from dataclasses import replace
+
+    if footprint is None or footprint.is_empty:
+        return list(areas)
+    out = []
+    for area in areas:
+        if area.level != 0:
+            out.append(area)
+            continue
+        rings = [np.asarray(ring, dtype=np.float64)[:, :2] for ring in area.rings]
+        polygon = shapely.make_valid(shapely.Polygon(rings[0], rings[1:]))
+        if not polygon.intersects(footprint):
+            out.append(area)
+            continue
+        pieces = [p for cut in (polygon.intersection(footprint), polygon.difference(footprint))
+                  for p in shapely.get_parts(cut) if p.geom_type == "Polygon"]
+        if any(p.buffer(-0.5 * step_m).is_empty for p in pieces):
+            out.append(area)
+            continue
+        for piece in pieces:
+            # Closed rings, as the BGT's are (`surfaces`).
+            out.append(replace(area, rings=[np.asarray(piece.exterior.coords)]
+                               + [np.asarray(hole.coords) for hole in piece.interiors]))
+    return out
+
+
 def _window_low(dsm, xy: np.ndarray, tangent: np.ndarray) -> np.ndarray:
     """The surface model's low end round each point: `DSM_PERCENTILE` of its
     cells within `WINDOW_M`, along the track and across it."""
@@ -718,4 +768,5 @@ __all__ = [
     "plan_profiles",
     "rail_areas",
     "runs",
+    "split_on_beds",
 ]

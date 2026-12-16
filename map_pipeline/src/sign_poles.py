@@ -631,6 +631,38 @@ class Placement:
     on_deck: int = 0
 
 
+# What lies flat, hangs on a wall or stands where a pole may not: a bollard
+# in a cycle path's mouth, a catenary mast in the track bed. Everything else
+# that stands goes where a pole may (`stand_free`).
+LIES_FLAT = ("bollard", "manhole", "wall lantern", "terrace table",
+             "parasol", "catenary mast", "mooring bollard", "hectometre post")
+
+
+def stand_free(furniture, site: Site) -> dict:
+    """Every standing piece of street furniture (`furniture.FurnitureSet`)
+    where a pole may stand (`place_poles`): moved off a lane, out of the
+    water or a wall, or left out; in place. The BGT's, OpenStreetMap's and
+    Mapillary's alike: a lamppost in the cycle path is in it whoever
+    reported it."""
+    from .street_objects import ALL_KIND_NAMES
+
+    if furniture is None or not len(furniture.xy):
+        return {"moved": 0, "mounted": 0, "dropped": 0}
+    standing = np.array([ALL_KIND_NAMES.get(int(k), "") not in LIES_FLAT for k in furniture.kind])
+    index = np.flatnonzero(standing)
+    placed = place_poles(furniture.xy[index], site)
+    furniture.xy[index] = placed.xy
+    foot = np.isfinite(placed.foot)
+    furniture.ground_z_nap[index[foot]] = placed.foot[foot]
+    keep = np.ones(len(furniture.xy), dtype=bool)
+    keep[index[~placed.keep]] = False
+    for name in ("xy", "kind", "ground_z_nap", "spin", "size", "height_m", "z_m", "source"):
+        column = getattr(furniture, name, None)
+        if column is not None and len(column) == len(keep):
+            setattr(furniture, name, column[keep])
+    return {"moved": placed.moved, "mounted": placed.mounted, "dropped": placed.dropped}
+
+
 def place_poles(pole_xy: np.ndarray, site: Site) -> Placement:
     """Stand every pole: mounted, moved, or where the register has it."""
     xy = np.asarray(pole_xy, dtype=np.float64).reshape(-1, 2).copy()

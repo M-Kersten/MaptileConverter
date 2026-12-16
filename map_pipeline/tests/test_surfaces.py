@@ -182,6 +182,59 @@ class TestLayeredSurfaces(unittest.TestCase):
         self.assertAlmostEqual(roads.sum(), 400, delta=60)
         self.assertAlmostEqual(_rasterize_water(surfaces, bounds, shape).sum(), 240, delta=60)
 
+    def test_a_tunnels_dry_trench_does_not_set_the_rivers_level(self):
+        """The survey over the Maasdeltatunnel saw its trench dug dry 10 m
+        down in the river, and read the river 9.5 m low: its banks a 10 m wall
+        of stone. Near a tunnel under the water the returns are left out."""
+        from types import SimpleNamespace
+
+        import rasterio
+        from rasterio.transform import from_origin
+
+        import src.surfaces as surfaces_module
+        from src.geo import BBox
+        from src.plan import Plan
+
+        def box(x0, y0, x1, y1):
+            return {"type": "Polygon", "coordinates": [[
+                [x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+
+        features = {
+            "waterdeel": [{"geometry": box(1000, 2040, 1100, 2090), "properties": {"type": "rivier"}}],
+            "tunneldeel": [{"geometry": box(1045, 2000, 1055, 2100), "properties": {}}],
+        }
+
+        def fetch(collection, _bbox, **_kwargs):
+            stats = SimpleNamespace(summary=lambda: {}, current_features=0)
+            return features.get(collection, []), stats
+
+        def tif(path, z):
+            with rasterio.open(
+                path, "w", driver="GTiff", width=200, height=200, count=1,
+                dtype="float32", transform=from_origin(1000.0, 2100.0, 0.5, 0.5),
+            ) as dataset:
+                dataset.write(z[None].astype(np.float32))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ground = np.full((200, 200), 1.0)
+            surface = ground.copy()
+            surface[20:120, :] = -0.6              # the river, y 2040..2090
+            surface[20:120, 80:120] = -10.0        # the trench, x 1040..1060
+            tif(Path(tmp) / "dtm.tif", ground)
+            tif(Path(tmp) / "dsm.tif", surface)
+            terrain = SimpleNamespace(
+                n=51, geotiff_path=Path(tmp) / "dtm.tif",
+                sample=lambda x, y: np.full(np.shape(x), 1.0),
+            )
+            cfg = {"page_limit": 1000, "timeout_s": 1, "max_retries": 0,
+                   "max_pages": 1, "water": True, "land_cover": False}
+            surfaces = surfaces_module.build_surfaces(
+                Plan.of(BBox(1000.0, 2000.0, 1100.0, 2100.0), fetch), Path(tmp),
+                surfaces_cfg=cfg, terrain=terrain, level_raster=Path(tmp) / "dsm.tif",
+            )
+        self.assertEqual(len(surfaces.water), 1)
+        self.assertAlmostEqual(surfaces.water[0].level_nap, -0.6, delta=0.05)
+
     def test_the_ground_is_mended_once_the_water_is_known(self):
         """The streets up to a canal bridge are filled from the street side,
         which only the water says where it is."""

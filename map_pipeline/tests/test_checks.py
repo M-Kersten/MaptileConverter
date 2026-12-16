@@ -91,6 +91,9 @@ class TestBarrierHeightCheck(unittest.TestCase):
     def test_an_awning_eight_metres_up_is_not(self):
         self.assertTrue(self._verdict(self._barriers("awning", 8.5)).passed)
 
+    def test_nor_a_retaining_wall_as_tall_as_its_cutting_is_deep(self):
+        self.assertTrue(self._verdict(self._barriers("retaining_wall", 9.0)).passed)
+
     def test_a_parapet_is_measured_from_its_deck_and_a_wall_under_it_from_the_bed(self):
         """Over a canal the ground is the bed. A parapet stands on the deck
         four metres up; a wall the BGT puts under the bridge stands in the

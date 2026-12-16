@@ -356,7 +356,7 @@ def _read_layout(face, face_index, building, photos, pixels, *, index, crowns, g
             continue
         rgb, weight = rectify_view(
             face, face_index, photo, image, m_per_px=M_PER_PX, faces_index=index,
-            crowns=crowns, target_px_per_m=1.0 / M_PER_PX,
+            crowns=crowns, target_px_per_m=1.0 / M_PER_PX, mask=pixels.mask(photo.path),
         )
         if float(weight.mean()) >= 0.02:
             views.append((rgb, weight))

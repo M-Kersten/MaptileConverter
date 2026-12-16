@@ -675,25 +675,6 @@ class Carriageway:
             lo[k], hi[k] = best[1], best[2]
         return lo, hi
 
-    def push_off(self, xy, margin: float = 0.6, reach: float = 4.0):
-        """A point on the road moved to the kerb and `margin` past it, or None
-        when it is not on the road, or further in than `reach`."""
-        import shapely
-
-        if self.geometry is None:
-            return None
-        point = shapely.Point(float(xy[0]), float(xy[1]))
-        if not self.geometry.contains(point):
-            return None
-        edge = shapely.get_coordinates(
-            shapely.shortest_line(self.geometry.boundary, point)
-        )[0]
-        out = edge - np.asarray(xy, dtype=np.float64)
-        distance = float(np.linalg.norm(out))
-        if distance > reach or distance < 1e-9:
-            return None
-        return edge + out / distance * margin
-
     def section(self, point, normal, **kwargs) -> tuple[float, float] | None:
         lo, hi = self.sections(np.asarray(point)[None], np.asarray(normal)[None], **kwargs)
         if not np.isfinite(lo[0]):
@@ -1514,7 +1495,6 @@ class TrafficSet:
     # from, so neither is read twice. Not saved.
     osm: object = None
     roads: object = None
-    carriageway: object = None
 
     def __len__(self) -> int:
         return sum(len(faces) for _, faces, _ in self.meshes.values())
@@ -1605,7 +1585,6 @@ def build_traffic(
 
     roads = road_index(network, osm)
     result.roads = roads
-    result.carriageway = road
 
     directions = np.zeros((0, 2))
     road_points: list = []

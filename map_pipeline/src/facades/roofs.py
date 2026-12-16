@@ -1,12 +1,14 @@
 """Pitched roofs on table materials, chosen by the colour of their own photo.
 
-A roof steeper than `materials.PITCHED_DEG` wears clay pantiles, dark tiles,
+A roof as steep as `CREASE_DEG` or steeper wears clay pantiles, dark tiles,
 slates or thatch, whichever the median colour of the 8 cm roof photo over the
 building's pitched roof is nearest (`materials.roof_row`); a shed's or a
 hall's pitched roof corrugated steel. Its UVs run along the eaves and up the
 slope, in metres over the size of the row's photograph (contract 4.2), so a
 tile is a tile's size. A flat roof keeps the photo, which shows what stands
-on it.
+on it, and so does a shallow one: 3DBAG folds a flat roof or a curved
+one (the station hall's wave) into shallow facets, and tiles on those make a
+patchwork of what the photo shows as one roof.
 
 The photo is read for its median colour and its share of warm pixels
 (`reading`): the far slope of a ridge roof lies in the flight's shadow, and
@@ -20,10 +22,9 @@ import numpy as np
 from ..materials import material as table_row
 from .materials import PITCHED_DEG, lab, roof_row
 
-# A building's pitched roof smaller than this and shallower than
-# `CREASE_DEG` is a crease in a flat one, as 3DBAG reconstructs it: it keeps
-# the photo. A steeper one is a small roof, a dormer's or a turret's.
-MIN_PITCHED_M2 = 8.0
+# Shallower than this a slope is a crease in a flat or curved roof, as 3DBAG
+# reconstructs it, and keeps the photo. Steeper, it is a roof of tiles,
+# however small: a dormer's or a turret's.
 CREASE_DEG = 25.0
 # Samples per square metre of roof, and at most per building.
 SAMPLES_PER_M2 = 25.0
@@ -49,6 +50,11 @@ def pitched(tris: np.ndarray) -> np.ndarray:
     """Which roof triangles are pitched: facing up, steeper than level."""
     slope = slopes_deg(tris)
     return (slope > PITCHED_DEG) & (slope < 89.0)
+
+
+def tiled(tris: np.ndarray) -> np.ndarray:
+    """Which roof triangles wear tiles: pitched, and no crease."""
+    return pitched(tris) & (slopes_deg(tris) >= CREASE_DEG)
 
 
 def _samples(tris: np.ndarray, rng) -> tuple[np.ndarray, np.ndarray]:
@@ -98,7 +104,7 @@ def atlas_colours(roofs: list[np.ndarray], roof_uv: np.ndarray, roof_page: np.nd
         n = len(tris)
         uv, page = roof_uv[start:start + n], roof_page[start:start + n]
         start += n
-        mask = pitched(tris) & (page >= 0) if n else np.zeros(0, bool)
+        mask = tiled(tris) & (page >= 0) if n else np.zeros(0, bool)
         if not mask.any():
             out.append(None)
             continue
@@ -127,7 +133,7 @@ def image_colours(roofs: list[np.ndarray], image: np.ndarray, world, *, seed: in
     out = []
     for tris in roofs:
         tris = np.asarray(tris, dtype=np.float64).reshape(-1, 3, 3)
-        mask = pitched(tris) if len(tris) else np.zeros(0, bool)
+        mask = tiled(tris) if len(tris) else np.zeros(0, bool)
         if not mask.any():
             out.append(None)
             continue
@@ -168,12 +174,10 @@ def plan_roofs(buildings, colours: list, *, origin=(0.0, 0.0)):
         tris = np.asarray(building.roof_tris, dtype=np.float64).reshape(-1, 3, 3)
         if not len(tris):
             continue
-        on = pitched(tris)
+        on = tiled(tris)
         mine = np.full(len(tris), -1, dtype=np.int16)
         uv = np.zeros((len(tris), 3, 2), dtype=np.float32)
         area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
-        if float(area[on].sum()) < MIN_PITCHED_M2:
-            on &= slopes_deg(tris) >= CREASE_DEG
         if on.any():
             slope = float(np.average(slopes_deg(tris[on]), weights=area[on]))
             colour = colours[index] if index < len(colours) else None
@@ -201,4 +205,4 @@ def plan_roofs(buildings, colours: list, *, origin=(0.0, 0.0)):
 
 
 __all__ = ["atlas_colours", "image_colours", "pitched", "plan_roofs", "reading", "roof_uv",
-           "slopes_deg"]
+           "slopes_deg", "tiled"]

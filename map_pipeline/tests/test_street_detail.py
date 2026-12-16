@@ -214,33 +214,21 @@ class StreetObjectTests(unittest.TestCase):
                     (KIND_BIN, SOURCE_MAPILLARY)]),
         )
 
-    def test_signs_hang_on_walls_and_things_indoors_come_out(self):
+    def test_lights_hang_on_walls_and_things_indoors_come_out(self):
         from src.furniture import KIND_LAMP
         from src.street_objects import (
-            KIND_BIN, KIND_HANGING_SIGN, KIND_SHOP_SIGN, KIND_WALL_LAMP, SOURCE_MAPILLARY,
-            Footprints, StreetObject, place,
+            KIND_BIN, KIND_WALL_LAMP, SOURCE_MAPILLARY, Footprints, StreetObject, place,
         )
 
         footprints = Footprints(SimpleNamespace(buildings=[_building(0, 0, 10, 10)]))
         objects = [
-            StreetObject(KIND_SHOP_SIGN, 5.0, 12.0, SOURCE_MAPILLARY),  # 2 m out from the north wall
-            StreetObject(KIND_HANGING_SIGN, 12.0, 5.0, SOURCE_MAPILLARY),  # east of the east wall
-            StreetObject(KIND_SHOP_SIGN, 5.0, 30.0, SOURCE_MAPILLARY),  # no wall near
             StreetObject(KIND_LAMP, 5.0, 11.0, SOURCE_MAPILLARY),  # on the facade
             StreetObject(KIND_BIN, 9.5, 5.0, SOURCE_MAPILLARY),  # just inside
             StreetObject(KIND_BIN, 5.0, 5.0, SOURCE_MAPILLARY),  # deep inside
         ]
         kept, stats = place(objects, footprints)
         by_kind = {o.kind: o for o in kept}
-        flat = by_kind[KIND_SHOP_SIGN]
-        self.assertAlmostEqual(flat.y, 10.06, delta=0.05)  # on the wall's face
-        # Along it, its local Y (-sin, cos) out to the street, north: the
-        # face its name goes on.
-        np.testing.assert_allclose((-np.sin(flat.spin), np.cos(flat.spin)), (0.0, 1.0), atol=1e-9)
-        hanging = by_kind[KIND_HANGING_SIGN]
-        self.assertAlmostEqual(hanging.x, 10.7, delta=0.05)  # out on its bracket
         self.assertIn(KIND_WALL_LAMP, by_kind)
-        self.assertEqual(stats["signs_without_wall"], 1)
         self.assertEqual(stats["moved_out"], 1)
         self.assertEqual(stats["dropped_indoors"], 1)
         self.assertGreater(by_kind[KIND_BIN].x, 10.0)
@@ -269,18 +257,18 @@ class StreetObjectTests(unittest.TestCase):
 
     def test_mapillary_classes_become_objects(self):
         from src.furniture import KIND_SIGN
-        from src.street_objects import KIND_HANGING_SIGN, KIND_MANHOLE, KIND_SHOP_SIGN, mapillary_objects
+        from src.street_objects import KIND_MANHOLE, KIND_POLE, mapillary_objects
 
         made = mapillary_objects([
-            {"kind": "facade_sign", "value": "object--sign--store", "x": 0, "y": 0, "heading": 90.0},
-            {"kind": "facade_sign", "value": "object--banner", "x": 0, "y": 0, "heading": None},
+            {"kind": "pole", "value": "object--support--pole", "x": 0, "y": 0, "heading": 90.0},
             {"kind": "manhole", "value": "object--catch-basin", "x": 0, "y": 0, "heading": None},
             {"kind": "traffic_sign", "value": "regulatory--no-entry--g1", "x": 0, "y": 0, "heading": 0.0},
             {"kind": None, "value": "object--cctv-camera", "x": 0, "y": 0, "heading": None},
         ])
-        self.assertEqual([o.kind for o in made], [KIND_SHOP_SIGN, KIND_HANGING_SIGN, KIND_MANHOLE, KIND_SIGN])
+        # Not its traffic signs: NDW has those, with their faces.
+        self.assertEqual([o.kind for o in made], [KIND_POLE, KIND_MANHOLE])
         self.assertAlmostEqual(made[0].spin, 0.0)  # a bearing of 90 is east
-        self.assertAlmostEqual(made[2].size, 0.45)
+        self.assertAlmostEqual(made[1].size, 0.45)
 
 
 class TerraceTests(unittest.TestCase):

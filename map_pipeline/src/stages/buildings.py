@@ -196,16 +196,15 @@ def facade_textures(run) -> None:
     table material, each opening set back by its reveal and closed by its
     glass, the parts standing on them (frames, sills, door leaves, shop
     fronts, gutters, roof trims, plinths), the shops' names on their sign
-    boards and signs, every pitched roof on its tiles, their texture sets,
+    boards, every pitched roof on its tiles, their texture sets,
     and the files Blender reads. Sets `facades`, `wall_plan`, `walls` and
-    `parts`, and the furniture's `name_uv`."""
+    `parts`."""
     from ..buildings import save_buildings
     from ..doors import road_index
     from ..facades.parts import build_parts
     from ..facades.roofs import plan_roofs
     from ..facades.sets import write_sets
     from ..facades.walls import cut_walls, plan_walls
-    from ..furniture import save_furniture
     from ..shop_names import NAMES_FILE, name_shops
 
     config, work_dir, buildings = run.config, run.work_dir, run.objects.buildings
@@ -218,12 +217,12 @@ def facade_textures(run) -> None:
         min_quality=float(config.facade.get("drawn_min_quality", 0.5)),
         skip_keys=textures.placements.keys() if textures is not None else (),
         roads=road_index(run.survey.street_osm), ground_at=terrain.sample if terrain is not None else None,
+        glass=run.survey.street_osm.clad_in("glass") if run.survey.street_osm else None,
     )
     walls = cut_walls(buildings, plan, origin=origin)
     parts = build_parts(buildings, plan, walls, faces, origin=origin,
                         ground_at=terrain.sample if terrain is not None else None)
-    furniture = run.objects.furniture
-    names = name_shops(run.survey.street_osm, buildings, walls, parts, furniture, work_dir)
+    names = name_shops(run.survey.street_osm, buildings, walls, parts, work_dir)
     parts = names.parts
     run.objects.wall_plan, run.objects.walls, run.objects.parts, run.objects.wall_faces = plan, walls, parts, faces
     roof_rows, roof_material, roof_uv, roof_stats = plan_roofs(
@@ -240,9 +239,6 @@ def facade_textures(run) -> None:
         buildings, work_dir / "buildings.npz", walls=walls, parts=parts,
         roofs=(roof_material, roof_uv), photo_textures=textures,
     )
-    if names.stats["signs_named"]:
-        furniture.name_uv = names.sign_uv
-        save_furniture(furniture, work_dir / "furniture.npz")
     n_walls = len(walls.materials)
     run.objects.facades = {
         "walls": entries[:n_walls],
@@ -378,8 +374,8 @@ def scene(run) -> dict:
         },
         # Windmill sails, wind turbines and solar panels, as triangles.
         "landmarks": {"file": landmark_file.name} if landmark_file is not None else {},
-        # The material the shops' names wear, one of the walls', which the
-        # shop signs' named faces wear too (`src/shop_names.py`).
+        # The material the shops' names wear, one of the walls'
+        # (`src/shop_names.py`).
         "shop_names": {"material": facades["names"]} if facades.get("names") else {},
     }
 
@@ -441,8 +437,7 @@ def metadata(run) -> dict:
             ),
             "shop names": (
                 "M_shop_names: the names OpenStreetMap gives the shops, each drawn once "
-                "on shop_names.png; on a sign board a quad 5 mm in front of it, on a "
-                "shop sign its face, UV into the name's cell"
+                "on shop_names.png; on a sign board a quad 5 mm in front of it"
             ),
         },
         "landmarks": dict(getattr(buildings, "landmark_stats", {}) or {}),

@@ -292,7 +292,7 @@ SOURCES: tuple[Source, ...] = (
         contributes=(
             "street-level photos that show what each facade looks like: how "
             "many storeys and windows, what colour; the paving's colour; and "
-            "the shop signs, bins, bike racks and signs its detectors found"
+            "the bins, bike racks and lamps its detectors found"
         ),
         toggles=(("photos", "mapillary"),),
         url_path=("photos", "mapillary_url"),

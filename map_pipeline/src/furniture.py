@@ -269,12 +269,10 @@ class FurnitureSet:
     # everything that is one of itself.
     size: np.ndarray = field(default_factory=lambda: np.zeros(0))
     counts: dict[str, int] = field(default_factory=dict)
-    # Per object where known, else None: what the street-object merge adds,
-    # and the cell a shop sign's name is drawn in (`shop_names`, 4 each).
+    # Per object where known, else None: what the street-object merge adds.
     height_m: np.ndarray | None = None
     z_m: np.ndarray | None = None
     source: np.ndarray | None = None
-    name_uv: np.ndarray | None = None
     sources: dict = field(default_factory=dict)
 
     def __len__(self) -> int:
@@ -735,7 +733,6 @@ def build_furniture(
     buildings=None,
     osm=None,
     chargers: list[_Item] | None = None,
-    carriageway=None,
 ) -> FurnitureSet:
     """The plan's poles and street furniture (`bgt`, a `plan.Plan`), and
     the other sources', put on the terrain.
@@ -747,9 +744,9 @@ def build_furniture(
     `roads` (a `traffic.RoadIndex`) turns each piece to its street;
     `buildings` hangs light points on facades and keeps OpenStreetMap's indoor
     objects out; `osm` and `chargers` are the other sources, merged behind the
-    BGT. `carriageway` (a `traffic.Carriageway`) is where nothing those two
-    place may stand: their positions are an address or a mapper's click, and
-    a charging point a metre into the road is a charging point on the kerb.
+    BGT. Where any of it may stand is settled once it is all in
+    (`sign_poles.stand_free`): a charging point a metre into the road is a
+    charging point on the kerb.
     """
     result = FurnitureSet()
     bbox = bgt.bbox
@@ -771,13 +768,6 @@ def build_furniture(
             if not footprints.inside((i.x, i.y))
             and not (i.kind == KIND_CAMERA and footprints.wall((i.x, i.y), WALL_REACH_M))
         )
-    moved = 0
-    if carriageway:
-        for item in extra:
-            pushed = carriageway.push_off((item.x, item.y))
-            if pushed is not None:
-                item.x, item.y = float(pushed[0]), float(pushed[1])
-                moved += 1
     items = merge_sources(items, extra)
     # Pushed off the road or set out from a facade, a few can end up over the
     # edge of the area, where there is no ground to stand on.
@@ -814,7 +804,6 @@ def build_furniture(
     result.counts["bicycles"] = int(result.size[result.kind == KIND_BIKE_RACK].sum())
     result.counts["facing_a_road"] = int(np.isfinite(result.spin).sum())
     result.counts["hung_on_facades"] = hung
-    result.counts["moved_off_the_road"] = moved
     for item in items:
         result.sources[item.source] = result.sources.get(item.source, 0) + 1
     LOG.info(
@@ -843,7 +832,6 @@ def save_furniture(furniture: FurnitureSet, path: Path) -> Path:
         size=column(furniture.size, 0.0),
         z_m=column(furniture.z_m),
         source=column(furniture.source, 0.0).astype(np.int8),
-        name_uv=column(furniture.name_uv, shape=(4,)),
     )
     LOG.info("wrote %s (%d objects)", path, n)
     return path

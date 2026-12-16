@@ -412,7 +412,9 @@ class TestDeckSlab(unittest.TestCase):
         built = self._build([(0.0, 20.0, 4.0), (20.0, 40.0, 5.0)])
         deck = built.tris[built.tri_kind == KIND_DECK]
         vertical = np.abs(self._normals(deck)[:, 2]) < 0.1
-        on_seam = np.all(np.abs(deck[:, :, 0] - 20.0) < 1e-6, axis=1)
+        # Cut where the readings step (`raised._halves`): between the last
+        # one at 4 m and the first at 5, to within half their spacing.
+        on_seam = np.all(np.abs(deck[:, :, 0] - 20.0) < 0.3, axis=1)
         self.assertTrue((vertical & on_seam).any())
 
     def test_a_pier_holds_up_the_underside(self):

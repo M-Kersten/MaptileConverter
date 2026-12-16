@@ -349,6 +349,8 @@ class MapillaryOfflineTests(unittest.TestCase):
             def get(self, url, params=None, timeout=None, headers=None):
                 if url.endswith("/images"):
                     return super().get(url, params, timeout, headers)
+                if url.endswith("/detections"):
+                    return _FakeResponse({"data": []})
                 return _FakeResponse({i: {"thumb_2048_url": signed} for i in params["ids"].split(",")})
 
         cdn_response = requests.Response()
@@ -1038,6 +1040,44 @@ class FacadeCaptureTests(unittest.TestCase):
         self.assertGreater(left_low[0], 150)  # red on the left
         self.assertGreater(right_low[1], 150)  # green on the right
         self.assertGreater(left_high[2], 150)  # blue above 7 m, row 0 at the top
+
+    def test_what_stands_in_front_of_the_wall_in_a_photo_counts_for_little(self) -> None:
+        """Mapillary's segmentation says a cyclist covers the left half of the
+        photo: what it shows there is read at `MASKED_WEIGHT`, not as wall."""
+        from PIL import Image
+
+        from src.facade_capture import MASKED_WEIGHT, PhotoPixels, capture_wall
+        from src.photo_masks import IN_FRONT
+
+        face = self.faces[self.front]
+        photo = photo_at(5.0, -14.0, 0.0, z=2.0, ident="front")
+        photo.rotation = rotation_from_heading(10.0, pitch_deg=12.0)
+        photo.camera = Camera(PERSPECTIVE, 1600, 1200, 0.6)
+        image = _paint_wall(photo, face, lambda u, z: np.full((len(u), 3), 150.0))
+        labels = np.zeros((300, 400), dtype=np.uint8)
+        labels[:, :200] = IN_FRONT
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "front.png"
+            Image.fromarray(image).save(path)
+            Image.fromarray(labels).save(Path(tmp) / "front.mask.png")
+            photo.path = str(path)
+            wall = capture_wall(face, self.front, [photo], PhotoPixels(), m_per_px=0.1)
+            plain = capture_wall(face, self.front, [photo], PhotoPixels(masks=False), m_per_px=0.1)
+        # Where the photo's left half lands on the wall, and its right.
+        from src.camera import project_world
+
+        h, w = wall.weight.shape
+        u = (np.arange(w) + 0.5) / w * face.width_m
+        along = face.start + np.outer(u, (face.end - face.start) / face.width_m)
+        points = np.column_stack([along, np.full(w, face.z_min + 2.0)])
+        pixels, ok = project_world(photo.camera, photo.rotation, photo.centre, points)
+        row = int(h - (2.0 + 0.05) / 0.1)
+        left = ok & (pixels[:, 0] < 0.45 * 1600)
+        right = ok & (pixels[:, 0] > 0.55 * 1600)
+        self.assertTrue(left.any() and right.any())
+        ratio = wall.weight[row, left] / np.maximum(plain.weight[row, left], 1e-6)
+        self.assertTrue(np.allclose(ratio[plain.weight[row, left] > 0.1], MASKED_WEIGHT, atol=0.01))
+        self.assertTrue(np.allclose(wall.weight[row, right], plain.weight[row, right]))
 
     def test_registration_finds_a_shift(self) -> None:
         from src.facade_capture import register_shift

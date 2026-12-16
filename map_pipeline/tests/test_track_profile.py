@@ -181,6 +181,77 @@ class TestTrackProfiles(unittest.TestCase):
         np.testing.assert_array_equal(terrain.measured[far], heights[far])
         self.assertFalse(laid[far].any())
 
+    def test_the_ground_is_cut_along_the_edges_of_the_ballast(self):
+        import shapely
+
+        from src.layered import GroundArea
+        from src.track_profile import split_on_beds
+
+        yard = GroundArea([np.array([[0, 0], [40, 0], [40, 20], [0, 20], [0, 0]], float)], 1, "Grind")
+        raised = GroundArea([np.array([[0, 0], [40, 0], [40, 20], [0, 20], [0, 0]], float)], 1, "Grind", level=1)
+        bed = shapely.LineString([(-5, 10), (45, 10)]).buffer(1.95, cap_style="flat")
+        pieces = split_on_beds([yard, raised], bed)
+        self.assertEqual(len(pieces), 4)
+        ground = [p for p in pieces if p.level == 0]
+        self.assertEqual({p.material for p in ground}, {"Grind"})
+        self.assertAlmostEqual(sum(shapely.Polygon(p.rings[0]).area for p in ground), 800.0, places=3)
+        self.assertTrue(any(abs(shapely.Polygon(p.rings[0]).area - 40 * 3.9) < 1e-6 for p in ground))
+        for p in ground:
+            self.assertTrue(np.allclose(p.rings[0][0], p.rings[0][-1]))
+        # A sliver thinner than a grid square leaves the area whole.
+        self.assertEqual(len(split_on_beds([yard], shapely.box(-5, 19.6, 45, 30))), 1)
+
+    def test_track_in_a_road_is_a_street_tram(self):
+        from src.geo import BBox
+        from src.plan import Plan
+        from src.rails import KIND_METRO, KIND_TRAM, build_rails
+
+        def feature(collection, ident, geometry, **props):
+            return {"id": ident, "geometry": geometry, "properties": {"lokaal_id": ident, **props}}
+
+        road = feature("wegdeel", "road", {"type": "Polygon", "coordinates": [[[0, 0], [60, 0], [60, 8], [0, 8], [0, 0]]]},
+                       functie="ov-baan", relatieve_hoogteligging=0)
+        bed = feature("wegdeel", "bed", {"type": "Polygon", "coordinates": [[[0, 20], [60, 20], [60, 28], [0, 28], [0, 20]]]},
+                      functie="spoorbaan", relatieve_hoogteligging=0)
+        line = lambda ident, y: feature("spoor", ident, {"type": "LineString", "coordinates": [[2, y], [58, y]]},
+                                        functie="sneltram", relatieve_hoogteligging=0)
+        plan = Plan.of(BBox(0, 0, 60, 30), {"wegdeel": [road, bed], "spoor": [line("in_road", 4), line("on_bed", 24)]})
+        rails = build_rails(plan)
+        kinds = {l.ident: l.kind for l in rails.lines}
+        self.assertEqual(kinds, {"in_road": KIND_TRAM, "on_bed": KIND_METRO})
+        self.assertEqual(rails.counts["tracks_in_the_street"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGroundStaysOnTheBeds(unittest.TestCase):
+    def _gravel(self, laid):
+        """A yard of gravel on ground laid at 2.0 m, where the survey reads
+        the ballast's top at 2.15 m: the gravel's heights."""
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.layered import ROAD, GroundArea, build_layered_ground
+        from tests.helpers import _rect_ring
+
+        bbox = BBox(0.0, 0.0, 40.0, 40.0)
+        axis = np.linspace(0.0, 40.0, 81)
+        heights = np.full((81, 81), 2.0, dtype=np.float32)
+        terrain = TerrainResult(
+            heights=heights.copy(), xs=axis, ys=axis, bbox=bbox, center_z_nap=2.0,
+            nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+            coverage_id="t", resolution_m=0.5, measured=heights.copy(),
+        )
+        ground = build_layered_ground(
+            terrain, [GroundArea([_rect_ring(8.0, 8.0, 32.0, 32.0)], ROAD, "Grind", functie="spoorbaan")],
+            prefix="T", ground_at=lambda x, y: np.full(np.shape(x), 2.15),
+            laid=np.full((81, 81), laid),
+        )
+        mesh = ground.mesh
+        gravel = np.unique(np.asarray(mesh.face_loops)[np.repeat(np.asarray(mesh.face_kind) == ROAD, mesh.face_sizes)])
+        return mesh.vertices[gravel, 2]
+
+    def test_the_ground_laid_on_the_beds_is_not_fitted_to_the_ballast_top(self):
+        self.assertLess(float(np.abs(self._gravel(True) - 2.0).max()), 0.01)
+        self.assertGreater(float(np.median(self._gravel(False))), 2.1)

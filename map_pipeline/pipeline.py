@@ -59,6 +59,7 @@ from src.atlases import generate_furniture_texture, generate_tree_texture  # noq
 from src.kit_materials import build_kit_materials  # noqa: E402
 from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
 from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402
+from src.sign_poles import site_of, stand_free  # noqa: E402
 from src.signs import build_signs, drop_covered_posts, save_signs, write_sign_list  # noqa: E402
 from src.furniture import KIND_CHARGER, fetch_chargers  # noqa: E402
 from src.osm_ways import fetch_osm_ways  # noqa: E402
@@ -824,10 +825,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                     terrain=run.survey.terrain,
                     # The signal poles the traffic stage drew with their lights.
                     skip_types=run.objects.traffic.replaces,
-                    # Each piece turned to its road, and off the carriageway.
+                    # Each piece turned to its road.
                     roads=roads,
                     buildings=run.objects.buildings,
-                    carriageway=run.objects.traffic.carriageway,
                     # OpenStreetMap's objects come in below, with Mapillary's,
                     # by `street_details`: one merge for both.
                     osm=None,
@@ -858,11 +858,19 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             run.objects.furniture.counts[FURNITURE_KINDS[KIND_SIGN]] = int(
                 (run.objects.furniture.kind == KIND_SIGN).sum()
             )
-            save_furniture(run.objects.furniture, work_dir / "furniture.npz")
-            LOG.info(
-                "dropped %d BGT sign posts that an NDW pole stands on",
-                dropped,
-            )
+            LOG.info("dropped %d BGT sign posts and Mapillary poles that an NDW pole stands on", dropped)
+    if len(run.objects.furniture):
+        # Everything that stands, where a pole may: one rule for the signs'
+        # poles and every report of a lamppost, bin or post alike.
+        site = run.objects.signs.site or site_of(
+            run.layout.bgt, terrain=run.survey.terrain, deck_plan=run.works.deck_plan,
+            surfaces=run.ground.surfaces, buildings=run.objects.buildings,
+        )
+        stood = stand_free(run.objects.furniture, site)
+        run.objects.furniture.counts.update({f"stood_{key}": value for key, value in stood.items()})
+        LOG.info("street furniture where a pole may stand: %d moved, %d fixed to a wall, %d left out",
+                 stood["moved"], stood["mounted"], stood["dropped"])
+        save_furniture(run.objects.furniture, work_dir / "furniture.npz")
 
     if want_barriers:
         with Stage("walls, fences and hedges (BGT)", next_step(), total):

@@ -467,12 +467,16 @@ def build_rails(bgt) -> RailSet:
     the ground is built: the ground in the railway's own areas is laid to
     them, and a tunnel under the tracks keeps a deck under them.
     """
+    from .plan import ident_of
+
     result = RailSet()
 
     features = bgt.features("spoor")
+    in_street = bgt.idents("street_track")
 
     skipped_kind = 0
     tunnels = 0
+    street = 0
     for feature in features:
         properties = feature.get("properties") or {}
         function = str(properties.get("functie") or "").strip().lower()
@@ -488,6 +492,10 @@ def build_rails(bgt) -> RailSet:
             level = 0
         if level < 0:
             tunnels += 1
+        if ident_of(feature) in in_street:
+            # In a road it is a street tram, whatever runs on it: set in
+            # the road and following it (`plan` rule "street_track").
+            kind, street = KIND_TRAM, street + 1
 
         geometry = feature.get("geometry") or {}
         if geometry.get("type") != "LineString":
@@ -502,6 +510,7 @@ def build_rails(bgt) -> RailSet:
 
     result.counts["tracks_skipped_not_rail"] = skipped_kind
     result.counts["tracks_in_tunnel"] = tunnels
+    result.counts["tracks_in_the_street"] = street
     elevated = sum(1 for line in result.lines if line.level > 0)
     result.counts["tracks_elevated"] = elevated
 

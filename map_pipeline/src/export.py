@@ -73,7 +73,7 @@ ATTRIBUTION = {
         "to read facades. https://www.mapillary.com"
     ),
     "mapillary_objects": (
-        "Positions of shop signs, bins, bike racks, lamps and signs from "
+        "Positions of bins, bike racks, lamps and poles from "
         "Mapillary's map features (CC BY-SA 4.0). https://www.mapillary.com"
     ),
     "osm": (

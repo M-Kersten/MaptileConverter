@@ -8,11 +8,12 @@ import numpy as np
 from tests.helpers import _rect_ring
 
 
-def _canal_street():
+def _canal_street(on_deck=None):
     """A street along x at 3.0 m NAP, crossing a canal along y on a bridge.
 
     The canal is x 1072-1088; the deck x 1070-1090 over the street's width,
-    y 2075-2085, its road in its own paving at level 1.
+    y 2075-2085, its road in its own paving at level 1, or the areas
+    `on_deck`.
     """
     import shapely
 
@@ -39,8 +40,7 @@ def _canal_street():
         GroundArea([_rect_ring(1090.0, 2075.0, 1160.0, 2085.0)], ROAD, "Asfalt"),
         GroundArea([_rect_ring(1000.0, 2072.0, 1070.0, 2075.0)], WALKWAY, "Tegels"),
         GroundArea([_rect_ring(1090.0, 2072.0, 1160.0, 2075.0)], WALKWAY, "Tegels"),
-        GroundArea([_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], ROAD, "Bakstenen", level=1),
-    ]
+    ] + (on_deck or [GroundArea([_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], ROAD, "Bakstenen", level=1)])
     ground = build_layered_ground(terrain, areas, prefix="T", water=[canal])
     deck = StructurePart(rings=[_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], kind=KIND_DECK, level=1)
     plan = plan_decks(
@@ -198,6 +198,74 @@ class StreetOnADeckTests(unittest.TestCase):
             self.assertGreater(float(np.ptp(points[:, 0])), 10.0)
             self.assertGreater(float(points[:, 0].min()), 1070.4)
             self.assertLess(float(points[:, 0].max()), 1089.6)
+
+
+class NeedleOnADeckTests(unittest.TestCase):
+    def test_a_needle_of_pavement_on_the_deck_is_blunted_as_on_the_ground(self):
+        """The BGT's pavement on the deck ends in a 2.5 degree tip at the
+        canal: the kerb's mitre ran 21 m off one over the Catharijnesingel.
+        On the deck as on the ground, the tip goes to the road beside it."""
+        from src.deck_storey import build_storeys
+        from src.layered import HAIRPIN_DEG, ROAD, WALKWAY, GroundArea
+
+        wedge = [(1074.0, 2085.0), (1088.0, 2084.4), (1088.0, 2085.0), (1074.0, 2085.0)]
+        road = [(1070.0, 2075.0), (1090.0, 2075.0), (1090.0, 2085.0), (1088.0, 2085.0),
+                (1088.0, 2084.4), (1074.0, 2085.0), (1070.0, 2085.0), (1070.0, 2075.0)]
+        ground, areas, plan, _, _ = _canal_street(on_deck=[
+            GroundArea([road], ROAD, "Bakstenen", level=1),
+            GroundArea([wedge], WALKWAY, "Tegels", level=1),
+        ])
+        build_storeys(plan, areas, ground)
+        storey = ground.storey
+        xy = np.vstack([ground.mesh.vertices[:, :2], storey.vertices[:, :2]])
+        corners = np.where(storey.faces >= 0, storey.faces, len(ground.mesh.vertices) - 1 - storey.faces)
+        walk = storey.layer == WALKWAY
+        self.assertTrue(walk.any(), "the pavement is on the deck")
+        tri = xy[corners[walk]]
+        total = np.zeros(len(xy))
+        for k in range(3):
+            a = tri[:, (k + 1) % 3] - tri[:, k]
+            b = tri[:, (k + 2) % 3] - tri[:, k]
+            angle = np.degrees(np.abs(np.arctan2(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], (a * b).sum(axis=1))))
+            np.add.at(total, corners[walk][:, k], angle)
+        used = np.unique(corners[walk])
+        self.assertGreaterEqual(total[used].min(), HAIRPIN_DEG)
+
+
+class PathThroughUnderADeckTests(unittest.TestCase):
+    def _path_under_the_deck(self, through):
+        """A footpath along the canal's east bank, under the deck's east end:
+        the faces of it under the deck, by their layer."""
+        import shapely
+
+        from src.deck_storey import build_storeys
+        from src.layered import ROAD, WALKWAY, GroundArea
+
+        path = GroundArea([_rect_ring(1088.0, 2060.0, 1090.0, 2100.0)], WALKWAY, "Tegels")
+        ground, areas, plan, _, _ = _canal_street(on_deck=[
+            GroundArea([_rect_ring(1070.0, 2075.0, 1090.0, 2085.0)], ROAD, "Bakstenen", level=1), path,
+        ])
+        build_storeys(plan, areas, ground, through=through)
+        mesh = ground.mesh
+        sizes = np.asarray(mesh.face_sizes)
+        starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+        centre = np.array([mesh.vertices[mesh.face_loops[s:s + n], :2].mean(axis=0) for s, n in zip(starts, sizes)])
+        under = shapely.contains_xy(shapely.box(1088.0, 2076.0, 1090.0, 2084.0), centre[:, 0], centre[:, 1])
+        return np.asarray(mesh.face_kind)[under]
+
+    def test_a_path_through_under_a_deck_stays_a_path(self):
+        """The cycle path through the Van Sijpesteijntunnel, under the tracks'
+        deck, was made terrain and wore the aerial photo. The plan's
+        underpass goes through: it stays the path it is."""
+        import shapely
+
+        from src.layered import TERRAIN, WALKWAY
+
+        kept = self._path_under_the_deck(shapely.box(1088.0, 2060.0, 1090.0, 2100.0))
+        self.assertTrue(len(kept))
+        self.assertTrue((kept == WALKWAY).all())
+        hidden = self._path_under_the_deck(None)
+        self.assertTrue((hidden == TERRAIN).all())
 
 
 class RailwayDeckTests(unittest.TestCase):

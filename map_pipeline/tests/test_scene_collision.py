@@ -548,6 +548,76 @@ class TestCollisionLayer(unittest.TestCase):
         self.assertAlmostEqual(taller[np.abs(taller[:, 0] - 40) < 1][:, 2].max(), 2.5 + 1.2, places=2)
         self.assertAlmostEqual(taller[np.abs(taller[:, 0] - 70) < 1][:, 2].max(), 1.8, places=2)
 
+    def _bridge_barriers(self, lines, deck_at, areas=()):
+        import tempfile
+
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return {"scheiding_lijn": lines, "scheiding_vlak": list(areas)}.get(collection, []), {}
+
+        class Terrain:
+            def surface(self, x, y):
+                return np.zeros(np.shape(np.atleast_1d(x)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            return barriers_module.build_barriers(
+                Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1, "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(), deck_at=deck_at,
+            )
+
+    def test_a_railing_along_a_bridges_parapet_is_the_parapets(self):
+        """The BGT draws an Oudegracht bridge's parapet twice, a wall and a
+        fence on one line. Both drawn, the railing stood inside the brick and
+        ran out past its ends; past the parapet it stays, running on."""
+        def line(kind, y0, y1):
+            return {"properties": {"type": kind, "relatieve_hoogteligging": 1},
+                    "geometry": {"type": "LineString", "coordinates": [[40, y0], [40, y1]]}}
+
+        def deck_at(x, y):
+            x = np.atleast_1d(np.asarray(x, float))
+            return np.where((x > 35) & (x < 45), 2.5, np.nan)
+
+        built = self._bridge_barriers([line("muur", 20, 60), line("hek", 20, 80)], deck_at)
+        # Mostly the BGT draws the parapet as an area, the wall's own outline.
+        area = {"properties": {"type": "muur", "relatieve_hoogteligging": 1},
+                "geometry": {"type": "Polygon",
+                             "coordinates": [[[39.8, 20], [40.2, 20], [40.2, 60], [39.8, 60], [39.8, 20]]]}}
+        as_area = self._bridge_barriers([line("hek", 20, 80)], deck_at, areas=[area])
+        kinds = list(built.kind_names)
+        on = built.triangles[built.kind == kinds.index("railing")].reshape(-1)
+        y = built.vertices[on, 1]
+        self.assertGreaterEqual(float(y.min()), 60.0 - 0.01)
+        self.assertAlmostEqual(float(y.max()), 80.0, places=2)
+        self.assertAlmostEqual(built.counts["railing_along_parapets_m"], 40.0, places=0)
+        self.assertAlmostEqual(as_area.counts["railing_along_parapets_m"], 40.0, places=0)
+
+    def test_a_fence_where_a_street_runs_onto_a_deck_is_its_railing(self):
+        """A yard's 1.8 m fence at a bridge's end, its foot down the bank,
+        stood up to 5 m tall across the Catharijnesingel's bridge ends. Where
+        the deck is level with the street it is the bridge's railing; under
+        a viaduct 5 m up it stays a fence on the ground."""
+        def fence(x):
+            return {"properties": {"type": "hek", "relatieve_hoogteligging": 0},
+                    "geometry": {"type": "LineString", "coordinates": [[x, 20], [x, 30]]}}
+
+        def deck_at(x, y):
+            x, y = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(y, float))
+            end = (x > 35) & (x < 45) & (y > 25)
+            viaduct = (x > 65) & (x < 75)
+            return np.where(end, 0.3, np.where(viaduct, 5.0, np.nan))
+
+        import src.barriers as barriers_module
+
+        built = self._bridge_barriers([fence(40.0), fence(70.0)], deck_at)
+        v = built.vertices
+        end, under = v[np.abs(v[:, 0] - 40) < 1], v[np.abs(v[:, 0] - 70) < 1]
+        self.assertAlmostEqual(float(end[:, 2].max()), 0.3 + barriers_module.RAILING_M, places=2)
+        self.assertAlmostEqual(float(under[:, 2].max()), 1.8, places=2)
+        self.assertEqual(built.counts["fences_at_a_decks_end"], 1)
+
     def test_a_wall_beside_a_bridges_end_is_a_wing_wall(self):
         """The BGT puts a singel bridge's wing walls on the ground, level 0: a
         garden wall's two metres, its top dropping with the bank into the

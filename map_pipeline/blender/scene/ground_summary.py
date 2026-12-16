@@ -86,7 +86,16 @@ def _layered_summary(layered: dict) -> dict:
         up = [matrix @ v.co for v in mesh.vertices]
         down = [Vector((p.x, p.y, 0.0)) for p in up]
         faces = [tuple(t.vertices) for t in mesh.loop_triangles]
-        return BVHTree.FromPolygons(down, faces), down, up, faces
+        return BVHTree.FromPolygons(down, faces), down, up, faces, BVHTree.FromPolygons(up, faces)
+
+    def height_under(surface, x, y, z):
+        """The height of an object's own face straight under (x, y, z), or,
+        past its edge, of the nearest one laid flat. Two walkways stack
+        where a path runs under a deck that carries one (the cycle path
+        through the Van Sijpesteijntunnel): laid flat, either answers, and
+        the path read 7 m under the deck's."""
+        hit, *_ = surface[4].ray_cast(Vector((x, y, z + 0.05)), Vector((0.0, 0.0, -1.0)), 1.0)
+        return hit.z if hit is not None else height_on(surface[:4], x, y)
 
     raw, evaluated = 0, 0
     heights: dict[str, list] = {}
@@ -123,9 +132,10 @@ def _layered_summary(layered: dict) -> dict:
                 beyond[role] = max(beyond.get(role, 0.0), past)
             # Straight up from the ground the layer is part of: a road or a
             # lawn reads 0, a walkway its kerb.
-            surfaces = [own_surface(obj)] if role == "walkway" else grounds
+            mine = own_surface(obj) if role == "walkway" else None
             for x, y, z in world:
-                gaps = [z - g for g in (height_on(s, x, y) for s in surfaces) if g is not None]
+                below = [height_under(mine, x, y, z)] if mine else [height_on(s, x, y) for s in grounds]
+                gaps = [z - g for g in below if g is not None]
                 gaps = [g for g in gaps if np.isfinite(g)]
                 if not gaps:
                     missed[role] = missed.get(role, 0) + 1

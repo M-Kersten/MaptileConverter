@@ -120,6 +120,57 @@ class TestPlan(unittest.TestCase):
             panel = (mesh.opening_id == k) & (mesh.role == ROLE_PANEL)
             self.assertAlmostEqual(float(area[panel].sum()), recess.width * recess.height, places=6)
 
+    def test_the_walls_inside_a_glass_outline_are_glass(self):
+        """Mapped as glass (`osm_ways.OsmData.clad`), a wall is a curtain of
+        glass whatever its building's era; the shop beside it keeps its
+        windows."""
+        import shapely
+
+        tower = _box("NL.IMBAG.Pand.5", 0, 0, 20, 20, 40.0, build_year=1977, function=1, floors=12)
+        shop = _box("NL.IMBAG.Pand.6", 50, 0, 70, 20, 12.0, build_year=1977, function=1, floors=3)
+        tower.archetype = shop.archetype = ARCH_RETAIL
+        buildings = BuildingSet([tower, shop])
+        plan = plan_walls(buildings, _faces(buildings), glass=shapely.box(-1, -1, 21, 21))
+        kinds = {}
+        for face, layout, _era in plan.layouts.values():
+            kinds.setdefault(face.building, set()).update(o.kind for o in layout.openings)
+        self.assertEqual(kinds[0], {"glass"})
+        self.assertNotIn("glass", kinds[1])
+
+    def test_a_wall_of_glass_high_over_a_road_is_glass_where_the_wall_is(self):
+        """The Bruggebouw spans the road: its wall starts 8 m over the
+        ground. Its glass is on that wall, not from the road up."""
+        from src.buildings import ARCH_GLASSHOUSE
+        from src.facades.layouts import kind_layout
+
+        out = kind_layout(ARCH_GLASSHOUSE, face=0, width_m=30.0, z_min=8.0, z_max=20.0,
+                          ground_z=0.0, eave_z=20.0, year=1975, entrance=False, at_ground=False)
+        z0, z1 = min(o.z0 for o in out.openings), max(o.z1 for o in out.openings)
+        self.assertGreaterEqual(z0, 8.0)
+        self.assertLessEqual(z1, 20.0)
+        self.assertGreater(z1 - z0, 11.0)
+
+    def test_a_neighbour_closes_only_the_glass_panels_it_stands_before(self):
+        """A low block 0.3 m off the foot of a tower's glass wall: the panels
+        behind it go, the rest of the wall stays glass."""
+        import shapely
+
+        tower = _box("NL.IMBAG.Pand.5", 0, 0, 20, 20, 40.0, build_year=1977, function=1, floors=12)
+        block = _box("NL.IMBAG.Pand.6", 20.3, 0, 30, 6, 10.0, build_year=1977, function=1, floors=3)
+        tower.archetype = block.archetype = ARCH_RETAIL
+        buildings = BuildingSet([tower, block])
+        faces = _faces(buildings)
+        plan = plan_walls(buildings, faces, glass=shapely.box(-1, -1, 20.1, 21))
+        east = [l for f, l, _ in plan.layouts.values()
+                if f.building == 0 and f.normal[0] > 0.9 and f.z_max > 30.0]
+        self.assertTrue(east)
+        panels = [o for layout in east for o in layout.openings]
+        self.assertTrue(panels and {o.kind for o in panels} == {"glass"})
+        self.assertGreater(len(panels), 30)  # most of a 20 by 40 m wall still glass
+        start = min(f.start[1] for f, _l, _ in plan.layouts.values() if f.building == 0 and f.normal[0] > 0.9)
+        behind = [o for o in panels if start + o.x0 < 6.0 and o.z0 < 10.0]
+        self.assertEqual(behind, [])
+
     def test_a_wind_turbine_gets_no_windows(self):
         from src.buildings import assign_archetypes
 
@@ -432,6 +483,30 @@ class TestParts(unittest.TestCase):
         d = np.asarray(points).reshape(-1, 3) - recess.origin
         return d @ recess.along, -(d @ recess.inward), d[:, 2]
 
+    def test_a_tall_wall_of_glass_has_a_bar_at_every_storey(self):
+        """A curtain wall 40 m high is not one pane: a panel to each storey,
+        as on the station's hall, and the upright bars."""
+        import shapely
+
+        from src.facades.parts import PART_KINDS, build_parts
+
+        tower = _box("NL.IMBAG.Pand.5", 0, 0, 20, 20, 40.0, build_year=1977, function=1, floors=12)
+        tower.archetype = ARCH_RETAIL
+        buildings = BuildingSet([tower])
+        faces = _faces(buildings)
+        plan = plan_walls(buildings, faces, glass=shapely.box(-1, -1, 21, 21))
+        walls = cut_walls(buildings, plan)
+        parts = build_parts(buildings, plan, walls, faces)
+        glass = [k for k, r in enumerate(walls.openings) if r.kind == "glass"]
+        first = walls.openings[glass[0]]
+        wall = [k for k in glass if np.allclose(walls.openings[k].along, first.along)
+                and abs(np.dot(walls.openings[k].origin - first.origin, walls.openings[k].inward)) < 1e-6]
+        rows = {round(float(walls.openings[k].origin[2]), 1) for k in wall}
+        self.assertGreaterEqual(len(rows), 9, "about one row of panels every storey")
+        bars = parts.tris[np.isin(parts.opening, wall) & (parts.kind == PART_KINDS.index("bar"))]
+        s, _e, _z = self._local(first, bars)
+        self.assertGreater(len(np.unique(np.round(s))), 10, "uprights across 20 m")
+
     def test_each_part_sits_where_its_opening_is(self):
         """A frame round the panel, standing out of it but not out of the
         wall; the glass on the panel; a sill under the rim, standing out of
@@ -591,22 +666,23 @@ class TestRoofs(unittest.TestCase):
         self.assertAlmostEqual(float(south[2, 1] - south[1, 1]), np.hypot(4, 4) / size, places=4)
         self.assertEqual(stats["Dak_Pannen_Rood"]["roofs"], 1)
 
-    def test_a_small_steep_roof_wears_tiles_and_a_crease_keeps_the_photo(self):
-        """No pitched roof keeps the photo but a crease 3DBAG made in a flat
-        one: small and shallow."""
+    def test_a_small_steep_roof_wears_tiles_and_a_wide_shallow_one_its_photo(self):
+        """Tiles go by the slope, not the size: a dormer-sized roof at 45
+        degrees wears them, a hall's wave of 14-degree facets keeps its
+        photo, which shows it as one roof."""
         from src.facades.roofs import plan_roofs
 
-        def gabled(identifier, x0, rise):
-            b = _box(identifier, x0, 0, x0 + 2, 2, 6.0, build_year=1930)
-            a, c, e = [x0, 0, 6], [x0 + 2, 0, 6], [x0, 1, 6 + rise]
-            b.roof_tris = np.array([[a, c, [x0 + 2, 1, 6 + rise]], [a, [x0 + 2, 1, 6 + rise], e]], dtype=float)
+        def gabled(identifier, x0, width, rise):
+            b = _box(identifier, x0, 0, x0 + width, 2, 6.0, build_year=1930)
+            a, c, e = [x0, 0, 6], [x0 + width, 0, 6], [x0, 1, 6 + rise]
+            b.roof_tris = np.array([[a, c, [x0 + width, 1, 6 + rise]], [a, [x0 + width, 1, 6 + rise], e]],
+                                   dtype=float)
             return b
 
-        steep, crease = gabled("NL.IMBAG.Pand.1", 0, 1.0), gabled("NL.IMBAG.Pand.2", 10, 0.3)
-        _rows, which, _uv, _stats = plan_roofs(BuildingSet([steep, crease]), [None, None])
+        steep, hall = gabled("NL.IMBAG.Pand.1", 0, 2, 1.0), gabled("NL.IMBAG.Pand.2", 10, 200, 0.25)
+        _rows, which, _uv, _stats = plan_roofs(BuildingSet([steep, hall]), [None, None])
         self.assertTrue((which[:2] >= 0).all())  # 45 degrees, 2.8 m2
-        self.assertTrue((which[2:] == -1).all())  # 17 degrees, 2.1 m2
-
+        self.assertTrue((which[2:] == -1).all())  # 14 degrees, 206 m2
 
 if __name__ == "__main__":
     unittest.main()

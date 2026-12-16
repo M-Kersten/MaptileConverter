@@ -286,11 +286,20 @@ SHIP_CLEARANCE_M = 0.15
 WATER_SPREAD_M = 0.1
 # Water polygons this close together are one water, at one level.
 WATER_JOIN_M = 1.0
+# Over a tunnel under the water the survey may have seen it being built: the
+# Maasdeltatunnel's trench, dug dry 10 m down in the river, read as the
+# river's surface and set it 9.5 m low, its banks a 10 m wall of stone. The
+# returns this near a tunnel are left out; at 10 m the trench's sides still
+# pulled the river down to -1.76 m NAP, at this to -0.60.
+TUNNEL_PIT_M = 25.0
 
 
-def _water_samples(rings, raster, bounds, nodata_cutoff) -> np.ndarray:
-    """The surveyed heights inside one water polygon."""
+def _water_samples(rings, raster, bounds, nodata_cutoff, skip=None) -> np.ndarray:
+    """The surveyed heights inside one water polygon, but not in `skip`, a
+    mask of the raster's cells, if given."""
     mask = rasterize_rings([rings], bounds, raster.shape)
+    if skip is not None:
+        mask &= ~skip
     samples = raster[mask]
     return samples[np.isfinite(samples) & (samples < nodata_cutoff)]
 
@@ -450,8 +459,17 @@ def build_surfaces(
                     dataset.bounds.left, dataset.bounds.bottom,
                     dataset.bounds.right, dataset.bounds.top,
                 )
+        # Not near a tunnel under it (`TUNNEL_PIT_M`).
+        pits = [p.shape.buffer(TUNNEL_PIT_M) for p in plan.parts if p.collection == "tunneldeel"]
+        skip = None
+        if pits:
+            skip = rasterize_rings(
+                [[np.asarray(part.exterior.coords)[:, :2], *(np.asarray(h.coords)[:, :2] for h in part.interiors)]
+                 for part in shapely.get_parts(shapely.union_all(np.array(pits, dtype=object)))],
+                level_bounds, level_source.shape,
+            )
         samples = [
-            _water_samples(rings, level_source, level_bounds, NODATA_CUTOFF)
+            _water_samples(rings, level_source, level_bounds, NODATA_CUTOFF, skip)
             for rings in found
         ]
         banks = [_bank_level(rings, raster, raster_bounds, NODATA_CUTOFF) for rings in found]

@@ -23,13 +23,14 @@ from ..plan import Plan
 from ..railings import guarded_area
 from ..rails import KIND_NAMES as RAIL_KIND_NAMES
 from ..structures import KIND_NAMES as STRUCTURE_KIND_NAMES
+from ..track_profile import split_on_beds
 from ..structures import (
     deck_outlines,
     fill_approaches,
     fill_under_decks,
 )
 from ..surfaces import build_surfaces, write_land_cover
-from ..tunnel_ground import lift_area_tunnels, plan_area_tunnels
+from ..tunnel_ground import dig_approaches, lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
 
 LOG = logging.getLogger(__name__)
@@ -68,6 +69,12 @@ def bgt_surfaces(run) -> None:
             timeout=float(config.terrain["timeout_s"]),
             max_retries=int(config.terrain["max_retries"]),
         )
+    # A tunnel's approaches the survey was flown before are drawn from the
+    # BGT into it and into the grid, before anything reads them: the mouths,
+    # the walls, the kerbs. Under the bridges over them, as high as the
+    # surface model has those.
+    if want_structures and config.structures.get("tunnels", True):
+        run.works.approaches = dig_approaches(run.layout.bgt, terrain, surface=level_dsm)
 
     # The survey has no ground on a canal bridge's ramps: AHN files
     # them with the bridge, and the hole, filled in from all round,
@@ -170,9 +177,11 @@ def terrain_and_layers(run) -> None:
                 lifted["nodes_lifted"], lifted["median_lift_m"], lifted["largest_lift_m"],
             )
     survey = raster_sampler(dtm_tif) if dtm_tif.is_file() else None
+    profiles = run.layout.track_profiles
     ground_layers = build_layered_ground(
         terrain,
-        surfaces.areas,
+        # Cut along the tracks' beds, so the ground under them lies on them.
+        split_on_beds(surfaces.areas, profiles.footprint()) if profiles is not None else surfaces.areas,
         prefix=str(settings["prefix"]),
         tolerance_m=float(settings["tolerance_m"]),
         outline_m=float(settings["outline_m"]),
@@ -183,6 +192,7 @@ def terrain_and_layers(run) -> None:
         ),
         # Carved in as ditches and canals; no water surface is drawn.
         water=surfaces.water,
+        laid=laid,
         quays=surfaces.quays,
         ditch_depth_m=float(settings["ditch_depth_m"]),
         square_m=float(settings["square_m"]),
@@ -478,6 +488,11 @@ def metadata(run) -> dict:
                 "water over the tunnel: no open dataset carries Dutch "
                 "tunnel depths"
             ),
+            **({"tunnel_approaches": (
+                "drawn from the BGT, not measured: the AHN was flown before "
+                "they were dug, and read the ground they were dug from "
+                "(approaches_drawn)"
+            )} if run.works.approaches else {}),
             "tunnels": structures.tunnels.stats() if len(structures.tunnels) else [],
         },
     }

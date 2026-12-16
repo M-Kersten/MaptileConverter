@@ -40,6 +40,11 @@ GABLE_M = 1.0
 # wall's ends.
 OPENING_GAP_M = 0.1
 
+# A wall of glass: panels about this wide and one storey high, a strip of
+# wall between them, so a neighbour against part of it closes only the
+# panels it stands before (`walls.blind_openings`).
+GLASS_PANEL_M = 3.6
+
 # Appendix B: a shed's roller door, and the door beside it.
 ROLLER_W_M, ROLLER_H_M = 4.0, 4.2
 ROLLER_EVERY_M = 16.0
@@ -164,8 +169,16 @@ def kind_layout(archetype: int, *, face: int, width_m: float, z_min: float, z_ma
             out.openings.append(Opening("door", c - 1.0, c + 1.0, g0, g0 + 2.4))
         return out
     if archetype == GLASSHOUSE:
-        if width_m > 0.6 and height > 1.0:
-            out.openings.append(Opening("glass", 0.1, width_m - 0.1, g0 + 0.4, eave - 0.1))
+        # On the wall itself: one high over a road (the Bruggebouw) starts
+        # far above its ground.
+        gap = OPENING_GAP_M
+        z0, z1 = max(g0, z_min) + 0.4, min(eave, z_max) - gap
+        if width_m < 0.6 or z1 - z0 < 0.6:
+            return out
+        xs = np.linspace(gap, width_m, max(1, round((width_m - gap) / GLASS_PANEL_M)) + 1)
+        zs = np.linspace(z0, z1 + gap, max(1, round((z1 - z0) / GLASS_PANEL_M)) + 1)
+        out.openings += [Opening("glass", float(a), float(b - gap), float(c), float(d - gap))
+                         for a, b in zip(xs[:-1], xs[1:]) for c, d in zip(zs[:-1], zs[1:])]
         return out
     if archetype == PARKING:
         storeys = max(1, int(round(height / 3.0)))

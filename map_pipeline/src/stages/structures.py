@@ -73,7 +73,8 @@ def decks(run) -> None:
             return
         if ground_layers is not None:
             build_storeys(deck_plan, surfaces.areas, ground_layers,
-                          beds=run.layout.bgt.union("track_bed_on_deck"))
+                          beds=run.layout.bgt.union("track_bed_on_deck"),
+                          through=run.layout.bgt.union("underpass"))
             ground_layers.save(run.work_dir)
 
 
@@ -230,6 +231,7 @@ def bridges_and_tunnels(run) -> None:
     if structures.bridges or structures.locks or structures.weirs:
         write_bridge_list(structures, config.geo, out_dir)
 
+    structures.counts.update(run.works.approaches)
     if mouths_cut is not None:
         # The ground was built with a hole behind each mouth.
         structures.counts.update(mouths_cut)
@@ -331,7 +333,9 @@ def rail_beds(run):
         platforms=outlines,
     )
     profiles = run.layout.plan_tracks()
-    laid_stats, laid = lay_rail_beds(terrain, profiles, rail_areas(surfaces.areas))
+    # The railway's own areas, and under every bed a grid square beyond
+    # it, whatever the BGT calls the ground there: the track owns it.
+    laid_stats, laid = lay_rail_beds(terrain, profiles, rail_areas(surfaces.areas) + [profiles.footprint().buffer(1.0)])
     profiles.counts.update({f"ground_{key}": value for key, value in laid_stats.items()})
     LOG.info(
         "ground on the tracks' beds: %d grid nodes laid, %d raised (at most %.2f m), "

@@ -111,8 +111,10 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
         # An awning or a canopy is meant to be up in the air; everything else
         # is meant to be standing on the pavement, and 8 m of garden wall is a
         # mistake. The awnings used to be measured too, and one 8 m up over a
-        # station forecourt sat exactly on the limit.
-        standing = all_but(("awning", "canopy"))
+        # station forecourt sat exactly on the limit. A retaining wall stands
+        # as tall as the fall it holds back: 9 m beside the Maasdeltatunnel's
+        # north cutting.
+        standing = all_but(("awning", "canopy", "retaining_wall"))
         tallest = float(above[standing].max()) if standing.any() else 0.0
         where_tall = vertices[np.flatnonzero(standing)[np.argmax(above[standing])]] if standing.any() else None
         report.add(

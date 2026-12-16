@@ -717,14 +717,18 @@ def save_signs(signs: SignSet, path: Path) -> Path:
 
 
 def drop_covered_posts(furniture, signs: SignSet, *, radius_m: float = 3.0, sign_kind: int = 3) -> int:
-    """Take the BGT's bare sign posts out where an NDW pole stands.
+    """Take the BGT's bare sign posts out where an NDW pole stands, and
+    Mapillary's bare poles within `street_objects.MAPILLARY_WITHIN_M`.
 
     The BGT surveyed the post; NDW surveyed the signs on it. Drawn twice it is
     two poles a metre apart, one of them with nothing on it.
     """
+    from .street_objects import KIND_POLE, MAPILLARY_WITHIN_M, SOURCE_MAPILLARY
+
     if furniture is None or not len(furniture) or not len(signs.pole_xy):
         return 0
-    is_post = furniture.kind == sign_kind
+    seen = furniture.source == SOURCE_MAPILLARY if furniture.source is not None else np.zeros(len(furniture.kind), bool)
+    is_post = (furniture.kind == sign_kind) | ((furniture.kind == KIND_POLE) & seen)
     if not is_post.any():
         return 0
     # A few dozen posts against a few hundred poles: a plain distance matrix.
@@ -735,13 +739,14 @@ def drop_covered_posts(furniture, signs: SignSet, *, radius_m: float = 3.0, sign
         d = np.hypot(posts[:, None, 0] - chunk[None, :, 0], posts[:, None, 1] - chunk[None, :, 1])
         distance = np.minimum(distance, d.min(axis=1))
     covered = np.zeros(len(furniture), dtype=bool)
-    covered[np.nonzero(is_post)[0][distance <= radius_m]] = True
+    reach = np.where(seen[is_post], MAPILLARY_WITHIN_M, radius_m)
+    covered[np.nonzero(is_post)[0][distance <= reach]] = True
     if not covered.any():
         return 0
     keep = ~covered
     # Every column of one row per object goes with it: a column left whole
     # puts each later object's spin, size and height on the one before it.
-    for name in ("xy", "kind", "ground_z_nap", "spin", "size", "height_m", "z_m", "source", "name_uv"):
+    for name in ("xy", "kind", "ground_z_nap", "spin", "size", "height_m", "z_m", "source"):
         column = getattr(furniture, name, None)
         if column is not None and len(column) == len(keep):
             setattr(furniture, name, column[keep])

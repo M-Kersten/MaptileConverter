@@ -295,3 +295,31 @@ class TestDecksOverLand(unittest.TestCase):
 
         plan = self._ramp_plan(self._ramp_survey, polygons=[shapely.box(-2.0, -3.0, 30.0, 3.0)])
         self.assertEqual(sum(1 for t in plan.tunnels if t.ramp), 0)
+
+
+class TestCutWhereTheHeightChanges(unittest.TestCase):
+    def test_a_square_with_a_ramp_is_cut_at_the_top_of_the_ramp(self):
+        """A plaza at 10 m from x 0 to 30 and a ramp down to the street from
+        x 30 to 50, as one BGT footpath (the Jaarbeursplein): cut at its
+        middle (x 25), the half with the ramp took a plane under the plaza
+        too. Cut where the survey bends, each half is one plane."""
+        import shapely
+
+        from src.raised import _halves
+
+        polygon = shapely.box(0.0, 0.0, 50.0, 20.0)
+        gx, gy = np.meshgrid(np.arange(0.25, 50.0, 0.5), np.arange(0.25, 20.0, 0.5))
+        points = np.column_stack([gx.ravel(), gy.ravel()])
+        z = np.where(points[:, 0] < 30.0, 10.0, 10.0 - 0.38 * (points[:, 0] - 30.0))
+        halves = _halves(polygon, points, z)
+        self.assertEqual(len(halves), 2)
+        seam = halves[0].intersection(halves[1]).union(halves[0].boundary.intersection(halves[1].boundary))
+        self.assertAlmostEqual(float(np.mean(shapely.get_coordinates(seam)[:, 0])), 30.0, delta=2.0)
+
+    def test_with_no_readings_it_is_cut_at_its_middle(self):
+        import shapely
+
+        from src.raised import _halves
+
+        halves = _halves(shapely.box(0.0, 0.0, 50.0, 20.0), np.zeros((0, 2)), np.zeros(0))
+        self.assertEqual(sorted(round(h.area) for h in halves), [500, 500])

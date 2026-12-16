@@ -495,5 +495,56 @@ class TestWallChecks(unittest.TestCase):
         self.assertTrue(reaching.passed)
 
 
+class TestRaisedBarriers(unittest.TestCase):
+    def test_a_raised_wall_is_drawn_only_where_its_deck_is(self):
+        """A fence 100 m long over a deck 10 m wide: the 10 m over it stays,
+        the rest would stand on the ground; with no deck, none of it."""
+        import shapely
+
+        from src.barriers import _carried_part
+
+        deck = shapely.box(45, -5, 55, 5)
+        deck_at = lambda x, y: np.where(shapely.contains_xy(deck, np.asarray(x), np.asarray(y)), 6.0, np.nan)
+        fence = {"type": "LineString", "coordinates": [[0, 0], [100, 0]]}
+        part = shapely.geometry.shape(_carried_part(fence, deck_at))
+        self.assertAlmostEqual(part.length, 10.0, delta=1.0)
+        self.assertGreaterEqual(part.bounds[0], 44.0)
+        self.assertLessEqual(part.bounds[2], 56.0)
+        inside = {"type": "LineString", "coordinates": [[46, 0], [54, 0]]}
+        self.assertIs(_carried_part(inside, deck_at), inside)
+        self.assertIsNone(_carried_part(fence, lambda x, y: np.full(np.shape(x), np.nan)))
+
+    def test_a_fence_is_cut_to_its_deck_and_a_canopy_is_not(self):
+        """A fence and a canopy, both over the ground and 40 m long, with a
+        deck under their first 10 m: the fence, a railing up there, is drawn
+        there only; the
+        canopy hangs on its own posts and is drawn whole."""
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        deck = shapely.box(0, -5, 10, 25)
+        deck_at = lambda x, y, reach=0.6: np.where(  # noqa: E731
+            shapely.dwithin(deck, shapely.points(np.atleast_1d(x), np.atleast_1d(y)), reach), 6.0, np.nan)
+        polygons = [{"properties": {"type": "overkapping", "relatieve_hoogteligging": 1},
+                     "geometry": shapely.geometry.mapping(shapely.box(0, 10, 40, 20))}]
+        lines = [{"properties": {"type": "hek", "relatieve_hoogteligging": 1},
+                  "geometry": {"type": "LineString", "coordinates": [[0, 0], [40, 0]]}}]
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return {"scheiding_vlak": [], "scheiding_lijn": lines,
+                    "overigbouwwerk": polygons}.get(collection, []), {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            built = barriers_module.build_barriers(
+                Plan.of(BBox(-10.0, -10.0, 60.0, 60.0), fake_fetch), Path(tmp),
+                barriers_cfg={"page_limit": 10, "timeout_s": 1, "max_retries": 1, "max_pages": 1},
+                terrain=Terrain(lambda x, y: 1.0), deck_at=deck_at,
+            )
+        names = list(built.kind_names)
+        for name, reach in (("railing", 11.0), ("canopy", 40.0)):
+            xs = built.vertices[built.triangles[built.kind == names.index(name)]][..., 0]
+            self.assertAlmostEqual(float(xs.max()), reach, delta=1.0, msg=name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,10 @@ drawn to fit what is known:
   the survey just outside is compared with the ground just inside; where it is
   `PORTAL_DROP_M` lower, that stretch is a mouth, and the road there is at the
   height read just outside it. A tunnel cut by the edge of the area has no
-  portal there: the road carries on underground.
+  portal there: the road carries on underground. Where the survey was flown
+  before the approaches were dug, as over the Maasdeltatunnel, they are drawn
+  from the BGT into it first (`tunnel_ground.dig_approaches`), and the mouths
+  read off that.
 * **Below what is above it.** The road stays a clearance and a roof
   (`CLEARANCE_M`, `ROOF_M`) under the ground on the tunnel, or under the bed of
   the water it crosses. No open dataset here measures a river bed; the bed
@@ -32,7 +35,7 @@ drawn to fit what is known:
   point: the highest profile that meets all of that is the one drawn.
 
 It is still the one piece of this model that is drawn rather than measured,
-apart from its mouths, and `metadata.json` says so.
+apart from its mouths where the survey saw them, and `metadata.json` says so.
 """
 
 from __future__ import annotations

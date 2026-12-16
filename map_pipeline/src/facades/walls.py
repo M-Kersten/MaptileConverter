@@ -28,7 +28,8 @@ from ..facade_layout import FacadeLayout, era_for
 from ..facade_uv import wall_face_keys
 from ..materials import material as table_row
 from ..buildings import (
-    ARCH_APARTMENT as APARTMENT, ARCH_BARN as BARN, ARCH_CHURCH as CHURCH, ARCH_HOUSE as HOUSE,
+    ARCH_APARTMENT as APARTMENT, ARCH_BARN as BARN, ARCH_CHURCH as CHURCH,
+    ARCH_GLASSHOUSE as GLASSHOUSE, ARCH_HOUSE as HOUSE,
     ARCH_MONUMENTAL as MONUMENTAL, ARCH_OFFICE as OFFICE, ARCH_RETAIL as RETAIL,
     ARCH_SCHOOL as SCHOOL, is_slender,
 )
@@ -241,7 +242,8 @@ def ground_in_front(face, building, ground_at) -> float | None:
 
 
 def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict | None = None,
-               min_quality: float = 0.5, skip_keys=(), roads=None, ground_at=None) -> WallPlan:
+               min_quality: float = 0.5, skip_keys=(), roads=None, ground_at=None,
+               glass=None) -> WallPlan:
     """The material of every building's walls and the layout of every exposed
     wall big enough to hold an opening.
 
@@ -253,8 +255,13 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
     their own photo, which keep it; `roads` the streets
     (`doors.road_index`), which decide which walls face one and so where
     the doors go; `ground_at(x, y)` the terrain's height, for the walls
-    whose street runs higher than their building's ground.
+    whose street runs higher than their building's ground. A wall whose
+    middle is inside `glass` (shapely, RD: `osm_ways.OsmData.clad_in`) is a
+    curtain of glass, laid out as a glasshouse's wall is, whatever its era
+    or its photos say: the station's hall read as 1977 concrete.
     """
+    import shapely
+
     layouts = layouts or {}
     plan = WallPlan()
     ids = {i: b.identifier for i, b in enumerate(buildings.buildings)}
@@ -312,7 +319,7 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
             widest[face.building] = index
 
     counts = {"walls": 0, "measured": 0, "data+colour": 0, "data": 0, "kind": 0, "openings": 0,
-              "blind_dropped": 0, "raised_ground": 0}
+              "blind_dropped": 0, "raised_ground": 0, "glass": 0}
     for index in chosen:
         face = faces[index]
         building = buildings.buildings[face.building]
@@ -332,9 +339,12 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
             own_door and street[index] == 2 and face.width_m >= HOUSE_DOOR_MIN_M)
         ground = ground_in_front(face, building, ground_at)
         counts["raised_ground"] += ground is not None
+        clear = glass is not None and bool(shapely.contains_xy(glass, *(0.5 * (face.start + face.end))))
+        counts["glass"] += clear
         layout = face_layout(
-            index, face, building, archetype=building.archetype, entrance=entrance,
-            wall_rgb=rgb, measured=None if face.building in kinds else measured,
+            index, face, building, archetype=GLASSHOUSE if clear else building.archetype,
+            entrance=entrance, wall_rgb=rgb,
+            measured=None if face.building in kinds or clear else measured,
             storeys=storeys.get(face.building, (None, None)), min_quality=min_quality,
             ground_z=ground,
         )
@@ -364,10 +374,10 @@ def plan_walls(buildings, faces, *, layouts: dict | None = None, facades: dict |
     LOG.info(
         "walls: %d exposed walls laid out (%d by kind, %d from the registers, %d measured, "
         "%d in measured colours), %d openings; %d facing a street, %d on raised ground; "
-        "%d openings against a neighbour left out",
+        "%d openings against a neighbour left out; %d walls of glass",
         counts["walls"], counts["kind"], counts["data"], counts["measured"],
         counts["data+colour"], counts["openings"], len(plan.street), counts["raised_ground"],
-        counts["blind_dropped"],
+        counts["blind_dropped"], counts["glass"],
     )
     return plan
 

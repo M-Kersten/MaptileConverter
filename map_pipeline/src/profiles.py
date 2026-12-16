@@ -266,14 +266,27 @@ def holding_walls(plan, survey_at) -> list:
     wharves' (`layered.build_layered_ground` ``walls``), with a top edge at
     the ground above and a foot at the ground below. Without them the floor of
     a ramp ran from the street's edge down to the middle of the ramp, and the
-    street beside it sagged into it."""
+    street beside it sagged into it.
+
+    And its quay walls ("kademuur") away from the water: the BGT draws the
+    sides of the Maasdeltatunnel's south cutting so, and without them its
+    banks were bare earth, sheer on one side and a saw-tooth on the other.
+    At the water a quay wall is the harbour's (`harbour.QUAY_REACH_M`)."""
     import shapely
 
+    from .harbour import QUAY_REACH_M
+
+    wet = [p.shape for p in plan.parts if p.collection == "waterdeel"]
+    wet = shapely.union_all(np.array(wet, dtype=object)) if wet else None
     out = []
     for part in plan.parts:
         if part.collection not in ("scheiding_vlak", "scheiding_lijn") or part.level != 0:
             continue
-        if not str(part.kind).lower().startswith("muur"):
+        kind = str(part.kind).lower()
+        quay = kind == "kademuur"
+        if not (kind.startswith("muur") or quay):
+            continue
+        if quay and wet is not None and shapely.dwithin(part.shape, wet, QUAY_REACH_M):
             continue
         wall = part.shape
         if wall.geom_type in ("LineString", "MultiLineString"):

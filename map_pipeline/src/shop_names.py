@@ -1,21 +1,16 @@
-"""The shops' names, over the shop fronts and on the shop signs.
+"""The shops' names, over the shop fronts.
 
 OpenStreetMap names the shops, cafes, offices and hotels in a building
 (`landmarks.named_places`). The sign board over each shop front (a `fascia`
-opening, `facades.parts`) and each flat or hanging shop sign on a wall
-(`street_objects`) take the name of the one nearest them in their own
+opening, `facades.parts`) takes the name of the one nearest it in its own
 building within `REACH_M`: one on the street's floor where there is one, else
-one below it, never one upstairs. A board or a sign with none keeps its plain
-look.
+one below it, never one upstairs. A board with none keeps its plain look.
 
-Each name is drawn once for each cell it needs, wide for a board or a flat
-sign and near square for a hanging sign's panel: in white or near-black
-letters, whichever stands out from its board's colour (white for a sign
-alone), as large as they fit on one line or two. The cells are packed into
-one sheet, `shop_names.png`, worn by one material, `M_shop_names`. A board's
-name is a decal, a quad just in front of the board, in its building; a
-sign's is its face's UVs into the sheet (`name_uv` in furniture.npz, read by
-`blender/scene/furniture.py`).
+Each name is drawn once, in a wide cell: in white or near-black letters,
+whichever stands out from its board's colour, as large as they fit on one
+line or two. The cells are packed into one sheet, `shop_names.png`, worn by
+one material, `M_shop_names`. A board's name is a decal, a quad just in
+front of the board, in its building.
 """
 
 from __future__ import annotations
@@ -32,7 +27,6 @@ from .facades.materials import FASCIA_MATERIAL, WallMaterial, lab, row_rgb
 from .facades.parts import FASCIA_DEPTH_M, PART_KINDS, PartMesh
 from .landmarks import BuildingIndex, named_places
 from .sign_faces import BLACK, PAD_PX, SUPERSAMPLE, WHITE, _fit_text, _wrap, paste, shelf
-from .street_objects import KIND_HANGING_SIGN, KIND_SHOP_SIGN
 
 LOG = logging.getLogger(__name__)
 
@@ -50,16 +44,12 @@ NOT_SIGNED = {
     "tourism": frozenset({"artwork", "attraction", "information", "picnic_site", "viewpoint"}),
 }
 # A point this far outside a footprint is still its building's (OpenStreetMap
-# often puts a shop on its front wall); a sign stands this far from its wall
-# at most (a hanging sign 0.7 m). A board or a sign takes a name from this
-# near: nine in ten boards in a building with one place and one shop front
-# are, and past it a big building's one restaurant named 67 boards.
-PLACE_WITHIN_M, SIGN_WITHIN_M, REACH_M = 1.0, 1.0, 8.0
-# The cells a name is drawn in, px: wide for a board or a flat sign (1.8 by
-# 0.45 m), near square for a hanging sign's panel (0.6 by 0.7 m); and which a
-# sign of each kind wears.
-CELLS = {"long": (320, 80), "panel": (168, 196)}
-SIGN_CELLS = {KIND_SHOP_SIGN: "long", KIND_HANGING_SIGN: "panel"}
+# often puts a shop on its front wall). A board takes a name from this near:
+# nine in ten boards in a building with one place and one shop front are,
+# and past it a big building's one restaurant named 67 boards.
+PLACE_WITHIN_M, REACH_M = 1.0, 8.0
+# The cell a name is drawn in, px: wide, for a board (1.8 by 0.45 m).
+CELLS = {"long": (320, 80)}
 # A board's decal stands this far in front of it, this far in from its edges.
 DECAL_OUT_M, DECAL_MARGIN_M = 0.005, 0.05
 # The sheet is no wider than this; above this CIE lightness a board takes
@@ -69,12 +59,10 @@ MAX_SHEET_PX, PALE_L = 4096, 55.0
 
 @dataclass
 class ShopNames:
-    """What naming came to: the parts with the boards' names added; per
-    furniture object the cell of the sheet its sign wears, NaN for none; the
+    """What naming came to: the parts with the boards' names added; the
     material the names wear, None where none was drawn; and the counts."""
 
     parts: PartMesh
-    sign_uv: np.ndarray
     material: WallMaterial | None
     stats: dict
 
@@ -193,12 +181,10 @@ def board_decal(recess, uv, aspect: float):
             np.array([[(u0, v0), (u1, v0), (u1, v1)], [(u0, v0), (u1, v1), (u0, v1)]]))
 
 
-def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path) -> ShopNames:
-    """Name the boards of `walls`' fascia openings and the shop signs of
-    `furniture` (see the module); draw the sheet into `work_dir`, and add
-    the boards' decals to `parts` on a material added to `walls.materials`."""
-    n = len(furniture) if furniture is not None else 0
-    sign_uv = np.full((n, 4), np.nan)
+def name_shops(osm, buildings, walls, parts: PartMesh, work_dir: Path) -> ShopNames:
+    """Name the boards of `walls`' fascia openings (see the module); draw
+    the sheet into `work_dir`, and add the boards' decals to `parts` on a
+    material added to `walls.materials`."""
     footprints = BuildingIndex(list(getattr(buildings, "buildings", None) or []))
     places = named_places(osm, footprints, PLACE_KEYS, PLACE_WITHIN_M, NOT_SIGNED)
     by_building: dict[int, list] = {}
@@ -214,31 +200,18 @@ def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path
                        lambda xy, a=a, b=b: segment_distance(xy, a, b), REACH_M)
         if place is not None:
             on_boards[i] = place.name
-    signs = np.flatnonzero(np.isin(furniture.kind, list(SIGN_CELLS))) if n else np.zeros(0, np.int64)
-    on_signs: dict[int, str] = {}
-    for j in signs:
-        xy = furniture.xy[j]
-        place = choose(by_building.get(footprints.nearest(xy, SIGN_WITHIN_M), ()),
-                       lambda p, xy=xy: math.dist(p, xy[:2]), REACH_M)
-        if place is not None:
-            on_signs[int(j)] = place.name
 
-    # A name wears the colour of the boards it is on most; white on a sign alone.
+    # A name wears the colour of the boards it is on most.
     colours = board_colours(walls, parts)
     worn: dict[str, Counter] = {}
     for i, name in on_boards.items():
         worn.setdefault(name, Counter())[colours.get(i, WHITE)] += 1
     cells = {(name, "long"): worn[name].most_common(1)[0][0] for name in worn}
-    for j, name in on_signs.items():
-        cells.setdefault((name, SIGN_CELLS[int(furniture.kind[j])]), WHITE)
-    stats = {"places": len(places), "signs": int(len(signs)), "signs_named": len(on_signs),
-             "fascias": len(fascias), "fascias_named": len(on_boards),
+    stats = {"places": len(places), "fascias": len(fascias), "fascias_named": len(on_boards),
              "names": len({name for name, _ in cells}), "cells": len(cells)}
     if not cells:
-        return ShopNames(parts, sign_uv, None, stats)
+        return ShopNames(parts, None, stats)
     sheet, size = draw_sheet(cells, Path(work_dir) / NAMES_FILE)
-    for j, name in on_signs.items():
-        sign_uv[j] = sheet[name, SIGN_CELLS[int(furniture.kind[j])]]
 
     material = WallMaterial(NAME_MATERIAL, None)
     if material not in walls.materials:
@@ -261,14 +234,13 @@ def name_shops(osm, buildings, walls, parts: PartMesh, furniture, work_dir: Path
         parts = PartMesh(*(np.concatenate([getattr(parts, f.name), getattr(decals, f.name)])
                            for f in fields(PartMesh)))
     stats.update(sheet_px=list(size), decal_triangles=2 * len(tris))
-    LOG.info("shop names: %d of %d sign boards and %d of %d shop signs named, %d names in %d cells "
-             "on a %dx%d sheet, from %d named places", len(on_boards), len(fascias), len(on_signs),
-             len(signs), stats["names"], len(cells), size[0], size[1], len(places))
-    return ShopNames(parts, sign_uv, material, stats)
+    LOG.info("shop names: %d of %d sign boards named, %d names on a %dx%d sheet, from %d named places",
+             len(on_boards), len(fascias), stats["names"], size[0], size[1], len(places))
+    return ShopNames(parts, material, stats)
 
 
 __all__ = [
-    "CELLS", "NAMES_FILE", "NAME_MATERIAL", "NOT_SIGNED", "PLACE_KEYS", "REACH_M", "SIGN_CELLS",
+    "CELLS", "NAMES_FILE", "NAME_MATERIAL", "NOT_SIGNED", "PLACE_KEYS", "REACH_M",
     "ShopNames", "board_colours", "board_decal", "choose", "draw_name", "draw_sheet", "floor_rank",
     "ink_on", "name_shops", "segment_distance",
 ]

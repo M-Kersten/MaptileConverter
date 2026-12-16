@@ -62,6 +62,8 @@ DEFAULT_STEP_M = 2.0
 # fragment is a survey artefact -- the end of a run clipped by a bbox, or a
 # gate post recorded as its own object.
 MIN_LENGTH_M = 0.8
+# A railing this near a bridge's parapet runs along it: the parapet's.
+ALONG_PARAPET_M = 0.3
 
 # A barrier sinks this far into the ground, so a prism whose base was sampled at
 # one point does not float at the other end of a slope. Only for the ones that
@@ -1237,6 +1239,99 @@ def _on_a_deck(geometry: dict, deck_at) -> bool:
     return bool(np.isfinite(np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64)).any())
 
 
+def _at_a_decks_end(geometry: dict, deck_at, ground, step_m: float = 0.5) -> bool:
+    """Whether a line on the ground meets a deck where the deck lies less
+    than a railing's height over the ground: a street running onto it, not
+    a viaduct overhead."""
+    if deck_at is None:
+        return False
+    import shapely
+
+    try:
+        line = shapely.segmentize(shapely.geometry.shape(geometry), step_m)
+    except Exception:  # noqa: BLE001 - a broken line meets nothing
+        return False
+    points = shapely.get_coordinates(line)[:, :2]
+    if not len(points):
+        return False
+    deck = np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64).reshape(-1)
+    below = np.asarray(ground(points[:, 0], points[:, 1]), dtype=np.float64).reshape(-1)
+    return bool((np.isfinite(deck) & (deck - below < RAILING_M)).any())
+
+
+def _parapet_band(plan, across, deck_at):
+    """The ground within `ALONG_PARAPET_M` of every parapet a deck carries
+    (a BGT wall up on one, drawn as a line or an area), as one shapely area;
+    None without any."""
+    if deck_at is None:
+        return None
+    import shapely
+
+    lines = []
+    for feature in (*plan.features("scheiding_lijn"), *plan.features("scheiding_vlak")):
+        properties = feature.get("properties") or {}
+        geometry = feature.get("geometry") or {}
+        if feature_type(properties) != "muur":
+            continue
+        try:
+            level = int(properties.get("relatieve_hoogteligging") or 0)
+        except (TypeError, ValueError):
+            level = 0
+        if not (level > 0 or ident_of(feature) in across and _on_a_deck(geometry, deck_at)):
+            continue
+        carried = _carried_part(geometry, deck_at)
+        if carried is not None:
+            lines.append(shapely.geometry.shape(carried))
+    return shapely.union_all(lines).buffer(ALONG_PARAPET_M) if lines else None
+
+
+def _outside(piece: np.ndarray, band, counts: dict) -> list[np.ndarray]:
+    """The runs of a line outside `band`, the line itself without one;
+    the metres left out counted as ``railing_along_parapets_m``."""
+    if band is None:
+        return [piece]
+    import shapely
+
+    line = shapely.LineString(piece)
+    rest = line.difference(band)
+    cut = line.length - rest.length
+    if cut > 0:
+        counts["railing_along_parapets_m"] = round(counts.get("railing_along_parapets_m", 0) + cut, 1)
+    return [np.asarray(part.coords)[:, :2] for part in shapely.get_parts(rest)
+            if part.geom_type == "LineString" and not part.is_empty]
+
+
+def _carried_part(geometry: dict, deck_at, step_m: float = 0.5) -> dict | None:
+    """The part of a GeoJSON barrier a drawn deck lies under, as GeoJSON;
+    None where none does.
+
+    A barrier over the ground stands on its deck, and only there: drawn whole
+    because one corner was on a deck, the rest stood on the ground, a fence
+    of the station's upper floor 156 m across thirteen tracks of the yard.
+    """
+    import shapely
+    from shapely.geometry import mapping
+
+    try:
+        shape = shapely.geometry.shape(geometry)
+    except Exception:  # noqa: BLE001 - a broken outline stands on nothing
+        return None
+    if deck_at is None or shape.is_empty:
+        return None
+    line = shape.boundary if shape.geom_type.endswith("Polygon") else shape
+    points = shapely.get_coordinates(shapely.segmentize(line, step_m))[:, :2]
+    on = np.isfinite(np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64))
+    if on.all():
+        return geometry
+    if not on.any():
+        return None
+    cover = shapely.union_all(shapely.box(points[on, 0] - step_m, points[on, 1] - step_m,
+                                          points[on, 0] + step_m, points[on, 1] + step_m))
+    part = shape.intersection(cover)
+    part = shapely.union_all([p for p in shapely.get_parts(part) if p.geom_type == shape.geom_type.replace("Multi", "")])
+    return None if part.is_empty else mapping(part)
+
+
 def build_barriers(
     plan,
     work_dir: Path,
@@ -1278,9 +1373,11 @@ def build_barriers(
     So does one on the ground across a road or path (the plan's
     ``across_way``) with a deck under it: the railway's fences west of
     Utrecht Centraal stood across the cycle path under the tracks.
-    Where no deck is drawn under it (a deck inside a building, its floor) it
-    is not drawn either: stood on what lay below, the parapets of a deck
-    under Hoog Catharijne ran across the canal at the water's level.
+    Only the part a drawn deck lies under is drawn (`_carried_part`), and
+    none where no deck is drawn (a deck inside a building, its floor): stood
+    on what lay below, the parapets of a deck under Hoog Catharijne ran
+    across the canal at the water's level, and the station's upper floors'
+    walls across the tracks of its yard.
 
     `collision` adds a second, fattened prism per thin run, for a simulation
     that needs a fence something cannot tunnel through. It costs another sweep
@@ -1326,6 +1423,11 @@ def build_barriers(
         water=getattr(surfaces, "water", None), areas=getattr(surfaces, "areas", None),
     )
 
+    # The BGT draws many a bridge's parapet twice, a wall and a fence on one
+    # line. Drawn both, the railing stood inside the brick and ran out past
+    # its ends, over the Oudegracht. On a deck the wall is the edge.
+    parapets = _parapet_band(plan, across, deck_at)
+
     def styled(table, collection, plus_type, raised=False):
         style = table.get((collection, plus_type))
         if style is not None and raised and style.name == "wall":
@@ -1360,14 +1462,30 @@ def build_barriers(
                 # ground, ran up over the headwall and across the park on top.
                 counts["below_ground_left_out"] = counts.get("below_ground_left_out", 0) + 1
                 continue
-            raised = level > 0 or (ident_of(feature) in across and _on_a_deck(geometry, deck_at))
-            if raised and not _on_a_deck(geometry, deck_at):
-                counts["raised_without_deck"] = counts.get("raised_without_deck", 0) + 1
-                continue
-            ground = on_deck if raised and deck_at is not None else terrain.surface
-            base = None
             table = LINE_STYLES if geometry_type in ("LineString", "MultiLineString") else AREA_STYLES
             plain = table.get((collection, plus_type))
+            raised = level > 0 or (ident_of(feature) in across and _on_a_deck(geometry, deck_at))
+            # A fence where a street runs onto a deck is the bridge's railing
+            # run on: a yard's 1.8 m fence, its foot down the bank, stood 2 to
+            # 5 m tall across the ends of the Catharijnesingel's bridges.
+            at_an_end = (not raised and plain is not None and plain.name == "fence"
+                         and _at_a_decks_end(geometry, deck_at, terrain.surface))
+            if at_an_end:
+                counts["fences_at_a_decks_end"] = counts.get("fences_at_a_decks_end", 0) + 1
+            if raised:
+                carried = _carried_part(geometry, deck_at)
+                if carried is not None and plain is not None and plain.lift_m > 0:
+                    # A roof hangs on its own posts (`lift_m`), not on the
+                    # deck: cut to it, the station's canopy was gone.
+                    carried = geometry
+                if carried is None:
+                    counts["raised_without_deck"] = counts.get("raised_without_deck", 0) + 1
+                    continue
+                if carried is not geometry:
+                    counts["raised_cut_to_their_deck"] = counts.get("raised_cut_to_their_deck", 0) + 1
+                geometry, geometry_type = carried, str(carried.get("type") or "")
+            ground = on_deck if (raised or at_an_end) and deck_at is not None else terrain.surface
+            base = None
             wall = plain is not None and plain.name == "wall"
             if not raised and wall and survey.is_wing(geometry):
                 # A wing wall: a parapet over the street the bridge comes
@@ -1379,9 +1497,10 @@ def build_barriers(
             on_the_ground = wall and not raised
 
             if geometry_type in ("LineString", "MultiLineString"):
-                style = styled(LINE_STYLES, collection, plus_type, raised)
+                style = styled(LINE_STYLES, collection, plus_type, raised or at_an_end)
                 if style is None:
                     continue
+                band = parapets if style.name == "railing" else None
                 raw = (
                     [geometry.get("coordinates") or []]
                     if geometry_type == "LineString"
@@ -1391,7 +1510,8 @@ def build_barriers(
                     line = np.asarray(line, dtype=np.float64)
                     if line.ndim != 2 or len(line) < 2:
                         continue
-                    for piece in clip_line_to_bbox(line[:, :2], bbox):
+                    for piece in (run for clipped in clip_line_to_bbox(line[:, :2], bbox)
+                                  for run in _outside(clipped, band, counts)):
                         if _length(piece) < MIN_LENGTH_M:
                             continue
                         drawn, top_on, foot_on = style, ground, base

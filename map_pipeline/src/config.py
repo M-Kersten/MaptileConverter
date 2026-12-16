@@ -348,7 +348,7 @@ DEFAULTS: dict[str, Any] = {
         "osm_url": "https://api.openstreetmap.org/api/0.6/map",
         "terraces": True,
         # Objects Mapillary's detectors found in its photos and placed on the
-        # map: shop signs, bins, bike racks, lampposts, traffic signs, manhole
+        # map: bins, bike racks, lampposts, poles, manhole
         # covers. Needs the Mapillary source on (photos.mapillary).
         "mapillary_objects": True,
     },

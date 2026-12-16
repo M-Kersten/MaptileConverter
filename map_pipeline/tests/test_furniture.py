@@ -57,19 +57,6 @@ class TestStreetFurniture(unittest.TestCase):
         self.assertTrue(((normals[inner] * radial[inner]).sum(axis=1) < 0).all())
         self.assertTrue(((normals[cap] @ axis) * along[cap] > 0).all())
 
-    def test_points_on_the_road_go_to_the_kerb(self):
-        from src.traffic import carriageways
-
-        road, _ = carriageways([{
-            "properties": {"functie": "rijbaan lokale weg"},
-            "geometry": {"type": "Polygon",
-                         "coordinates": [[[0, -3.5], [100, -3.5], [100, 3.5], [0, 3.5], [0, -3.5]]]},
-        }])
-        moved = road.push_off((50.0, 2.5))
-        self.assertAlmostEqual(float(moved[1]), 3.5 + 0.6, delta=0.05)
-        self.assertAlmostEqual(float(moved[0]), 50.0, delta=0.05)
-        self.assertIsNone(road.push_off((50.0, 10.0)), "already off the road")
-
     def test_furniture_faces_its_street(self):
         from src.furniture import (
             KIND_BENCH, KIND_FLAGPOLE, KIND_LAMP, facing_spin,

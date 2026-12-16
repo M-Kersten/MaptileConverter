@@ -393,6 +393,7 @@ def build_layered_ground(
     walls=(),
     under_decks=(),
     holes=(),
+    laid=None,
 ) -> LayeredGround:
     """The terrain and its layers, from the survey and the BGT areas.
 
@@ -424,6 +425,11 @@ def build_layered_ground(
     ahead of everything, so the terrain has edges along it; its faces are
     then left out, and the mesh's `opened` and `mouths_m2` say what went, for
     the check that the ground is otherwise one closed sheet.
+
+    `laid` marks the terrain grid's nodes laid on the tracks' beds
+    (`track_profile.lay_rail_beds`): the ground there stays as laid. Fitted
+    to the survey with the streets, the yard's gravel went back up to the top
+    of the ballast the survey reads, and the ballast flickered through it.
 
     The terrain is laid out in quads (`layered_mesh`).
     """
@@ -570,6 +576,12 @@ def build_layered_ground(
         # is the bank beside it (`ground_under_decks`).
         from .profiles import fit_streets
         under = np.abs(z - before_decks) > 1e-6
+        if laid is not None:
+            step = np.array([xs[1] - xs[0], ys[1] - ys[0]])
+            node = np.rint(points / step).astype(np.int64)
+            col = np.clip(node[:, 0], 0, len(xs) - 1)
+            row = np.clip(node[:, 1], 0, len(ys) - 1)
+            under |= np.asarray(laid, dtype=bool)[row, col]
         z, street = fit_streets(
             points + [ox, oy], z, loops, sizes, face_layer, areas, ground_at, terrain.sample,
             travelled=(ROAD, MOTORWAY, WALKWAY), skip=lambda area: is_stair(area.functie),

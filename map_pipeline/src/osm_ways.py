@@ -65,10 +65,15 @@ def telling_building(tags: dict) -> bool:
     return bool(tags.get("name") or kind_from_osm(tags) or ground_kind_from_osm(tags))
 
 
+def is_clad(tags: dict) -> bool:
+    """A building, or a part of one, that says what its walls are made of."""
+    return "building:material" in tags and ("building" in tags or "building:part" in tags)
+
+
 def keep_way(tags: dict) -> bool:
     if "highway" in tags:
         return True
-    if telling_building(tags):
+    if telling_building(tags) or is_clad(tags):
         return True
     from .solar import is_solar
 
@@ -108,10 +113,21 @@ class OsmData:
     areas: list[OsmWay] = field(default_factory=list)
     # Buildings whose tags say what they are, with their BAG id.
     buildings: list[OsmWay] = field(default_factory=list)
+    # Buildings and building parts that say what their walls are made of
+    # (`is_clad`): Utrecht Centraal and the Bruggebouw are mapped as glass.
+    clad: list[OsmWay] = field(default_factory=list)
     source: str = ""
 
     def __bool__(self) -> bool:
-        return bool(self.ways or self.nodes or self.areas or self.buildings)
+        return bool(self.ways or self.nodes or self.areas or self.buildings or self.clad)
+
+    def clad_in(self, material: str):
+        """The outlines mapped as made of `material`, as one shapely shape."""
+        import shapely
+
+        rings = [shapely.Polygon(w.points) for w in self.clad
+                 if w.tags.get("building:material") == material and len(w.points) >= 4]
+        return shapely.union_all([r.buffer(0) for r in rings]) if rings else shapely.Polygon()
 
     def ways_through(self) -> dict[int, list[OsmWay]]:
         """Which highways pass through each node."""
@@ -169,19 +185,20 @@ def parse_elements(elements: list[dict], bbox: BBox | None = None) -> OsmData:
         if keep.sum() < 2:
             continue
         tags = element.get("tags") or {}
-        target = (
-            data.ways if "highway" in tags
-            else data.buildings if telling_building(tags)
-            else data.areas
+        way = OsmWay(
+            id=way_id,
+            points=points[keep],
+            node_ids=tuple(n for n, k in zip(node_ids, keep) if k),
+            tags={str(k): str(v) for k, v in tags.items()},
         )
-        target.append(
-            OsmWay(
-                id=way_id,
-                points=points[keep],
-                node_ids=tuple(n for n, k in zip(node_ids, keep) if k),
-                tags={str(k): str(v) for k, v in (element.get("tags") or {}).items()},
-            )
-        )
+        if is_clad(tags):
+            data.clad.append(way)
+        if "highway" in tags:
+            data.ways.append(way)
+        elif telling_building(tags):
+            data.buildings.append(way)
+        elif not is_clad(tags):
+            data.areas.append(way)
 
     for node_id, tags in tagged.items():
         x, y = rd[node_id]
@@ -234,6 +251,7 @@ __all__ = [
     "AREA_TAGS",
     "NODE_KEYS",
     "keep_way",
+    "is_clad",
     "telling_building",
     "OsmData",
     "OsmNode",
