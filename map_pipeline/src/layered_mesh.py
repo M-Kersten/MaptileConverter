@@ -33,6 +33,11 @@ LOG = logging.getLogger(__name__)
 # Rows this wide along paved outlines, so a road up to about twice this
 # across gets rungs straight over it: one quad from kerb to kerb.
 PAVED_ROW_M = 10.0
+# The ground this far off the middle of a paved part's rungs puts a loop down
+# it. It is one answer for the whole part, so it is a small height: at half a
+# metre the long quay slope at the Maastunnel lay on the line, and a change of
+# a few centimetres elsewhere took its loop and the bend in it away.
+CROWN_M = 0.15
 # Rows this wide along the outlines of grass and open ground, so a verge, a
 # strip between carriageways or the slope of a dike up to about twice this
 # across is a ladder of quads following its shape, not a grid cut across it.
@@ -1063,7 +1068,7 @@ def quad_terrain(terrain, pieces, bodies, *, codes_wet, depth_m,
             out, n_divided = _divide_rungs(out, across[index], near_m)
             divided += n_divided
         elif (kind == LAND and across.get(index)
-              and _rungs_miss(across[index], height_local) > tolerance_m):
+              and _rungs_miss(across[index], height_local) > min(tolerance_m, CROWN_M)):
             # A road on a dike or with a crown the survey shows: one loop
             # down its middle, along the whole road, so it stays a ladder.
             out, n_divided = _divide_rungs(out, across[index], near_m, count=2)

@@ -388,3 +388,37 @@ class TestQuadTerrain(unittest.TestCase):
         self.assertAlmostEqual(out[2], -0.9, places=6)
         # Without the quay the same bank holds the bed up at 45 degrees.
         self.assertAlmostEqual(_gentle_banks(heights, loops, sizes, kind, xy, 2)[2], 4.3 - 2.5, places=6)
+
+
+class LoopDownASlopeTests(unittest.TestCase):
+    """A paved part as wide as two rows is one quad across, unless the ground
+    bends between its sides."""
+
+    def _missed(self, bend_m):
+        """How far the ground built for a slope is off its middle."""
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.layered import ROAD, GroundArea, build_layered_ground
+
+        axis = np.linspace(0.0, 120.0, 61)
+        _, gy = np.meshgrid(axis, axis)
+        # A quay slope, y 50 to 66, its middle `bend_m` over the straight line.
+        heights = 2.0 + bend_m * np.clip(1.0 - np.abs(gy - 58.0) / 8.0, 0.0, 1.0)
+        terrain = TerrainResult(
+            heights=heights.copy(), xs=axis, ys=axis, bbox=BBox(0.0, 0.0, 120.0, 120.0),
+            center_z_nap=2.0, nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+            coverage_id="t", resolution_m=0.5, measured=heights.copy(),
+        )
+        ground = build_layered_ground(
+            terrain, [GroundArea([_rect_ring(0.0, 50.0, 120.0, 66.0)], ROAD, "Asfalt")], prefix="T",
+        )
+        x = np.arange(20.0, 100.0)
+        return float(np.abs(ground.surface_at(x, np.full(len(x), 58.0)) - 2.0 - bend_m).max())
+
+    def test_a_bend_of_a_hand_or_more_is_kept(self):
+        for bend in (0.2, 0.45, 0.55, 1.0):
+            self.assertLess(self._missed(bend), 0.1, f"a bend of {bend} m")
+
+    def test_what_is_left_out_is_small(self):
+        for bend in (0.0, 0.05, 0.1, 0.14, 0.16):
+            self.assertLess(self._missed(bend), 0.17, f"a bend of {bend} m")

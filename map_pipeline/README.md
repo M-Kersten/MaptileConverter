@@ -1248,9 +1248,9 @@ How it is built (`src/layered.py`):
     grid squares, it is filled through the grid nodes inside it instead, and
     the triangles paired back into quads the size of a square.
   * *A loop down a road on a dike.* A road's rungs run straight from kerb to
-    kerb. Where the survey across their middle is more than `tolerance_m` off
-    them (90th percentile), every rung of that road is cut in two: one loop
-    down its whole length, so it stays a ladder.
+    kerb. Where the ground across their middle is more than 0.15 m off them
+    (90th percentile), every rung of that road is cut in two: one loop down
+    its whole length, so it stays a ladder.
   * *A closed sheet.* Regions are meshed one by one, so a gap between two
     pieces of the outline coverage goes to the neighbour sharing most edge
     with it first; afterwards vertices within 1.2 cm of each other are made
@@ -1474,7 +1474,7 @@ The ground's settings, all optional:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `layered.prefix` | the area name | what every ground object's name starts with |
-| `layered.tolerance_m` | 0.5 | how far the survey may be off a road's rungs before a loop goes down its middle, and what the checks warn past |
+| `layered.tolerance_m` | 0.5 | how far off the survey the checks let the ground be; under 0.15 also how far a road's rungs may be off it before a loop goes down its middle |
 | `layered.square_m` | 4 | the size of the grid squares and the spacing of the points along every outline, the same everywhere, in whole survey grid squares; 8 has about a third of the faces over open ground |
 | `layered.ditch_depth_m` | 0.6 | how far below its water level a ditch is cut |
 | `layered.water_surface` | true | the flat water object over every BGT water |
