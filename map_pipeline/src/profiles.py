@@ -35,9 +35,11 @@ def holding_walls(plan, survey_at, laid_at=None, yard=None) -> list:
     banks were bare earth, sheer on one side and a saw-tooth on the other.
     At the water a quay wall is the harbour's (`harbour.QUAY_REACH_M`).
 
-    `laid_at` gives the ground laid to the tracks (`laid_ground`), read where
-    the survey saw nothing: the yard by Utrecht Centraal lies under roofs, and
-    the wall that holds it 4 m over the path beside it was a saw-toothed bank.
+    `laid_at` gives the ground laid to the tracks (`laid_ground`) and the
+    streets on their sheet, read where the survey saw nothing: the yard by
+    Utrecht Centraal lies under roofs, and the wall that holds it 4 m over the
+    path beside it was a saw-toothed bank; the one along the tram there, a
+    metre lower under the station's hall, a slope up over the tram's rails.
     Not the rest of the ground there: filled in from both sides, it slopes
     across any wall that stands on it. And its noise barriers, where one
     stands on the edge of the ground beside the tracks (`yard`, shapely): it

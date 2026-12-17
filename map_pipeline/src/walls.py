@@ -60,6 +60,10 @@ PARAPET_M = 1.0
 # dropped with it: a brown wedge either side of every Utrecht singel bridge.
 WING_REACH_M = 3.0
 WING_STEP_M = 0.5
+# ... along this much of it: the last 3 m of the wall between the tracks and
+# the tram at Utrecht Centraal, 78 m long, meet a bridge, and all of it was
+# the bridge's parapet, up to the hall's floor 6 m over it.
+WING_SHARE = 0.1
 # Its outline is read this often for that: the BGT draws a wall by its
 # corners, and a wall's two ends say nothing about the deck beside its middle.
 WING_SAMPLE_M = 1.0
@@ -370,7 +374,7 @@ class WallSurvey:
             return False
         ground = np.asarray(self.terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
         meets = near & np.isfinite(ground) & (ground >= deck - WING_STEP_M)
-        return bool(meets.any())
+        return bool(meets.mean() >= WING_SHARE)
 
     # ---- on the ground ----------------------------------------------------
 
@@ -421,8 +425,9 @@ class WallSurvey:
 
     def _sides(self, shape, footprint, line: bool) -> list[np.ndarray]:
         """The bare earth 0.5 to 2 m from a wall: either side of a line, all
-        round a polygon; where the survey has none, the ground laid to the
-        tracks there (`laid_at`). A side with too little of it read is empty."""
+        round a polygon; where the survey has none, the ground as laid to the
+        streets and the tracks (`laid_at`). A side with too little of it read is
+        empty."""
         if self.survey_at is None:
             return []
         near = footprint.buffer(BAND_M[0])

@@ -344,6 +344,19 @@ class TestWallClasses(unittest.TestCase):
         self.assertAlmostEqual(float(vertices[:, 2].max()), 5.6, places=3)
         self.assertAlmostEqual(float(vertices[:, 2].min()), 1.0 - 0.15, places=3)
 
+    def test_a_long_wall_that_ends_at_a_bridge_is_no_wing_wall(self):
+        """The last 3 m of the wall between the tracks and the tram at Utrecht
+        Centraal meet a bridge, and all 78 m went up as its parapet."""
+        from src.walls import WallSurvey
+
+        survey = WallSurvey(
+            Terrain(lambda x, y: 4.0),
+            deck_at=lambda x, y, reach=0.0: np.where(np.asarray(x, dtype=float) > -reach, 4.2, NAN),
+        )
+        for length, wing in ((8.0, True), (78.0, False)):
+            line = {"type": "LineString", "coordinates": [[-length, 0.0], [0.0, 0.0]]}
+            self.assertEqual(survey.is_wing(line), wing, f"{length} m")
+
     def test_a_post_at_a_step_stands_on_the_street(self):
         """A 0.6 m post on the same edge, the survey over it reading a crown
         at 8.4 m: a post no taller than a railing's, on the street, not a

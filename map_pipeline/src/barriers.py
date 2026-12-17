@@ -1490,8 +1490,8 @@ def build_barriers(
 
     A fence or a noise barrier along one of the walls `held` (shapely), which
     the ground drops at (`profiles.holding_walls`), stands on top of it.
-    `laid_at(x, y)` is the ground laid to the tracks where the survey saw none
-    (`TrackProfiles.margin_at`): a wall with the yard behind it holds it back.
+    `laid_at(x, y)` is the ground as laid to the streets and the tracks, for
+    where the survey saw none: a wall with the yard behind it holds it back.
 
     `decks` is the outline of every deck (`structures.DeckPlan.outline`). A
     wall on the ground that runs on under one stays under it (`_under_decks`).

@@ -57,8 +57,13 @@ SHEAR = 60.0
 # edge: a cell on the edge reads the kerb or the quay.
 SAMPLE_M = 0.5
 INSET_M = 0.3
-# A node with fewer of them has not been read.
+# A node with fewer of them has not been read. And where the survey read less
+# than this share of its square and those beside it on the same part, they are
+# strays and pull at nothing: under the hall of Utrecht Centraal three points
+# on the edge of the tram's lane read the ditch beside it, and with nothing
+# else read there for 30 m they took the street down 2.5 m.
 LEAST_POINTS = 3
+STRAY_SHARE = 0.25
 # On a deck the edge is half deck and half water.
 DECK_INSET_M = 0.6
 # Readings are weighed against the sheet at this scale (Cauchy). A van is 2 m
@@ -614,6 +619,10 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
         if level == 0:
             z = np.asarray(ground_at(at[:, 0], at[:, 1]), dtype=np.float64)
             ok = np.isfinite(z)
+            count, most = np.bincount(own, ok, total), np.bincount(own, minlength=total)
+            one, two = (np.concatenate(v)[np.tile(part[a] == part[b], 2)] for v in ((a, b), (b, a)))
+            round_it = [v + np.bincount(one, v[two], total) for v in (count, most)]
+            ok &= ~((count < LEAST_POINTS) & (round_it[0] < STRAY_SHARE * round_it[1]))[own]
             at, own, z = at[ok], own[ok], z[ok] - kerb[part[own[ok]]]
             w = np.full(len(z), WEIGHT_GROUND * SAMPLE_M ** 2)
         elif deck_at is not None:
@@ -928,8 +937,8 @@ def _survey_round(survey_at, xy, inside=None) -> np.ndarray:
     return z.reshape(len(xy), -1)
 
 
-def seat_ground(sheet: StreetSheet, xy, z, loops, sizes, street, *, stairs=None, survey_at=None,
-                fixed=None) -> tuple[np.ndarray, dict]:
+def seat_ground(sheet: StreetSheet, xy, z, loops, sizes, street, *, road=None, stairs=None,
+                survey_at=None, fixed=None) -> tuple[np.ndarray, dict]:
     """The ground's heights `z` (RD vertices `xy`) with every corner of a
     `street` face on the sheet that face lies on.
 
@@ -938,11 +947,14 @@ def seat_ground(sheet: StreetSheet, xy, z, loops, sizes, street, *, stairs=None,
     `DROP_M` two levels meet there without a wall to part them: it is the
     upper one's edge, unless the survey reads only the lower there, and the
     larger part's where it reads neither. Halfway, as the grid has it, dented
-    the street along every such edge. The corners `fixed` marks stay as they
-    are. `stairs` (shapely) are the flights of steps: a street's corner on one
-    is where the flight starts or ends if the survey reads the flight at the
-    street's height there, and else its side, at what the survey reads of the
-    flight. Returns the heights and the counts.
+    the street along every such edge. Between a path and a `road` (the faces of
+    one) it is the road's: at the end of the wall beside the tram at Utrecht
+    Centraal the path over it took a corner of the lane up 1.4 m, and the
+    rails with it. The corners `fixed` marks stay as they are. `stairs`
+    (shapely) are the flights of steps: a street's corner on one is where the
+    flight starts or ends if the survey reads the flight at the street's
+    height there, and else its side, at what the survey reads of the flight.
+    Returns the heights and the counts.
     """
     import shapely
 
@@ -959,10 +971,12 @@ def seat_ground(sheet: StreetSheet, xy, z, loops, sizes, street, *, stairs=None,
         on_steps = street & shapely.contains_xy(stairs, centre[:, 0], centre[:, 1])
     loop = np.flatnonzero((street & ~on_steps)[face_of])
     corner, middle = loops[loop], centre[face_of[loop]]
+    driven = np.zeros(len(loop), dtype=bool) if road is None else np.asarray(road, dtype=bool)[face_of[loop]]
     inward = middle - xy[corner]
     inward *= np.minimum(1.0, 0.5 / np.maximum(np.hypot(*inward.T), 1e-9))[:, None]
     node = sheet.node_at(*(xy[corner] + inward).T)
-    key = np.unique(corner[node >= 0] * len(sheet.xy) + node[node >= 0])
+    key, which = np.unique(corner[node >= 0] * len(sheet.xy) + node[node >= 0], return_inverse=True)
+    driven = np.bincount(which.ravel(), driven[node >= 0], len(key)) > 0
     corner, node = key // len(sheet.xy), key % len(sheet.xy)
     read = sheet._blend(xy[corner, 0], xy[corner, 1], node)
     low, high = np.full(len(xy), np.inf), np.full(len(xy), -np.inf)
@@ -988,6 +1002,12 @@ def seat_ground(sheet: StreetSheet, xy, z, loops, sizes, street, *, stairs=None,
             largest = np.zeros(len(xy))
             largest[corner[order]] = read[order]
             new[rows[~lower & ~upper]] = largest[rows[~lower & ~upper]]
+        # A road at one height there, beside a path at another.
+        under, over = np.full(len(xy), np.inf), np.full(len(xy), -np.inf)
+        np.minimum.at(under, corner[driven], read[driven])
+        np.maximum.at(over, corner[driven], read[driven])
+        one = drop & (over >= under) & (over - under <= DROP_M)
+        new[one] = 0.5 * (under[one] + over[one])
     side = np.zeros(len(xy), dtype=bool)
     if on_steps.any():
         side[loops[on_steps[face_of]]] = True

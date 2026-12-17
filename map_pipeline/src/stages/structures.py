@@ -159,7 +159,7 @@ def walls_and_fences(run) -> None:
         osm=osm if config.furniture.get("osm") else None,
         blocked=wall_footprints(surfaces) if config.layered.get("werven", True) else None,
         held=run.ground.held,
-        laid_at=run.layout.track_profiles.margin_at if run.layout.track_profiles is not None else None,
+        laid_at=run.ground.laid_at,
         survey_at=(
             raster_sampler(work_dir / "ahn_dtm.tif")
             if (work_dir / "ahn_dtm.tif").is_file() else None

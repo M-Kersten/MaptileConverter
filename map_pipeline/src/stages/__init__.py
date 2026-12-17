@@ -97,6 +97,7 @@ class Ground:
     canal_decks: tuple = ()  # the decks over water, for the ground under them
     streets: StreetSheet | None = None  # the heights of the streets and the decks they cross
     held: list = field(default_factory=list)  # the walls the ground drops at (`profiles.holding_walls`)
+    laid_at: Callable | None = None  # the ground as laid where the survey saw none (`ground._laid_at`)
     ground_layers: LayeredGround | None = None
     harbour: HarbourSet = field(default_factory=HarbourSet)
     werf: WerfSet | None = None

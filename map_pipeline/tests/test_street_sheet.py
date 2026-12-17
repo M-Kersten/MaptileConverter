@@ -70,6 +70,21 @@ class SheetTests(unittest.TestCase):
         x = np.arange(2.0, 118.0)
         np.testing.assert_allclose(sheet.top(x, np.full(len(x), 14.0)), 3.0 + 0.02 * x, atol=0.02)
 
+    def test_a_few_points_on_the_edge_of_an_unread_street_pull_at_nothing(self):
+        """Under the hall of Utrecht Centraal three points read the ditch
+        beside the tram's lane, and took 30 m of it down 2.5 m. A path too
+        narrow for three points a square is read all along and stays read."""
+        def survey(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            ditch = (np.abs(x - 90.5) < 0.6) & (y > 17.0)
+            return np.where(x < 60.0, 4.8, np.where(ditch, 2.3, np.nan))
+
+        sheet = _lay([_street()], survey, grid_at=_flat(4.8))
+        x = np.arange(2.0, 118.0)
+        np.testing.assert_allclose(sheet.top(x, np.full(len(x), 14.0)), 4.8, atol=0.02)
+        path = _lay([_street(y0=10.0, y1=11.2)], _flat(4.8), grid_at=_flat(0.0))
+        np.testing.assert_allclose(path.top(x, np.full(len(x), 10.6)), 4.8, atol=0.02)
+
     def test_a_parked_van_is_outvoted_and_the_crest_of_a_dike_is_not(self):
         def survey(x, y):
             x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
@@ -414,6 +429,20 @@ class SeatTests(unittest.TestCase):
         self.assertAlmostEqual(at(60.0, 20.0), 1.1, delta=0.03)
         self.assertAlmostEqual(at(60.0, 30.0), 3.0)  # no street's
         self.assertGreater(counts["street_vertices_at_a_drop"], 50)
+
+    def test_a_corner_of_a_road_and_a_path_is_the_roads(self):
+        """At the end of the wall between them the path over the tram's lane
+        at Utrecht Centraal took the lane's corner up 1.4 m."""
+        def survey(x, y):
+            return np.where(np.asarray(y, dtype=float) > 18.0, 4.5, 3.1)
+
+        middle = _quads(60, 20)[3]
+        for road, height in ((middle[:, 1] < 18.0, 3.1), (middle[:, 1] > 18.0, 4.5),
+                             (np.ones(len(middle), dtype=bool), 4.5), (None, 4.5)):
+            at, _ = self._seat(survey, [_street(), _street(y0=18.0, y1=24.0)], road=road)
+            self.assertAlmostEqual(at(60.0, 18.0), height, delta=0.03)
+            self.assertAlmostEqual(at(60.0, 16.0), 3.1, delta=0.03)
+            self.assertAlmostEqual(at(60.0, 20.0), 4.5, delta=0.03)
 
     def test_a_fixed_corner_stays(self):
         xy = _quads(60, 20)[0]

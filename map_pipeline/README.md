@@ -813,6 +813,10 @@ the squares beside it. One solution gives all the heights at once.
 * **Heights that are fixed** hold the sheet: the track beds at a level
   crossing, and the floor of a tunnel at each mouth. A street over a tunnel
   stays above the tunnel's roof.
+* **A few stray readings** pull at nothing. Where the survey read less than a
+  quarter of a stretch of street, one or two points on its edge are of what
+  lies beside it: under the hall of Utrecht Centraal they were of a ditch, and
+  took the tram's lane down 2.5 m.
 * **A flight of steps** is not in the sheet. It starts at the street at its
   head and at its foot, and its sides keep their own heights.
 
@@ -826,8 +830,11 @@ could and could not see:
   building at the foot of a bank is not filled from the bank.
 * **A wall that holds back the tracks** is a retaining wall even where the
   survey could not see the tracks under their roofs: the beds as laid say how
-  high the ground behind it is (`profiles.holding_walls`). Only the beds;
-  ground that was filled in proves nothing about a wall.
+  high the ground behind it is (`profiles.holding_walls`), and the streets'
+  sheet how high the street in front of it. Only those two; ground that was
+  filled in proves nothing about a wall.
+* **At the end of such a wall** the ground above and the street below share a
+  corner. It is the road's; a path beside it takes the fall.
 * **The yard goes on to its edge.** Paving beside the tracks that the BGT
   gives no track, or a building there, is the yard's where the survey saw no
   ground and its surface lies at the beds' height
@@ -838,6 +845,9 @@ could and could not see:
   more than 2 m from a road or path there to the street at the deck's end,
   steeper than 35 degrees, it goes straight down at the street's edge
   (`deck_storey._drop_at_abutments`).
+* **A wall is a bridge's wing wall**, with the bridge's parapet on it, where at
+  least a tenth of it stands beside the bridge's end. One that only runs up to
+  a bridge is as tall as the survey sees it.
 * **A pavement that drops like a wall**, more than 0.5 m and steeper than
   45 degrees, has no kerb there. Nor has one at a corner with no room for
   the kerb, which came out past the walkway's outline.

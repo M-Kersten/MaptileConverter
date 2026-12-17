@@ -618,7 +618,7 @@ def build_layered_ground(
             fixed = np.asarray(laid, dtype=bool)[row, col]
         z, street = seat_ground(
             streets, points + [ox, oy], z, loops, sizes, np.isin(face_layer, (ROAD, MOTORWAY, WALKWAY)),
-            stairs=stairs_of(areas), survey_at=ground_at, fixed=fixed,
+            road=np.isin(face_layer, (ROAD, MOTORWAY)), stairs=stairs_of(areas), survey_at=ground_at, fixed=fixed,
         )
     if margins is not None:
         z = _on_the_margins(points + [ox, oy], z, loops, sizes, np.asarray(codes) == WALL_CODE, margins)

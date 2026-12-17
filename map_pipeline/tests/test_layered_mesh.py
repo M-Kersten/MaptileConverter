@@ -353,6 +353,31 @@ class TestQuadTerrain(unittest.TestCase):
         loops = np.array([i for f in faces for i in f])
         self.assertEqual(list(_floating(xy, sizes, loops)), [False] * 4 + [True])
 
+    def test_a_hole_at_the_edge_of_the_area_is_closed_along_it(self):
+        """Three squares of a sheet 4 by 4 m, and the fourth, in the corner or
+        in the middle of a side, missing: the area's edge is no face's edge."""
+        from src.layered_mesh import _open_edges, _patch_holes
+
+        axis = np.arange(0.0, 9.0, 2.0)
+        x, y = np.meshgrid(axis, axis)
+        xy = np.column_stack([x.ravel(), y.ravel()])
+        a = (np.arange(4)[:, None] * 5 + np.arange(4)).ravel()
+        quads = np.column_stack([a, a + 1, a + 6, a + 5])
+        for gone in (1, 4, 7, 14, 5):
+            left = np.delete(quads, gone, axis=0)
+            each = np.zeros(len(left), dtype=np.int64)
+            sizes, loops, *_, patched = _patch_holes(
+                xy, np.full(len(left), 4), left.ravel(), each, each, each, (8.0, 8.0))
+            self.assertEqual(patched, 1)
+            self.assertFalse(_open_edges(xy, sizes, loops, (8.0, 8.0))[2].any())
+            starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+            area = 0.0
+            for start, size in zip(starts, sizes):
+                p = xy[loops[start:start + size]]
+                q = np.roll(p, -1, axis=0)
+                area += 0.5 * float((p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]).sum())
+            self.assertAlmostEqual(area, 64.0)
+
     def test_a_ditch_bank_is_held_to_its_slope_against_the_bank_edge(self):
         """The bank's vertices can be metres apart along it while the bank is
         30 cm away: measured to the vertices, the bed dropped 0.9 m in those

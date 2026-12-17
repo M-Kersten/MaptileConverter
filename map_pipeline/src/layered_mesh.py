@@ -688,7 +688,8 @@ def _patch_holes(xy, sizes, loops, face_kind, face_part, face_code, size):
 
     Nothing should leave either; this is the last line, because a hole in the
     terrain is a hole in the model and a place nothing can stand, and a loose
-    face is ground drawn twice.
+    face is ground drawn twice. A hole at the edge of the area has no face on
+    that side: it is closed along the edge.
     """
     import shapely
 
@@ -727,9 +728,11 @@ def _patch_holes(xy, sizes, loops, face_kind, face_part, face_code, size):
     face_of_loop = np.repeat(np.arange(len(sizes)), sizes)
     # Round a hole the faces' edges run the other way: from b back to a.
     step = {int(b[e]): (int(a[e]), int(face_of_loop[e])) for e in open_edges}
+    follows = {v for v, _ in step.values()}
     new_faces, patched = [], 0
     seen = set()
-    for start in list(step):
+    # Those that start on the area's edge from there.
+    for start in sorted(step, key=lambda v: v in follows):
         if start in seen:
             continue
         ring, owner, v = [], None, start
@@ -737,7 +740,14 @@ def _patch_holes(xy, sizes, loops, face_kind, face_part, face_code, size):
             seen.add(v)
             ring.append(v)
             v, owner = step[v]
-        if v != start or len(ring) < 3:
+        if v != start and start not in follows and any(
+            abs(xy[start, i] - edge) < 1e-6 and abs(xy[v, i] - edge) < 1e-6
+            for i in (0, 1) for edge in (0.0, size[i])
+        ):
+            ring.append(v)
+        elif v != start:
+            continue
+        if len(ring) < 3:
             continue
         coords = xy[ring]
         # Walked this way a hole runs counter-clockwise; anything else is the

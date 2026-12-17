@@ -49,6 +49,31 @@ class HoldingWallsTests(unittest.TestCase):
         walls = holding_walls(plan, survey, laid_ground(terrain, (rows > 10.2) & (rows < 30.0)))
         self.assertEqual([w.bounds[1] for w in walls], [10.0])
 
+    def test_a_wall_holds_back_a_yard_over_a_street_neither_of_which_was_seen(self):
+        """Under the hall of Utrecht Centraal the survey saw neither the yard
+        nor the tram's lane a metre below it, and the yard ran down over the
+        rails."""
+        import shapely
+
+        from src.stages.ground import _laid_at
+        from src.street_sheet import Surface, lay_streets
+
+        plan = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"scheiding_vlak": [_wall(20.0, 10.0, 80.0, 10.4)]})
+        unseen = lambda x, y: np.full(np.broadcast(x, y).shape, np.nan)  # noqa: E731
+        level = lambda x, y: np.full(np.broadcast(x, y).shape, 3.2)  # noqa: E731
+        streets = lay_streets((0.0, 0.0, 100.0, 100.0), [Surface(shapely.box(0.0, 2.0, 100.0, 10.0))],
+                              ground_at=lambda x, y: np.where(np.asarray(x) < 15.0, 3.2, np.nan), grid_at=level)
+        axis = np.arange(0.0, 101.0, 2.0)
+        rows = np.repeat(axis[:, None], len(axis), axis=1)
+        terrain = SimpleNamespace(xs=axis, ys=axis, heights=np.where(rows > 10.2, 4.2, 3.2))
+        run = SimpleNamespace(
+            ground=SimpleNamespace(streets=streets), layout=SimpleNamespace(track_profiles=None),
+            survey=SimpleNamespace(terrain=terrain),
+        )
+        yard = rows > 10.2
+        self.assertEqual(holding_walls(plan, unseen, laid_ground(terrain, yard)), [])
+        self.assertEqual(len(holding_walls(plan, unseen, _laid_at(run, yard))), 1)
+
     def test_a_noise_barrier_on_the_edge_of_the_yard_holds_it_back(self):
         """Beside Utrecht Centraal the BGT draws no wall under the barrier
         that ends the yard. One beside a road stands on the ground there."""

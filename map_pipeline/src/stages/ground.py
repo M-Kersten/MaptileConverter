@@ -106,19 +106,24 @@ def bgt_surfaces(run) -> None:
     run.ground.surfaces, run.survey.level_dsm = surfaces, level_dsm
 
 
-def _holding_walls(run, survey, laid) -> list:
-    """The BGT's walls the ground drops at (`profiles.holding_walls`), read
-    off the survey and the ground laid to the tracks, the yard's margins at
-    their own outline rather than the grid's nodes."""
-    profiles, on_grid = run.layout.track_profiles, laid_ground(run.survey.terrain, laid)
-    if profiles is None or profiles.margins is None:
-        return holding_walls(run.layout.bgt, survey, on_grid)
+def _laid_at(run, laid):
+    """The ground as it is laid where the survey saw none, as a sampler: the
+    streets on their sheet, then the ground on the tracks' beds, the yard's
+    margins at their own outline rather than the grid's nodes."""
+    streets, profiles = run.ground.streets, run.layout.track_profiles
+    on_grid = laid_ground(run.survey.terrain, laid)
+    yard = profiles.margins if profiles is not None else None
 
     def laid_at(x, y):
-        margin = profiles.margin_at(x, y)
-        return np.where(np.isfinite(margin), margin, on_grid(x, y)) if on_grid is not None else margin
+        x, y = (np.asarray(v, dtype=np.float64) for v in (x, y))
+        out = np.full(x.shape, np.nan)
+        if streets is not None:
+            out = streets.top(x.ravel(), y.ravel(), reach=0.0).reshape(x.shape)
+        if yard is not None:
+            out = np.where(np.isfinite(out), out, profiles.margin_at(x, y))
+        return np.where(np.isfinite(out), out, on_grid(x, y)) if on_grid is not None else out
 
-    return holding_walls(run.layout.bgt, survey, laid_at, yard=profiles.margins)
+    return laid_at
 
 
 def terrain_and_layers(run) -> None:
@@ -214,7 +219,10 @@ def terrain_and_layers(run) -> None:
     # survey falls across (down a ramp), and where two streets border each
     # other at two heights without one: the ground drops at them rather than
     # down a bank.
-    run.ground.held = _holding_walls(run, survey, laid) if survey is not None else []
+    run.ground.laid_at = _laid_at(run, laid)
+    run.ground.held = holding_walls(
+        run.layout.bgt, survey, run.ground.laid_at, yard=profiles.margins if profiles is not None else None,
+    ) if survey is not None else []
     walls = [*(surfaces.walls if settings.get("werven", True) else ()), *run.ground.held]
     if streets is not None:
         drops = streets.drops(walls)
