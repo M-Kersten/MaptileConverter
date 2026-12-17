@@ -463,10 +463,13 @@ def build_surfaces(
         pits = [p.shape.buffer(TUNNEL_PIT_M) for p in plan.parts if p.collection == "tunneldeel"]
         skip = None
         if pits:
-            skip = rasterize_rings(
-                [[np.asarray(part.exterior.coords)[:, :2], *(np.asarray(h.coords)[:, :2] for h in part.interiors)]
-                 for part in shapely.get_parts(shapely.union_all(np.array(pits, dtype=object)))],
-                level_bounds, level_source.shape,
+            from rasterio.features import geometry_mask
+            from rasterio.transform import from_bounds
+
+            skip = ~geometry_mask(
+                [shapely.union_all(np.array(pits, dtype=object)).__geo_interface__],
+                level_source.shape,
+                from_bounds(*level_bounds, level_source.shape[1], level_source.shape[0]),
             )
         samples = [
             _water_samples(rings, level_source, level_bounds, NODATA_CUTOFF, skip)
