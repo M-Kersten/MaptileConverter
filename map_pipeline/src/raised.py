@@ -131,6 +131,12 @@ STAIR_GROUND_GRADE = 0.3
 # A piece nothing measured and nothing touches takes the nearest piece's
 # height, within this.
 NEAR_M = 40.0
+# Where the ground at the edge of a deck that carries track is over the beds'
+# plane, by more than LIP_OFF_M, the deck comes up to it over its last LIP_M:
+# with no corner nearer than 7 m, the deck of the tram's bridge beside Utrecht
+# Centraal lay over the ballast that far from the street.
+LIP_M = 1.0
+LIP_OFF_M = 0.03
 # How far past an edge a side looks for the piece beside it.
 PROBE_M = 0.05
 
@@ -718,6 +724,26 @@ class RaisedPlan:
             z = np.where(np.isfinite(ground), np.fmax(z, ground), z)
         return z
 
+    def _lipped(self, piece: Piece) -> list:
+        """A piece's outline, as one polygon or, where the ground holds up the
+        edge of one that carries track, cut `LIP_M` in from there."""
+        import shapely
+
+        if piece.source != "track" or self.ground_at is None:
+            return [piece.polygon]
+        held = []
+        for polygon in _polygons(piece.polygon):
+            for ring in (polygon.exterior, *polygon.interiors):
+                xy = shapely.get_coordinates(shapely.segmentize(ring, LIP_M))
+                up = self.top_of(piece, *xy.T) > piece.plane(*xy.T) + LIP_OFF_M
+                edges = np.stack([xy[:-1], xy[1:]], axis=1)[up[:-1] & up[1:]]
+                held.extend(shapely.linestrings(edges))
+        if not held:
+            return [piece.polygon]
+        lip = shapely.line_merge(shapely.union_all(held)).buffer(LIP_M, cap_style="square", join_style="mitre")
+        parts = [*_polygons(piece.polygon.intersection(lip)), *_polygons(piece.polygon.difference(lip))]
+        return [p for p in parts if p.area > 1e-4] or [piece.polygon]
+
     def top(self, x, y, reach: float = 0.0):
         """The top of whatever is built at each point, NaN where nothing is;
         the highest where two lie over each other. `reach`: how far outside
@@ -761,9 +787,10 @@ class RaisedPlan:
             # Every corner on a millimetre grid, and every outline snapped to
             # them: a corner of one piece on the side of another becomes a
             # corner of both, or the side would cut straight under it.
-            nodes = np.unique(
-                np.round(np.vstack([shapely.get_coordinates(p.polygon) for p in built]), 3), axis=0
-            )
+            shapes = {index: self._lipped(piece) for index, piece in slabs}
+            nodes = np.unique(np.round(np.vstack([
+                shapely.get_coordinates(shapes.get(i, p.polygon)) for i, p in enumerate(built)
+            ]), 3), axis=0)
             table: dict[tuple, dict[int, float]] = {}
             outlines = []
             for index, piece in slabs:
@@ -772,7 +799,8 @@ class RaisedPlan:
                     (nodes[:, 0] >= x0 - 1.0) & (nodes[:, 0] <= x1 + 1.0)
                     & (nodes[:, 1] >= y0 - 1.0) & (nodes[:, 1] <= y1 + 1.0)
                 ]
-                snapped = _polygons(shapely.snap(piece.polygon, shapely.multipoints(near), SNAP_M))
+                near = shapely.multipoints(near)
+                snapped = [q for p in shapes[index] for q in _polygons(shapely.snap(p, near, SNAP_M))]
                 mine = []
                 for polygon in snapped or [piece.polygon]:
                     rings = [np.asarray(polygon.exterior.coords)[:-1, :2]]
@@ -847,6 +875,8 @@ class RaisedPlan:
                         )
                         for edge, other in zip(hit_edge.tolist(), hit_piece.tolist()):
                             if other == index:
+                                # Where a lip is cut off, inside the deck.
+                                closed[edge] |= len(shapes[index]) > 1
                                 continue
                             za = table[keys[here[edge]]].get(other)
                             zb = table[keys[there[edge]]].get(other)

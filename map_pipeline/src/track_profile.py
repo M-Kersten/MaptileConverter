@@ -87,6 +87,9 @@ DECK_EDGE_M = 1.0
 # a deck eased down to the street at its end (`decks.deck_profile`) where the
 # railway runs on level.
 DECK_OFF_M = 0.2
+# The street such a track runs on into is held to its rails this far past its
+# end.
+STREET_END_M = 0.3
 # Pieces whose ends are this close, and that turn no more than this there, are
 # one run: through a switch, the line that runs on straightest.
 JOIN_M = 1.0
@@ -203,6 +206,12 @@ class TrackProfiles:
         self.levels = [int(line.level) for line in lines]
         self.kinds = [int(line.kind) for line in lines]
         self.lines = [None] * len(lines)
+        # The street trams' ends and the point next to each: they have no bed.
+        self.tram_ends = [
+            (np.asarray(line.points[a])[:2], np.asarray(line.points[b])[:2])
+            for line in lines if line.level == 0 and line.kind == KIND_TRAM and len(line.points) > 1
+            for a, b in ((0, 1), (-1, -2))
+        ]
         self.along = [None] * len(lines)
         self.ground = [None] * len(lines)
         self.read = [None] * len(lines)
@@ -321,6 +330,33 @@ class TrackProfiles:
             inside = shapely.contains_xy(outline, xy[:, 0], xy[:, 1])
             if inside.any():
                 out.append(np.column_stack([xy[inside], self.ground[i][inside]]))
+        return np.concatenate(out) if out else np.zeros((0, 3))
+
+    def street_ends(self) -> np.ndarray:
+        """Where a raised track comes off its bridge and runs on as a tram in
+        the street: the height of the street at which the rails run on level,
+        ``(n, 3)``, at points `STREET_END_M` into the street, across the bed.
+        The street's sheet is held to it. Beside Utrecht Centraal the survey
+        saw nothing of the last 35 m of the tram's lanes, and their rails met
+        the bridge's 0.4 m and 3 m too low."""
+        import shapely
+
+        set_in = PROFILES[KIND_TRAM].ballast_lift + PROFILES[KIND_TRAM].rail_height
+        out = []
+        for i, line in enumerate(self.lines):
+            kind = PROFILES[self.kinds[i]]
+            half, over = kind.ballast_half_width, kind.ballast_lift + kind.rail_height - set_in
+            if line is None or self.levels[i] <= 0 or half <= 0.0:
+                continue
+            xy = shapely.get_coordinates(line)
+            for end in (0, -1):
+                on = [there - here for here, there in self.tram_ends
+                      if np.hypot(*(here - xy[end])) <= STREET_END_M]
+                if not on:
+                    continue
+                way = on[0] / max(float(np.hypot(*on[0])), 1e-9)
+                side = np.linspace(-half, half, 5)[:, None] * [-way[1], way[0]]
+                out.append(np.column_stack([xy[end] + STREET_END_M * way + side, np.full(5, self.ground[i][end] + over)]))
         return np.concatenate(out) if out else np.zeros((0, 3))
 
     def beds(self, near=None) -> list:

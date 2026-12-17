@@ -52,6 +52,28 @@ class TestTrackProfiles(unittest.TestCase):
         # Nothing was read under the roof's first half.
         self.assertTrue(np.isnan(profiles.read_on(0, [[80.0, 0.0]])).all())
 
+    def test_a_street_is_held_where_a_bridges_track_runs_on_into_it(self):
+        """The tram's lanes beside Utrecht Centraal, unseen by the survey for
+        their last 35 m, met the bridge's rails 0.4 m and 3 m too low."""
+        from src.rails import KIND_METRO, KIND_TRAM, PROFILES, RailLine
+        from src.track_profile import STREET_END_M, plan_profiles
+
+        lines = [
+            RailLine(np.array([[0.0, 0.0], [50.0, 0.0]]), KIND_METRO, 1),
+            RailLine(np.array([[50.0, 0.0], [90.0, 0.0]]), KIND_TRAM, 0),
+            # Off the area's edge, and one over the street with no tram at its end.
+            RailLine(np.array([[0.0, 30.0], [50.0, 30.0]]), KIND_METRO, 1),
+        ]
+        profiles = plan_profiles(lines, dsm=lambda x, y: np.full(np.shape(x), 5.1))
+        ends = profiles.street_ends()
+        np.testing.assert_allclose(ends[:, 0], 50.0 + STREET_END_M)
+        self.assertAlmostEqual(float(np.ptp(ends[:, 1])), 2 * PROFILES[KIND_METRO].ballast_half_width)
+        # The tram's rails 3 cm over the street, the bridge's on their ballast.
+        on_the_bridge = float(profiles.ground_on(0, [[50.0, 0.0]])[0]) + (
+            PROFILES[KIND_METRO].ballast_lift + PROFILES[KIND_METRO].rail_height)
+        np.testing.assert_allclose(ends[:, 2] + PROFILES[KIND_TRAM].rail_height, on_the_bridge)
+        self.assertEqual(plan_profiles(lines[:1]).street_ends().shape, (0, 3))
+
     def test_no_steeper_than_a_train_climbs_and_flatter_along_a_platform(self):
         import shapely
 

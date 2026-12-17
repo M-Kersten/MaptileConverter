@@ -79,6 +79,36 @@ class TestDecksOverLand(unittest.TestCase):
         self.assertAlmostEqual(float(on_a_train.top(20.0, 3.0)[0]), 4.6, delta=0.05)
         self.assertEqual(on_a_train.counts.get("beds_read_a_train"), 1)
 
+    def test_a_deck_with_track_comes_up_to_the_street_over_its_last_metre(self):
+        """Its nearest corner was 7 m from the street, and that far the deck
+        of the tram's bridge beside Utrecht Centraal lay over the ballast."""
+        import shapely
+
+        from src.raised import plan_raised
+
+        deck = shapely.Polygon([(0.0, 0.0), (40.0, 0.0), (40.0, 6.0), (1.5, 6.0)])  # a skewed end
+        bed = np.column_stack([np.arange(2.0, 40.0), np.full(38, 3.0), np.full(38, 4.0)])
+
+        def ground(x, y):
+            # The street, at the deck's own end and no further.
+            at_the_end = np.abs(np.asarray(x) - 0.25 * np.asarray(y)) < 0.01
+            return np.where(at_the_end, 4.23, 0.0)
+
+        plan = plan_raised([deck], [(deck, "ov-baan")], ground_at=ground,
+                           dsm_at=lambda x, y: np.full(np.shape(x), 4.1),
+                           beds=lambda outline: bed)
+        slab = plan.geometry(0.8, 0.0)[0][0]
+        across = np.cross(slab[:, 1] - slab[:, 0], slab[:, 2] - slab[:, 0])
+        top = slab[across[:, 2] > 0.5 * np.linalg.norm(across, axis=1)]
+        shapes = shapely.polygons(top[:, :, :2])
+        self.assertAlmostEqual(float(shapely.area(shapes).sum()), deck.area, delta=0.01)
+        raised = shapely.union_all(shapes[(top[:, :, 2] > 4.01).any(axis=1)])
+        self.assertAlmostEqual(float(top[:, :, 2].max()), 4.23, places=3)
+        self.assertLess(raised.hausdorff_distance(shapely.LineString([(0.0, 0.0), (1.5, 6.0)])), 1.6)
+        # No wall inside the deck where the lip is cut off.
+        upright = slab[np.abs(across[:, 2]) < 0.01 * np.linalg.norm(across, axis=1)].mean(axis=1)
+        self.assertLess(float(shapely.distance(deck.boundary, shapely.points(upright[:, :2])).max()), 0.01)
+
     def test_each_square_on_a_deck_has_its_own_level(self):
         plan = self._stairway()
         self.assertAlmostEqual(float(plan.top(5.0, 5.0)[0]), 4.0, delta=0.05)

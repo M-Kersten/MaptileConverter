@@ -811,8 +811,9 @@ the squares beside it. One solution gives all the heights at once.
   there. The ground drops at the border where the fall is more than 0.75 m
   and the BGT has no wall: more than a step to sit on, less than most walls.
 * **Heights that are fixed** hold the sheet: the track beds at a level
-  crossing, and the floor of a tunnel at each mouth. A street over a tunnel
-  stays above the tunnel's roof.
+  crossing, the rails where a tram comes off its bridge into the street, and
+  the floor of a tunnel at each mouth. A street over a tunnel stays above the
+  tunnel's roof.
 * **A few stray readings** pull at nothing. Where the survey read less than a
   quarter of a stretch of street, one or two points on its edge are of what
   lies beside it: under the hall of Utrecht Centraal they were of a ditch, and
@@ -2580,8 +2581,13 @@ street would be worse than drawing nothing, so a tram gets rails and no bed, and
 the road surface underneath shows between them. Each kind is its own object —
 `Rails_train`, `Rails_tram`, `Rails_metro` — for the same reason the roads are.
 
-Three details are worth knowing:
+Four details are worth knowing:
 
+- **Each rail of a tram lies in the street under itself.** The street is read
+  under both rails every 25 cm, and only the points it bends at are kept. Read
+  every 4 m midway between them, one point in twenty of the tram's rails beside
+  Utrecht Centraal was under the street. `tram_rails_lie_in_the_street` checks
+  it, and that they climb no steeper than a tram can.
 - **Sleepers are in the texture, not the geometry.** There are 38 km of track
   within a kilometre of Utrecht Centraal, which at one sleeper per 600 mm is
   63,000 of them. As bands in a tile repeating along the track they cost

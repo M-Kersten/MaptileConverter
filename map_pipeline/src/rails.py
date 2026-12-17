@@ -78,6 +78,11 @@ PROFILES: dict[int, TrackProfile] = {
 # curves of its bed (`track_profile`) rather than cutting across them.
 DEFAULT_STEP_M = 4.0
 
+# A street tram's rails each follow the ground under themselves, read every
+# `STREET_STEP_M` along it, to within `STREET_OFF_M`: they stand 3 cm over it.
+STREET_STEP_M = 0.25
+STREET_OFF_M = 0.005
+
 # A miter join at a sharp vertex would run away to infinity, so the widening is
 # capped. Rail curves are gentle, so this almost never binds.
 MAX_MITER = 2.5
@@ -348,6 +353,34 @@ def _ribbon(
     return np.asarray(triangles), np.asarray(uvs)
 
 
+def _rails_in_the_street(points: np.ndarray, street, gauge: float):
+    """A track set in the paving: its points, their normals and the ground
+    under each of its two rails, ``(n,)`` apiece.
+
+    Read once every 4 m, midway between the rails, the ground bent up between
+    two readings or to one side of them, and beside Utrecht Centraal one rail
+    of the tram went in and out of the street. Only the points the ground or
+    the curve needs are kept.
+    """
+    import shapely
+
+    close = densify(points, STREET_STEP_M)
+    normals = offset_normals(close)
+    along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(close, axis=0).T))])
+    # The curve's own points: those of `points` on `close`.
+    ends = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+    keep = np.zeros(len(close), dtype=bool)
+    keep[np.searchsorted(along, ends - 1e-6).clip(0, len(close) - 1)] = True
+    ground = []
+    for side in (-0.5, 0.5):
+        at = close + normals * side * gauge
+        z = np.asarray(street(at[:, 0], at[:, 1]), dtype=np.float64)
+        profile = shapely.LineString(np.column_stack([along, z])).simplify(STREET_OFF_M, preserve_topology=False)
+        keep[np.searchsorted(along, shapely.get_coordinates(profile)[:, 0] - 1e-6).clip(0, len(close) - 1)] = True
+        ground.append(z)
+    return close[keep], normals[keep], ground[0][keep], ground[1][keep]
+
+
 def _count(rails: RailSet, key: str) -> None:
     rails.counts[key] = rails.counts.get(key, 0) + 1
 
@@ -373,7 +406,8 @@ def build_track_geometry(
     its tunnel's floor (`tunnel_floor(x, y)`), and without one is left out.
 
     `street(x, y)` is the ground as built. A street tram is set in the paving
-    and follows it, and so does a track no profile reached.
+    and follows it, each rail the ground under itself (`_rails_in_the_street`),
+    and so does a track no profile reached.
     """
     ballast_tris, ballast_kind, ballast_uv = [], [], []
     rail_tris, rail_kind, rail_uv = [], [], []
@@ -390,7 +424,9 @@ def build_track_geometry(
         along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
 
         # One height across the track's width, because a track bed is level
-        # across it. Sampling each edge separately would twist the rails.
+        # across it. Sampling each edge separately would twist the rails. A
+        # street is not level, and the tram's rails lie in it.
+        rail_ground = None
         read = np.full(len(points), np.nan)
         if line.level < 0:
             if tunnel_floor is None:
@@ -403,11 +439,17 @@ def build_track_geometry(
                 continue
             ground = np.interp(along, along[known], floor[known])
             _count(rails, "tracks_on_a_tunnel_floor")
-        elif line.kind == KIND_TRAM or profiles is None or not profiles.has(index):
+        elif line.kind == KIND_TRAM:
+            if street is None:
+                continue
+            points, normals, *rail_ground = _rails_in_the_street(simplify(line.points), street, profile.gauge)
+            ground, read = np.mean(rail_ground, axis=0), np.full(len(points), np.nan)
+            _count(rails, "tracks_in_the_street")
+        elif profiles is None or not profiles.has(index):
             if street is None:
                 continue
             ground = np.asarray(street(points[:, 0], points[:, 1]), dtype=np.float64)
-            _count(rails, "tracks_in_the_street" if line.kind == KIND_TRAM else "tracks_on_the_ground")
+            _count(rails, "tracks_on_the_ground")
         else:
             ground = profiles.ground_on(index, points)
             read = profiles.read_on(index, points)
@@ -426,13 +468,13 @@ def build_track_geometry(
                 ballast_uv.append(uv)
                 ballast_kind.append(np.full(len(tris), line.kind, dtype=np.int32))
 
-        rail_z = ground + profile.ballast_lift + profile.rail_height
-        rails.drawn.append((index, points, rail_z))
+        height = profile.ballast_lift + profile.rail_height
+        rails.drawn.append((index, points, ground + height))
         rails.read.append(read)
-        for side in (-0.5, 0.5):
+        for side, under in zip((-0.5, 0.5), rail_ground or (ground, ground)):
             tris, uv = _ribbon(
                 points,
-                rail_z,
+                under + height,
                 normals,
                 side * profile.gauge,
                 profile.rail_half_width,

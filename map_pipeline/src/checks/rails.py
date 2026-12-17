@@ -17,6 +17,14 @@ GRADE_TOLERANCE = 0.01
 # Before the profiles, 105 of Utrecht Centraal's 335 tracks had a stretch
 # steeper than 5% and 77 steeper than 20%; the check says how many now do.
 GRADE_STEPS = (0.05, 0.20)
+# A street tram's rails lie in the street as drawn: no more than this share of
+# them under it, by more than BURIED_M, and over no STREET_RUN_M do they climb
+# steeper than STREET_GRADE, which no tram could. Beside Utrecht Centraal one
+# point in twenty was under the street, 0.8 m at the deepest.
+BURIED_M = 0.005
+BURIED_SHARE = 0.005
+STREET_RUN_M = 2.0
+STREET_GRADE = 0.15
 
 
 def track_grades(rails) -> list[tuple[int, float, float, bool]]:
@@ -49,6 +57,50 @@ def track_grades(rails) -> list[tuple[int, float, float, bool]]:
                 break
         out.append((index, float(np.abs(grade).max()), limit, supported))
     return out
+
+
+def tram_rails_in_the_street(rails, surface):
+    """How a street tram's rails lie in the ground as drawn, `surface(x, y)`:
+    (points read on their tops, how many of those are under it, the deepest of
+    them as ``(metres, x, y)``, the steepest climb as ``(grade, x, y)``); None
+    without a street tram. A tram in a tunnel is left out."""
+    import shapely
+
+    from ..rails import KIND_TRAM, STREET_STEP_M
+
+    drawn = [(points, top) for index, points, top in rails.drawn
+             if rails.lines[index].kind == KIND_TRAM and rails.lines[index].level >= 0 and len(points) > 1]
+    if not drawn:
+        return None
+    corners = rails.rail_tris[rails.rail_kind == KIND_TRAM]
+    across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    corners = corners[np.abs(across[:, 2]) > 0.8 * np.linalg.norm(across, axis=1)]
+    # Down the length of each triangle, as long as the track is straight: from
+    # the middle of its shortest side to the corner across.
+    sides = np.linalg.norm(np.roll(corners, -1, axis=1) - corners, axis=2)
+    each, short = np.arange(len(corners)), np.argmin(sides, axis=1)
+    start = 0.5 * (corners[each, short] + corners[each, (short + 1) % 3])
+    end = corners[each, (short + 2) % 3]
+    count = np.maximum(np.ceil(np.linalg.norm(end - start, axis=1) / STREET_STEP_M), 1).astype(np.int64)
+    own = np.repeat(each, count)
+    share = (np.arange(len(own)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[own]
+    at = start[own] + share[:, None] * (end - start)[own]
+    below = [rails.lines[index].points for index, _, _ in rails.drawn if rails.lines[index].level < 0]
+    if below:
+        tunnels = shapely.union_all([shapely.LineString(points[:, :2]) for points in below]).buffer(2.0)
+        at = at[~shapely.contains_xy(tunnels, at[:, 0], at[:, 1])]
+    under = np.asarray(surface(at[:, 0], at[:, 1]), dtype=np.float64) - at[:, 2]
+    at, under = at[np.isfinite(under)], under[np.isfinite(under)]
+    deepest = max(zip(under.tolist(), at[:, 0].tolist(), at[:, 1].tolist()), default=(0.0, 0.0, 0.0))
+    steepest = (0.0, 0.0, 0.0)
+    for points, top in drawn:
+        along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
+        start = np.arange(0.0, max(along[-1] - STREET_RUN_M, 0.0) + STREET_STEP_M, STREET_STEP_M)
+        climb = np.abs(np.interp(start + STREET_RUN_M, along, top) - np.interp(start, along, top)) / STREET_RUN_M
+        k = int(np.argmax(climb))
+        x, y = (float(np.interp(start[k], along, points[:, i])) for i in (0, 1))
+        steepest = max(steepest, (float(climb[k]), x, y))
+    return len(at), int((under > BURIED_M).sum()), deepest, steepest
 
 
 def check_rails(report: CheckReport, rails, terrain) -> None:
@@ -129,6 +181,17 @@ def check_rails(report: CheckReport, rails, terrain) -> None:
                 for limit in GRADE_STEPS
             )
             + f"; steepest {100 * worst[1]:.1f}% ({rails.lines[worst[0]].ident[-8:] or worst[0]})",
+        )
+
+    tram = tram_rails_in_the_street(rails, terrain.surface) if hasattr(terrain, "surface") else None
+    if tram is not None:
+        read, buried, (depth, x, y), (grade, gx, gy) = tram
+        report.add(
+            "tram_rails_lie_in_the_street",
+            buried <= BURIED_SHARE * read and grade <= STREET_GRADE,
+            f"{buried} of {read} points on the street trams' rails lie under the street"
+            + (f", at most {100 * depth:.0f} cm, at RD {x:.1f}, {y:.1f}" if buried else "")
+            + f"; they climb at most {100 * grade:.0f}% over {STREET_RUN_M:.0f} m, at RD {gx:.1f}, {gy:.1f}",
         )
 
     elevated = int(rails.counts.get("tracks_elevated", 0))

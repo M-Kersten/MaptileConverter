@@ -237,6 +237,58 @@ class TestRailways(unittest.TestCase):
         ramp = lambda x, y: 0.02 * np.asarray(x, dtype=float)  # noqa: E731
         self.assertTrue(verdict(dtm=ramp).passed)
 
+    @staticmethod
+    def _tram(street, line=((0.0, 0.0), (40.0, 0.0))):
+        from src.rails import KIND_TRAM, RailLine, RailSet, build_track_geometry
+
+        rails = RailSet(lines=[RailLine(np.array(line), KIND_TRAM, 0)])
+        build_track_geometry(rails, street=street)
+        return rails
+
+    def test_each_rail_of_a_tram_follows_the_street_under_itself(self):
+        """A street that falls to one side and bends up between two of the
+        track's points: read midway between the rails every 4 m, one rail went
+        under it."""
+        from src.checks.rails import tram_rails_in_the_street
+
+        def street(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            return 3.0 - 0.05 * y + 0.2 * np.clip(1.0 - np.abs(x - 18.3) / 3.0, 0.0, 1.0)
+
+        rails = self._tram(street)
+        read, under, _, (grade, x, _) = tram_rails_in_the_street(rails, street)
+        self.assertGreater(read, 50)
+        self.assertEqual(under, 0)
+        self.assertAlmostEqual(grade, 0.2 / 3.0, delta=0.005)
+        self.assertLess(abs(x - 18.3), 3.1)
+        top = rails.rail_tris[:, :, 2].max(axis=1)
+        side = rails.rail_tris[:, :, 1].mean(axis=1)
+        self.assertAlmostEqual(top[side < 0].max() - top[side > 0].max(), 0.05 * 1.435, delta=0.01)
+
+    def test_a_tram_on_a_level_street_takes_no_more_points(self):
+        flat = lambda x, y: np.full(np.shape(x), 3.0)  # noqa: E731
+        rails = self._tram(flat, ((0.0, 0.0), (40.0, 0.0), (80.0, 10.0)))
+        self.assertEqual(len(rails.drawn[0][1]), 3)
+
+    def test_the_check_finds_a_tram_under_the_street_and_one_up_a_wall(self):
+        from types import SimpleNamespace
+
+        from src.checks import CheckReport
+        from src.checks.rails import check_rails
+
+        def passed(rails, street):
+            report = CheckReport()
+            ground = SimpleNamespace(surface=street, sample=street)
+            check_rails(report, rails, ground)
+            return {c.name: c.passed for c in report.checks}["tram_rails_lie_in_the_street"]
+
+        flat = lambda x, y: np.full(np.shape(x), 3.0)  # noqa: E731
+        hump = lambda x, y: 3.0 + 0.1 * (np.abs(np.asarray(x) - 18.0) < 1.5)  # noqa: E731
+        wall = lambda x, y: 3.0 + np.clip(np.asarray(x) - 18.0, 0.0, 1.4)  # noqa: E731
+        self.assertTrue(passed(self._tram(flat), flat))
+        self.assertFalse(passed(self._tram(flat), hump))
+        self.assertFalse(passed(self._tram(wall), wall))
+
     def test_only_rail_functions_are_kept(self):
         from src.rails import RAIL_FUNCTIONS
 

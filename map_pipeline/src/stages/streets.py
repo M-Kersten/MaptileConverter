@@ -142,6 +142,9 @@ def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=N
         at = np.column_stack([terrain.xs[col], terrain.ys[row]]).astype(np.float64)
         on = shapely.contains_xy(run.layout.track_profiles.footprint(), at[:, 0], at[:, 1])
         fixed.append(Fixed(at[on], np.asarray(terrain.heights, dtype=np.float64)[row[on], col[on]]))
+    if run.layout.track_profiles is not None:
+        ends_at = run.layout.track_profiles.street_ends()
+        fixed.append(Fixed(ends_at[:, :2], ends_at[:, 2]))
     if mouth_list:
         floors = mouth_floors(mouth_list, ground_at=terrain.sample)
         fixed.append(Fixed(floors[:, :2], floors[:, 2]))
