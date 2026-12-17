@@ -261,6 +261,24 @@ class CliffTests(unittest.TestCase):
         _, changed = _no_kerb_down_a_cliff(points, 3.0 - 0.1 * (3.0 - z), loops, np.full(3, 4), np.full(3, WALKWAY))
         self.assertEqual(changed, 0)
 
+    def test_a_kerb_with_no_room_round_a_streets_corner_is_not_built(self):
+        """The edge of the model cuts the pavement round a street's corner down
+        to 0.2 m, and the kerb mitred round the corner stood past the edge."""
+        from src.layered import ROAD, WALKWAY, _no_kerb_in_a_neck
+
+        def pavement(width):
+            # The street's corner at the origin, pointing at the edge x = width.
+            points = np.array([[-4.0, -2.0], [width, -6.0], [0.0, 0.0], [width, 0.0],
+                               [width, 6.0], [-4.0, 2.0], [-4.0, -6.0], [-4.0, 6.0]])
+            faces = [[6, 1, 0], [0, 1, 2], [1, 3, 2], [2, 3, 4], [2, 4, 5], [5, 4, 7], [0, 2, 5]]
+            layer = np.array([WALKWAY] * 6 + [ROAD])
+            return _no_kerb_in_a_neck(points, np.concatenate(faces), np.full(7, 3), layer)
+
+        layer, changed = pavement(0.2)
+        self.assertEqual(layer.tolist(), [WALKWAY, ROAD, ROAD, ROAD, ROAD, WALKWAY, ROAD])
+        self.assertEqual(changed, 4)
+        self.assertEqual(pavement(2.0)[1], 0, "room enough: the kerb goes round the corner")
+
 
 class DeckTests(unittest.TestCase):
     """A canal, x 50 to 70, with a bridge over it."""

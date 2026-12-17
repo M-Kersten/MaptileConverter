@@ -614,6 +614,7 @@ def build_layered_ground(
     named = np.isin(face_material, [MATERIAL_NAMES.index(m) for m in TERRAIN_MATERIALS])
     face_material = np.where((face_layer == TERRAIN) & ~named, -1, face_material)
     face_layer, cliffs = _no_kerb_down_a_cliff(points, z, loops, sizes, face_layer)
+    face_layer, necks = _no_kerb_in_a_neck(points, loops, sizes, face_layer)
     face_layer, face_material, blunted = _blunt_walkway_tips(
         points, loops, sizes, face_layer, face_material,
     )
@@ -675,6 +676,7 @@ def build_layered_ground(
         "walkway_hairpins_removed": int(hairpins),
         "walkway_tips_blunted": int(blunted),
         "walkway_faces_down_a_cliff": int(cliffs),
+        "walkway_faces_in_a_neck": int(necks),
         "holes_faces_left_out": int(hole_face.sum()),
         "holes_m2": round(float(opened_m2), 2),
         "retaining_walls": len(wall_bands),
@@ -830,6 +832,60 @@ def _no_kerb_down_a_cliff(points, z, loops, sizes, face_layer, *, rounds: int = 
             break
         face_layer[faces] = ROAD
         changed += len(faces)
+    return face_layer, changed
+
+
+def _no_kerb_in_a_neck(points, loops, sizes, face_layer, *, rounds: int = 12):
+    """Walkway faces at a corner whose kerb has no room become road, in their
+    own paving.
+
+    The curb generator sets the kerb's inner edge `SLIVER_M` in from the
+    outline, mitred at a corner: off a street's corner that points into the
+    walkway it lies further in, 0.63 m at one of 57 degrees. Where the edge of
+    the model by the Maastunnel cuts the pavement round such a corner down to
+    0.2 m, the kerb stood 0.42 m past it. A corner whose mitre lands more than
+    `NECK_PAST_M` outside the walkway is one. Round again, since the outline
+    left is a new one. Returns the layers and how many faces changed.
+    """
+    import shapely
+
+    sizes, loops = np.asarray(sizes, dtype=np.int64), np.asarray(loops, dtype=np.int64)
+    face_layer = np.asarray(face_layer, dtype=np.int64).copy()
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    face_of = np.repeat(np.arange(len(sizes)), sizes)
+    after = np.arange(len(loops)) + 1
+    after[starts + sizes - 1] = starts
+    xy = np.asarray(points, dtype=np.float64)[:, :2]
+    count, changed = len(xy), 0
+    for _ in range(rounds):
+        faces = np.flatnonzero(face_layer == WALKWAY)
+        if not len(faces):
+            break
+        # The outline, walkway on the left, and its corners: one way in and one
+        # way out. Two walkways meeting at a point are not one corner.
+        walk = face_layer[face_of] == WALKWAY
+        a, b = loops[walk], loops[after[walk]]
+        edge = ~np.isin(a * count + b, b * count + a)
+        a, b = a[edge], b[edge]
+        along = xy[b] - xy[a]
+        along /= np.maximum(np.hypot(*along.T), 1e-12)[:, None]
+        inward = np.column_stack([-along[:, 1], along[:, 0]])
+        comes, leaves = np.zeros((count, 2)), np.zeros((count, 2))
+        comes[b], leaves[a] = inward, inward
+        corner = np.flatnonzero((np.bincount(a, minlength=count) == 1) & (np.bincount(b, minlength=count) == 1))
+        first, second = comes[corner], leaves[corner]
+        turn = np.maximum(1.0 + (first * second).sum(axis=1), 1e-3)
+        mitre = xy[corner] + SLIVER_M * (first + second) / turn[:, None]
+        tree = shapely.STRtree(np.array(
+            [shapely.Polygon(xy[loops[starts[f]: starts[f] + sizes[f]]]) for f in faces], dtype=object))
+        (which, _), past = tree.query_nearest(shapely.points(mitre), return_distance=True, all_matches=False)
+        tight = np.zeros(count, dtype=bool)
+        tight[corner[which[past > NECK_PAST_M]]] = True
+        hit = np.unique(face_of[walk & tight[loops]])
+        if not len(hit):
+            break
+        face_layer[hit] = ROAD
+        changed += len(hit)
     return face_layer, changed
 
 
@@ -996,6 +1052,9 @@ HAIRPIN_ALWAYS_DEG = 6.0
 # HAIRPIN_ALWAYS_DEG is a sliver too.
 SLIVER_M = 0.3
 SLIVER_MAX_M2 = 50.0
+# A kerb whose corner would land this far outside its walkway is not built
+# (`_no_kerb_in_a_neck`).
+NECK_PAST_M = 0.05
 # An edge of pavement that falls this far, and steeper than this, has no kerb
 # (`_no_kerb_down_a_cliff`).
 CLIFF_M = 0.5

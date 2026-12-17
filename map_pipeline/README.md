@@ -829,7 +829,8 @@ could and could not see:
   high the ground behind it is (`profiles.holding_walls`). Only the beds;
   ground that was filled in proves nothing about a wall.
 * **A pavement that drops like a wall**, more than 0.5 m and steeper than
-  45 degrees, has no kerb there.
+  45 degrees, has no kerb there. Nor has one at a corner with no room for
+  the kerb, which came out past the walkway's outline.
 * **A path the BGT has under the water** is no way under the bridge over that
   water, and opens nothing in the bridge's foot.
 * **Water the BGT has twice** is drawn once.
