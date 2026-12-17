@@ -302,11 +302,11 @@ class WallSurvey:
     """
 
     def __init__(self, terrain, *, surface_at=None, survey_at=None, deck_at=None,
-                 footprints_under=None, trees=None, water=None, areas=None, heights=None):
+                 footprints_under=None, trees=None, water=None, areas=None, heights=None, laid_at=None):
         from .layered import GRASS
 
         self.terrain = terrain
-        self.surface_at, self.survey_at = surface_at, survey_at
+        self.surface_at, self.survey_at, self.laid_at = surface_at, survey_at, laid_at
         self.deck_at, self.footprints_under = deck_at, footprints_under
         self.heights = heights or {}
         self.records: list[WallRecord] = []
@@ -421,7 +421,8 @@ class WallSurvey:
 
     def _sides(self, shape, footprint, line: bool) -> list[np.ndarray]:
         """The bare earth 0.5 to 2 m from a wall: either side of a line, all
-        round a polygon. A side with too little of it read is empty."""
+        round a polygon; where the survey has none, the ground laid to the
+        tracks there (`laid_at`). A side with too little of it read is empty."""
         if self.survey_at is None:
             return []
         near = footprint.buffer(BAND_M[0])
@@ -435,6 +436,8 @@ class WallSurvey:
             if not band.is_empty:
                 x, y = _lattice(band, BAND_LATTICE_M)
                 bare = np.asarray(self.survey_at(x, y), dtype=np.float64).reshape(len(x))
+                if self.laid_at is not None:
+                    bare = np.where(np.isfinite(bare), bare, self.laid_at(x, y))
                 bare = bare[np.isfinite(bare)]
             out.append(bare if len(bare) * BAND_LATTICE_M ** 2 >= MIN_GROUND_M2 else np.zeros(0))
         return out

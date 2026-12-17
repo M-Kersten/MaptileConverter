@@ -22,7 +22,7 @@ ACROSS_M = 0.6
 LINE_WALL_M = 0.3
 
 
-def holding_walls(plan, survey_at, laid_at=None) -> list:
+def holding_walls(plan, survey_at, laid_at=None, yard=None) -> list:
     """The BGT's walls (``scheiding`` "muur", at ground level) that hold back a
     fall, as shapely polygons in RD: to the ground, retaining walls like the
     wharves' (`layered.build_layered_ground` ``walls``), with a top edge at
@@ -39,7 +39,9 @@ def holding_walls(plan, survey_at, laid_at=None) -> list:
     the survey saw nothing: the yard by Utrecht Centraal lies under roofs, and
     the wall that holds it 4 m over the path beside it was a saw-toothed bank.
     Not the rest of the ground there: filled in from both sides, it slopes
-    across any wall that stands on it."""
+    across any wall that stands on it. And its noise barriers, where one
+    stands on the edge of the ground beside the tracks (`yard`, shapely): it
+    is on the wall that ends it."""
     import shapely
 
     if laid_at is not None:
@@ -59,7 +61,9 @@ def holding_walls(plan, survey_at, laid_at=None) -> list:
             continue
         kind = str(part.kind).lower()
         quay = kind == "kademuur"
-        if not (kind.startswith("muur") or quay):
+        on_edge = (kind == "geluidsscherm" and yard is not None
+                   and shapely.dwithin(part.shape, yard, LINE_WALL_M))
+        if not (kind.startswith("muur") or quay or on_edge):
             continue
         if quay and wet is not None and shapely.dwithin(part.shape, wet, QUAY_REACH_M):
             continue

@@ -418,6 +418,7 @@ def build_layered_ground(
     under_decks=(),
     holes=(),
     laid=None,
+    margins=None,
     streets=None,
 ) -> LayeredGround:
     """The terrain and its layers, from the survey and the BGT areas.
@@ -455,7 +456,10 @@ def build_layered_ground(
 
     `laid` marks the terrain grid's nodes laid on the tracks' beds
     (`track_profile.lay_rail_beds`): the ground there stays as laid, under
-    the ballast.
+    the ballast. `margins` are the tracks' profiles where the yard goes on
+    beside the railway's own areas (`TrackProfiles.margins`): that ground and
+    the walls along it are at the beds' height to their outline, which falls
+    between the grid's nodes.
 
     The terrain is laid out in quads (`layered_mesh`).
     """
@@ -572,10 +576,17 @@ def build_layered_ground(
     points = vertices_rd[:, :2] - [ox, oy]
     z = vertices_rd[:, 2].copy()
     walled = 0
+    beside = ground_at if ground_at is not None else terrain.sample
+    if margins is not None:
+        surveyed = beside
+
+        def beside(x, y):
+            margin = margins.margin_at(x, y)
+            return np.where(np.isfinite(margin), margin, surveyed(x, y))
+
     if wall_bands:
         z, walled = _wall_edges(
-            points + [ox, oy], z, loops, sizes, np.asarray(codes) == WALL_CODE,
-            ground_at if ground_at is not None else terrain.sample,
+            points + [ox, oy], z, loops, sizes, np.asarray(codes) == WALL_CODE, beside,
         )
     shaded = 0
     if under_decks:
@@ -609,6 +620,8 @@ def build_layered_ground(
             streets, points + [ox, oy], z, loops, sizes, np.isin(face_layer, (ROAD, MOTORWAY, WALKWAY)),
             stairs=stairs_of(areas), survey_at=ground_at, fixed=fixed,
         )
+    if margins is not None:
+        z = _on_the_margins(points + [ox, oy], z, loops, sizes, np.asarray(codes) == WALL_CODE, margins)
     # The terrain wears a material only where the BGT names it; the water's
     # bed, the walls' drop and what the BGT names nothing wear the aerial.
     named = np.isin(face_material, [MATERIAL_NAMES.index(m) for m in TERRAIN_MATERIALS])
@@ -740,6 +753,28 @@ def _without_faces(points, z, loops, sizes, drop, *per_face):
     remap = np.cumsum(used) - 1
     kept = tuple(None if a is None else np.asarray(a)[keep] for a in per_face)
     return points[used], np.asarray(z)[used], remap[loops], sizes, kept
+
+
+def _on_the_margins(xy, z, loops, sizes, on_wall, margins):
+    """The heights `z` with the corners of the faces on the yard's `margins`
+    at the beds' height. Not those on a wall (`_wall_edges`), nor those a
+    street or other ground beside the yard has as well."""
+    import shapely
+
+    xy = np.asarray(xy, dtype=np.float64)[:, :2]
+    face_of = np.repeat(np.arange(len(sizes)), sizes)
+    centre = np.column_stack([np.bincount(face_of, xy[loops, k], len(sizes)) for k in (0, 1)])
+    centre /= np.maximum(sizes, 1)[:, None]
+    mine = shapely.contains_xy(margins.margins, centre[:, 0], centre[:, 1]) & ~on_wall
+    corner = np.zeros(len(xy), dtype=bool)
+    corner[loops[mine[face_of]]] = True
+    other = np.zeros(len(xy), dtype=bool)
+    other[loops[~mine[face_of]]] = True
+    z = np.asarray(z, dtype=np.float64).copy()
+    rows = np.flatnonzero(corner & ~other)
+    bed = margins.margin_at(xy[rows, 0], xy[rows, 1])
+    z[rows] = np.where(np.isfinite(bed), bed, z[rows])
+    return z
 
 
 def _wall_edges(xy, z, loops, sizes, on_wall, ground_at, *, reach_m: float = 0.8):

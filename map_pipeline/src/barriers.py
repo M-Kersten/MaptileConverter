@@ -1453,6 +1453,8 @@ def build_barriers(
     osm=None,
     survey_at=None,
     blocked=None,
+    held=(),
+    laid_at=None,
     trees=None,
     surfaces=None,
     decks=None,
@@ -1486,6 +1488,11 @@ def build_barriers(
     across the canal at the water's level, and the station's upper floors'
     walls across the tracks of its yard.
 
+    A fence or a noise barrier along one of the walls `held` (shapely), which
+    the ground drops at (`profiles.holding_walls`), stands on top of it.
+    `laid_at(x, y)` is the ground laid to the tracks where the survey saw none
+    (`TrackProfiles.margin_at`): a wall with the yard behind it holds it back.
+
     `decks` is the outline of every deck (`structures.DeckPlan.outline`). A
     wall on the ground that runs on under one stays under it (`_under_decks`).
 
@@ -1518,6 +1525,7 @@ def build_barriers(
     skipped = set(skip_styles)
     footprints_under = _footprint_lookup(buildings)
     across = plan.idents("across_way")
+    held = shapely.union_all(np.array(list(held), dtype=object)) if len(held) else None
 
     def on_deck(x, y, deck_at=deck_at):
         """The deck where there is one, the ground elsewhere."""
@@ -1533,6 +1541,7 @@ def build_barriers(
         terrain, surface_at=surface_at, survey_at=survey_at, deck_at=deck_at,
         footprints_under=footprints_under, trees=trees, heights=heights,
         water=getattr(surfaces, "water", None), areas=getattr(surfaces, "areas", None),
+        laid_at=laid_at,
     )
 
     # The BGT draws many a bridge's parapet twice, a wall and a fence on one
@@ -1603,7 +1612,8 @@ def build_barriers(
             ground = on_deck if (raised or at_an_end) and deck_at is not None else terrain.surface
             if raised and not (plain is not None and plain.lift_m > 0):
                 ground = functools.partial(on_deck, deck_at=beside)
-            if on_a_wall:
+            if on_a_wall or (not raised and not at_an_end and plain is not None
+                             and plain.name in ("fence", "noise_barrier") and _along_a_wall(geometry, held)):
                 ground = _on_the_wall(terrain.surface)
             base = None
             wall = plain is not None and plain.name == "wall"

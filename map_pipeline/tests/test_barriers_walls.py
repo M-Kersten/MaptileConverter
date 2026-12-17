@@ -112,6 +112,20 @@ class TestWallHeights(unittest.TestCase):
         vertices, _, _ = _sweep_line(points, ground, style, base=base)
         self.assertAlmostEqual(float(vertices[:, 2].max()), 4.0, places=3)
 
+    def test_a_wall_with_the_yard_behind_it_stands_over_the_yard(self):
+        """The survey sees the path at the wall's foot and nothing of the
+        yard under the roofs behind it: by the path alone it was a plain wall,
+        whose top followed the fall the drawn ground makes under it."""
+        from src.walls import WallSurvey
+
+        ground = lambda x, y: np.where(y > 0.0, 4.0, 1.0)  # noqa: E731
+        path = raster(lambda x, y: np.where(y > 0.0, NAN, 1.0))
+        yard = lambda x, y: np.where(np.asarray(y) > 0.0, 4.0, NAN)  # noqa: E731
+        line = shapely.LineString([(0.0, 0.0), (10.0, 0.0)])
+        for laid_at, name in ((None, "wall"), (yard, "step_wall")):
+            survey = WallSurvey(Terrain(ground), surface_at=path, survey_at=path, laid_at=laid_at)
+            self.assertEqual(survey.stand(line, self._style(line=True)).style.name, name)
+
     def test_a_wide_wall_the_ground_filter_kept_is_low(self):
         """Most of a wide wall in the bare-earth model: the survey's ground
         filter took its top for the ground, and something else -- a planter's
@@ -401,6 +415,32 @@ class TestWallsInTheBuild(unittest.TestCase):
         self.assertEqual((walls["count"], walls["tree_bench"], walls["water_rim"], walls["wall"]), (3, 1, 1, 1))
         self.assertEqual(walls["height_from_default"], 3)
         self.assertLessEqual(float(built.vertices[:, 2].max()), 2.5 + 0.8 + 1e-6)
+
+    def test_a_noise_barrier_stands_on_the_wall_under_it(self):
+        """On the edge of the yard by Utrecht Centraal it wavered between the
+        yard and the path below, 3.5 m, as the line the BGT draws did."""
+        import src.barriers as barriers_module
+        from src.geo import BBox
+
+        lines = [{"properties": {"type": "geluidsscherm", "relatieve_hoogteligging": 0},
+                  "geometry": {"type": "LineString",
+                               "coordinates": [[10 + 2 * i, 50 + 0.1 * (-1) ** i] for i in range(21)]}}]
+
+        def fake_fetch(collection, bbox, class_field=None, **kw):
+            return {"scheiding_lijn": lines}.get(collection, []), {}
+
+        feet = {}
+        for name, held in (("held", [shapely.box(0.0, 49.8, 100.0, 50.2)]), ("plain", [])):
+            with tempfile.TemporaryDirectory() as tmp:
+                built = barriers_module.build_barriers(
+                    Plan.of(BBox(0.0, 0.0, 100.0, 100.0), fake_fetch), Path(tmp),
+                    barriers_cfg={"page_limit": 10, "timeout_s": 1, "max_retries": 1, "max_pages": 1},
+                    terrain=Terrain(lambda x, y: np.where(y > 50.0, 4.0, 1.0)), held=held,
+                )
+            self.assertEqual(list(built.kind_names), ["noise_barrier"])
+            feet[name] = np.ptp(built.vertices[:, 2])
+        self.assertLess(feet["held"], 3.5)
+        self.assertGreater(feet["plain"], 5.5)
 
     def test_blender_draws_each_face_in_its_own_patch(self):
         """A wall under a metre is stone and one over it brick, and both are

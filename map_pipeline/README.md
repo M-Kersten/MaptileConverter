@@ -828,6 +828,12 @@ could and could not see:
   survey could not see the tracks under their roofs: the beds as laid say how
   high the ground behind it is (`profiles.holding_walls`). Only the beds;
   ground that was filled in proves nothing about a wall.
+* **The yard goes on to its edge.** Paving beside the tracks that the BGT
+  gives no track, or a building there, is the yard's where the survey saw no
+  ground and its surface lies at the beds' height
+  (`track_profile.yard_margins`). As a street it sloped 3.5 m down to the path
+  beside Utrecht Centraal, and the noise barrier on it with it. A noise
+  barrier on that edge holds the yard back, and stands on top of it.
 * **A bridge's abutment is upright.** Where the ground under a deck climbs
   more than 2 m from a road or path there to the street at the deck's end,
   steeper than 35 degrees, it goes straight down at the street's edge

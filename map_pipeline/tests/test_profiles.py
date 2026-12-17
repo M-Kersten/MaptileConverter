@@ -49,6 +49,24 @@ class HoldingWallsTests(unittest.TestCase):
         walls = holding_walls(plan, survey, laid_ground(terrain, (rows > 10.2) & (rows < 30.0)))
         self.assertEqual([w.bounds[1] for w in walls], [10.0])
 
+    def test_a_noise_barrier_on_the_edge_of_the_yard_holds_it_back(self):
+        """Beside Utrecht Centraal the BGT draws no wall under the barrier
+        that ends the yard. One beside a road stands on the ground there."""
+        import shapely
+
+        plan = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"scheiding_vlak": [
+            _wall(0.0, 10.0, 20.0, 10.2, "geluidsscherm"), _wall(0.0, 50.0, 20.0, 50.2, "geluidsscherm"),
+        ]})
+
+        def survey(x, y):
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+            return np.where(((y > 10.1) & (y < 30.0)) | (y > 50.1), 4.2, 0.6)
+
+        self.assertEqual(holding_walls(plan, survey), [])
+        walls = holding_walls(plan, survey, yard=shapely.box(0.0, 10.2, 20.0, 30.0))
+        self.assertEqual(len(walls), 1)
+        self.assertLess(walls[0].bounds[1], 11.0)
+
     def test_a_quay_wall_away_from_the_water_holds_the_ground_back_too(self):
         """The sides of the Maasdeltatunnel's south cutting are quay walls in
         the BGT. At the water a quay wall is the harbour's."""

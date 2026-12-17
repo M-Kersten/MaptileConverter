@@ -181,6 +181,41 @@ class TestTrackProfiles(unittest.TestCase):
         np.testing.assert_array_equal(terrain.measured[far], heights[far])
         self.assertFalse(laid[far].any())
 
+    def test_the_yard_goes_on_to_its_edge(self):
+        """Under the roof the bare-earth model sees nothing: paving at the
+        height of the beds there is the yard's, and so is a hut beyond it.
+        Not a platform, 0.9 m higher, paving the survey saw, nor paving at
+        the beds' height that touches none of the yard."""
+        import shapely
+
+        from src.rails import KIND_TRAIN, PROFILES, RailLine
+        from src.track_profile import plan_profiles, yard_margins
+
+        lines = [RailLine(np.array([[0.0, 0.0], [200.0, 0.0]]), KIND_TRAIN, 0)]
+        profiles = plan_profiles(lines, dtm=self.dtm, dsm=self.dsm)
+        shapes = [
+            shapely.box(105.0, 4.0, 135.0, 6.0),    # the hut, first in the list
+            shapely.box(105.0, 2.0, 135.0, 4.0),    # the paving between it and the tracks
+            shapely.box(105.0, -5.0, 135.0, -2.0),  # a platform
+            shapely.box(10.0, 2.0, 40.0, 4.0),      # the survey saw its ground
+            shapely.box(105.0, 8.0, 135.0, 9.0),    # a street past a gap
+        ]
+
+        def dsm(x, y):
+            return self.bed(x) + np.where(_x(y) < -2.0, 0.9, 0.0)
+
+        mine = yard_margins([shapely.box(0.0, -2.0, 200.0, 2.0)], shapes, profiles, dtm=self.dtm, dsm=dsm)
+        self.assertEqual(mine, [0, 1])
+        self.assertEqual(yard_margins([], shapes, profiles, dtm=self.dtm, dsm=dsm), [])
+
+        # Laid to the beds up to its outline, and nothing past it.
+        self.assertTrue(np.isnan(profiles.margin_at([120.0], [3.0])).all())
+        profiles.margins = shapely.union_all([shapes[i] for i in mine])
+        at = profiles.margin_at(np.full(4, 120.0), np.array([3.0, 6.0, 6.2, -3.0]))
+        lift = PROFILES[KIND_TRAIN].ballast_lift
+        np.testing.assert_allclose(at[:2], self.bed(120.0) - lift, atol=0.03)
+        self.assertTrue(np.isnan(at[2:]).all())
+
     def test_the_ground_is_cut_along_the_edges_of_the_ballast(self):
         import shapely
 

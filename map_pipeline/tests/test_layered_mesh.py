@@ -422,3 +422,31 @@ class LoopDownASlopeTests(unittest.TestCase):
     def test_what_is_left_out_is_small(self):
         for bend in (0.0, 0.05, 0.1, 0.14, 0.16):
             self.assertLess(self._missed(bend), 0.17, f"a bend of {bend} m")
+
+
+class YardMarginTests(unittest.TestCase):
+    """A strip of the yard, x 0 to 4, between the tracks and the wall it ends
+    at, with a street beside it along y = 0."""
+
+    def test_its_corners_lie_at_the_beds_and_the_others_stay(self):
+        from types import SimpleNamespace
+
+        import shapely
+
+        from src.layered import _on_the_margins
+
+        xy = np.array([[x, y] for y in (0.0, 1.0, 2.0, 2.4) for x in (0.0, 2.0, 4.0)])
+        faces = [[3 * r + c, 3 * r + c + 1, 3 * r + c + 4, 3 * r + c + 3] for r in range(3) for c in range(2)]
+        loops, sizes = np.concatenate(faces), np.full(6, 4)
+        on_wall = np.array([False] * 4 + [True] * 2)
+        margin = shapely.box(0.0, 1.0, 4.0, 2.4)
+        margins = SimpleNamespace(margins=margin, margin_at=lambda x, y: np.where(x > 3.0, np.nan, 4.0))
+        z = _on_the_margins(xy, np.full(12, 1.5), loops, sizes, on_wall, margins)
+        # The street's row and the wall's far side stay, and so does the row
+        # the strip shares with either; nothing is left of a strip that thin.
+        np.testing.assert_array_equal(z, 1.5)
+        z = _on_the_margins(xy, np.full(12, 1.5), loops[:16], sizes[:4], on_wall[:4], margins)
+        # Without the wall the row at y = 2 is the strip's alone, and is laid
+        # where a bed reaches it.
+        np.testing.assert_array_equal(z.reshape(4, 3)[2], [4.0, 4.0, 1.5])
+        np.testing.assert_array_equal(np.delete(z.reshape(4, 3), 2, axis=0), 1.5)

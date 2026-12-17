@@ -10,7 +10,10 @@ from __future__ import annotations
 import functools
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
+
+import numpy as np
 
 from ..barriers import build_barriers
 from ..deck_storey import build_storeys
@@ -21,6 +24,7 @@ from ..atlases import (
     generate_rail_texture,
 )
 from ..furniture import save_furniture
+from ..layered import GRASS, area_shape
 from ..platforms import (
     StationPlan,
     build_platforms,
@@ -33,7 +37,7 @@ from ..platforms import (
 )
 from ..rails import build_rails, draw_rails, save_rails
 from ..structures import build_structures, plan_decks, save_structures, write_bridge_list
-from ..track_profile import lay_rail_beds, plan_profiles, rail_areas
+from ..track_profile import RAIL_AREA_FUNCTIONS, lay_rail_beds, plan_profiles, rail_areas, yard_margins
 from ..waterworks import fetch_waterworks
 
 LOG = logging.getLogger(__name__)
@@ -154,6 +158,8 @@ def walls_and_fences(run) -> None:
         stair_outlines=stair_outlines(surfaces),
         osm=osm if config.furniture.get("osm") else None,
         blocked=wall_footprints(surfaces) if config.layered.get("werven", True) else None,
+        held=run.ground.held,
+        laid_at=run.layout.track_profiles.margin_at if run.layout.track_profiles is not None else None,
         survey_at=(
             raster_sampler(work_dir / "ahn_dtm.tif")
             if (work_dir / "ahn_dtm.tif").is_file() else None
@@ -307,6 +313,8 @@ def rail_beds(run):
     railways stage draws them), and `track_profiles`. Returns the terrain
     grid's nodes it laid, or None.
     """
+    import shapely
+
     config, work_dir, terrain, surfaces = run.config, run.work_dir, run.survey.terrain, run.ground.surfaces
     try:
         rails = build_rails(run.layout.bgt)
@@ -336,14 +344,19 @@ def rail_beds(run):
         fallback=terrain.sample,
         platforms=outlines,
     )
-    profiles = run.layout.plan_tracks()
+    profiles = run.layout.track_profiles = run.layout.plan_tracks()
+    rail = rail_areas(surfaces.areas)
+    if dtm.is_file():
+        _take_margins(run, rail, dtm=raster_sampler(dtm), dsm=raster_sampler(dsm))
+        if profiles.margins is not None:
+            rail = [*rail, *shapely.get_parts(profiles.margins)]
     # The railway's own areas, and under every bed a grid square beyond
     # it, whatever the BGT calls the ground there: the track owns it.
     # A whole square: the bed's edge is read from all four corners of the one
     # it crosses, and one left on the bank beside it held the edge up.
     square = math.hypot(terrain.xs[1] - terrain.xs[0], terrain.ys[1] - terrain.ys[0])
     laid_stats, laid = lay_rail_beds(
-        terrain, profiles, rail_areas(surfaces.areas) + [profiles.footprint().buffer(max(square, 1.0))])
+        terrain, profiles, [*rail, profiles.footprint().buffer(max(square, 1.0))])
     profiles.counts.update({f"ground_{key}": value for key, value in laid_stats.items()})
     LOG.info(
         "ground on the tracks' beds: %d grid nodes laid, %d raised (at most %.2f m), "
@@ -351,8 +364,30 @@ def rail_beds(run):
         laid_stats["nodes_laid"], laid_stats["nodes_raised"], laid_stats["largest_raise_m"],
         laid_stats["nodes_lowered"], laid_stats["largest_drop_m"],
     )
-    run.layout.track_profiles = profiles
     return laid
+
+
+def _take_margins(run, rail, *, dtm, dsm) -> None:
+    """The ground beside the yard that is the yard's (`yard_margins`): its
+    areas are the railway's from here on, not a street's, and with the
+    buildings among it they are the profiles' ``margins``."""
+    import shapely
+
+    surfaces, profiles = run.ground.surfaces, run.layout.track_profiles
+    open_ground = [i for i, a in enumerate(surfaces.areas) if a.level == 0 and not a.functie and a.layer != GRASS]
+    houses = [p.shape for p in run.layout.bgt.parts if p.collection == "pand" and p.level == 0]
+    shapes = [area_shape(surfaces.areas[i]) for i in open_ground] + houses
+    mine = yard_margins(rail, shapes, profiles, dtm=dtm, dsm=dsm)
+    if not mine:
+        return
+    for k in mine:
+        if k < len(open_ground):
+            i = open_ground[k]
+            surfaces.areas[i] = replace(surfaces.areas[i], functie=RAIL_AREA_FUNCTIONS[0])
+    profiles.margins = shapely.union_all(np.array([shapes[k] for k in mine], dtype=object))
+    profiles.counts["margins"] = len(mine)
+    profiles.counts["margins_m2"] = round(float(profiles.margins.area), 1)
+    LOG.info("the yard goes on over %d areas and buildings beside it, %.0f m2", len(mine), profiles.margins.area)
 
 
 def railways(run) -> None:
@@ -393,8 +428,9 @@ def railways(run) -> None:
     # it is part of carries on from it.
     on_deck = (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
     if on_deck is not None and run.layout.track_profiles is not None:
-        counts = run.layout.track_profiles.counts
+        counts, margins = run.layout.track_profiles.counts, run.layout.track_profiles.margins
         run.layout.track_profiles = run.layout.plan_tracks(deck_at=on_deck)
+        run.layout.track_profiles.margins = margins
         run.layout.track_profiles.counts = {**counts, **run.layout.track_profiles.counts}
     rails = draw_rails(
         rails, rails_cfg=config.rails, terrain=terrain, profiles=run.layout.track_profiles,

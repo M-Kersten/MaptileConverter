@@ -99,6 +99,14 @@ PIN_M = 1.0
 # in their function. It takes the beds of the tracks within BED_REACH_M.
 RAIL_AREA_FUNCTIONS = ("spoorbaan", "overweg")
 BED_REACH_M = 12.0
+# Ground beside it that is the yard as well (`yard_margins`): within
+# `MARGIN_NEAR_M` of it, the bare-earth model with a reading over no more than
+# `MARGIN_SEEN` of it, and the surface model's `DSM_PERCENTILE` within
+# `MARGIN_LEVEL_M` of the beds. A platform stands higher.
+MARGIN_NEAR_M = 0.3
+MARGIN_SEEN = 0.25
+MARGIN_LEVEL_M = 0.6
+MARGIN_STEP_M = 0.5
 
 
 def _ends(points: np.ndarray):
@@ -199,6 +207,9 @@ class TrackProfiles:
         self.ground = [None] * len(lines)
         self.read = [None] * len(lines)
         self.counts: dict = {}
+        # The ground beside the railway's own that is the yard's too, shapely
+        # (`yard_margins`), or None.
+        self.margins = None
         self._tree = None
         self._bedded = []
         self._all = None
@@ -271,6 +282,19 @@ class TrackProfiles:
         value = np.bincount(at_point, weights=weight * z, minlength=len(x))
         has = total > 0
         out[has] = value[has] / total[has]
+        return out
+
+    def margin_at(self, x, y) -> np.ndarray:
+        """The ground under the beds on the yard's `margins` and their
+        outline, and NaN off them."""
+        import shapely
+
+        x, y = np.broadcast_arrays(np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64))
+        out = np.full(x.shape, np.nan)
+        if self.margins is None or self.margins.is_empty:
+            return out
+        on = shapely.dwithin(self.margins, shapely.points(x, y), 0.05)
+        out[on] = self.bed_at(x[on], y[on])
         return out
 
     def bed_points(self, outline) -> np.ndarray:
@@ -714,6 +738,46 @@ def rail_areas(areas) -> list:
     return out
 
 
+def yard_margins(rail, shapes, profiles: TrackProfiles, *, dtm, dsm) -> list[int]:
+    """Which of `shapes` (shapely) are the yard's own ground beside `rail`, the
+    railway's areas (`rail_areas`): paving the BGT gives no track, or a
+    building, at the height of the beds where the bare-earth model saw nothing.
+
+    Along the yard of Utrecht Centraal a strip 1.6 m wide runs between the
+    tracks and the noise barrier on the edge of the wall over the path below.
+    Taken for a street, it sloped from the one to the other, 3.5 m, and the
+    barrier stood on the slope. Out from the railway, so one beside a margin
+    is a margin too. Returns their places in `shapes`.
+    """
+    import shapely
+
+    found: list[int] = []
+    if not len(profiles) or not len(rail):
+        return found
+    yard = shapely.union_all(np.array(list(rail), dtype=object))
+    left = dict(enumerate(shapes))
+    while True:
+        near = [i for i, shape in left.items() if shape.dwithin(yard, MARGIN_NEAR_M)]
+        new = []
+        for i in near:
+            shape = left.pop(i)
+            x0, y0, x1, y1 = shape.bounds
+            x, y = np.meshgrid(np.arange(x0, x1, MARGIN_STEP_M) + MARGIN_STEP_M / 2.0,
+                               np.arange(y0, y1, MARGIN_STEP_M) + MARGIN_STEP_M / 2.0)
+            on = shapely.contains_xy(shape, x, y)
+            x, y = x[on], y[on]
+            if not len(x) or np.isfinite(dtm(x, y)).mean() > MARGIN_SEEN:
+                continue
+            over = np.asarray(dsm(x, y), dtype=np.float64) - profiles.bed_at(x, y)
+            known = np.isfinite(over)
+            if known.mean() > 0.5 and abs(np.percentile(over[known], DSM_PERCENTILE)) <= MARGIN_LEVEL_M:
+                new.append(i)
+        if not new:
+            return sorted(found)
+        found += new
+        yard = shapely.union_all(np.array([yard, *(shapes[i] for i in new)], dtype=object))
+
+
 def lay_rail_beds(terrain, profiles: TrackProfiles, areas) -> tuple[dict, np.ndarray]:
     """Lay the terrain grid in the railway's own areas on the beds, in place.
 
@@ -787,4 +851,5 @@ __all__ = [
     "rail_areas",
     "runs",
     "split_on_beds",
+    "yard_margins",
 ]
