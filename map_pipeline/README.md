@@ -828,6 +828,10 @@ could and could not see:
   survey could not see the tracks under their roofs: the beds as laid say how
   high the ground behind it is (`profiles.holding_walls`). Only the beds;
   ground that was filled in proves nothing about a wall.
+* **A bridge's abutment is upright.** Where the ground under a deck climbs
+  more than 2 m from a road or path there to the street at the deck's end,
+  steeper than 35 degrees, it goes straight down at the street's edge
+  (`deck_storey._drop_at_abutments`).
 * **A pavement that drops like a wall**, more than 0.5 m and steeper than
   45 degrees, has no kerb there. Nor has one at a corner with no room for
   the kerb, which came out past the walkway's outline.

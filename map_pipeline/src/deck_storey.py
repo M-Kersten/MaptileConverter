@@ -47,6 +47,13 @@ UNDER_SHARE = {"walkway": 0.01, "other": 0.25}
 # What lies this far under a viaduct is seen from under it, the road's verge
 # as well as the road, and keeps its layer.
 SEEN_UNDER_M = 2.0
+# Ground under a deck that falls this far, and steeper than this, within
+# `ABUTMENT_NEAR_M` of a road or path through there is the deck's abutment: it
+# drops at once (`_drop_at_abutments`). A bank under a viaduct is built at 1 in
+# 1.5 at the steepest.
+ABUTMENT_FALL_M = 2.0
+ABUTMENT_GRADE = 0.7
+ABUTMENT_NEAR_M = 0.5
 
 
 @dataclass
@@ -324,7 +331,8 @@ def _seat(layers, shapes, tops, through=None, viaducts=None) -> tuple[int, int]:
             high = np.isfinite(roof) & (sheet.z[alone] > roof - UNDER_GAP_M)
         mesh.vertices[alone[high], 2] = roof[high] - UNDER_GAP_M
         lowered = int(high.sum())
-    return int(made.sum()), lowered + _let_down(layers, under, covered, tops)
+    lowered += _let_down(layers, under, covered, tops)
+    return int(made.sum()), lowered + _drop_at_abutments(layers, covered, through)
 
 
 def _let_down(layers, under, covered, tops) -> int:
@@ -341,26 +349,10 @@ def _let_down(layers, under, covered, tops) -> int:
     """
     import shapely
 
-    from .layered import TERRAIN
-
     mesh = layers.mesh
-    sizes = np.asarray(mesh.face_sizes, dtype=np.int64)
-    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
-    loops = np.asarray(mesh.face_loops, dtype=np.int64).copy()
-    following = np.arange(len(loops)) + 1
-    following[starts + sizes - 1] = starts
-    owner = np.repeat(np.arange(len(sizes)), sizes)
+    sizes, starts, loops, following, owner = _corners(mesh)
     xy = np.asarray(mesh.vertices, dtype=np.float64)[:, :2].copy()
     count = len(xy)
-
-    def turned(at, corner):
-        """The vertices of the faces of `corner` that do not look up at `at`."""
-        base = at[loops[starts[owner[corner]]]]
-        p, q = at[loops[corner]] - base, at[loops[following[corner]]] - base
-        twice = np.bincount(owner[corner], p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1], minlength=len(sizes))
-        bad = np.zeros(count, dtype=bool)
-        bad[loops[corner[twice[owner[corner]] <= 1e-9]]] = True
-        return bad
 
     close = covered.buffer(EDGE_NEAR_M)
     shapely.prepare(close)
@@ -396,12 +388,109 @@ def _let_down(layers, under, covered, tops) -> int:
     move[loops[alone]] = move[loops[following[alone]]] = False
     around = np.flatnonzero(np.bincount(owner, move[loops], minlength=len(sizes))[owner] > 0)
     while move.any():
-        back = turned(np.where(move[:, None], there, xy), around) & move
+        back = _turned(np.where(move[:, None], there, xy), around, mesh) & move
         if not back.any():
             break
         move &= ~back
     xy = np.where(move[:, None], there, xy)
 
+    return _copied_down(layers, inside, side, down, roof - UNDER_GAP_M, xy)
+
+
+def _drop_at_abutments(layers, covered, ways) -> int:
+    """The ground under a deck that climbs from a road or path through there
+    (`ways`, shapely) to the street at the deck's end, let down to the path.
+
+    The ground is one sheet, and between the path and the street it had
+    nothing but a slope: under a bridge over the wharf in Utrecht it climbed
+    4.3 m in 1.4 m, through the headroom of the footpath. There stands the
+    bridge's abutment, so it goes straight down at the street's edge, to the
+    height of the path. Returns how many vertices were let down.
+    """
+    import shapely
+
+    if ways is None or ways.is_empty:
+        return 0
+    mesh = layers.mesh
+    sizes, starts, loops, following, owner = _corners(mesh)
+    xy, z = np.asarray(mesh.vertices, dtype=np.float64)[:, :2].copy(), np.asarray(mesh.vertices)[:, 2]
+    top, foot = np.maximum.reduceat(z[loops], starts), np.minimum.reduceat(z[loops], starts)
+    steep = np.flatnonzero(top - foot > ABUTMENT_FALL_M)
+    if not len(steep):
+        return 0
+    polygons = np.array([shapely.Polygon(xy[loops[starts[f]: starts[f] + sizes[f]]]) for f in steep], dtype=object)
+    middle = np.column_stack([np.bincount(owner, xy[loops, k], minlength=len(sizes)) / sizes for k in (0, 1)])[steep]
+    # How steep: off the face's normal (Newell's), about its own first corner.
+    p = np.column_stack([xy, z])[loops] - np.column_stack([xy, z])[loops[starts[owner]]]
+    q = np.column_stack([xy, z])[loops[following]] - np.column_stack([xy, z])[loops[starts[owner]]]
+    nx, ny, nz = (np.bincount(owner, n, minlength=len(sizes))[steep] for n in np.cross(p, q).T)
+    # Not one whose top is out past the deck: the yard beside a viaduct over
+    # the street got a notch in its edge.
+    high = z[loops] > foot[owner] + ABUTMENT_FALL_M
+    out = high.copy()
+    out[high] = ~shapely.dwithin(covered, shapely.points(xy[loops[high]]), EDGE_NEAR_M)
+    bank = np.zeros(len(sizes), dtype=bool)
+    bank[steep] = (shapely.contains_xy(covered, middle[:, 0], middle[:, 1])
+                   & (np.hypot(nx, ny) > ABUTMENT_GRADE * np.abs(nz))
+                   & (np.bincount(owner, out, minlength=len(sizes))[steep] == 0))
+    # The whole of it: from the faces by the path on to those that hang off
+    # the same corners of the street.
+    inside = np.zeros(len(sizes), dtype=bool)
+    inside[steep] = shapely.dwithin(polygons, ways, ABUTMENT_NEAR_M)
+    inside &= bank
+    while True:
+        down = np.zeros(len(xy), dtype=bool)
+        down[loops[inside[owner] & high]] = True
+        more = bank & ~inside & (np.bincount(owner, down[loops] & high, minlength=len(sizes)) > 0)
+        if not more.any():
+            break
+        inside |= more
+    if not down.any():
+        return 0
+    corner = np.flatnonzero(inside[owner])
+    # To the height of the path: of the lowest corner of a face it is on.
+    to = np.full(len(xy), np.inf)
+    np.minimum.at(to, loops[corner], foot[owner[corner]])
+    a, b, width = loops, loops[following], len(xy) + 1
+    side = corner[~np.isin(a[corner] * width + b[corner], b[corner] * width + a[corner])]
+    # Where two such slopes meet at a point only, it stays.
+    often = np.bincount(a[side], minlength=len(xy)) > 1
+    return _copied_down(layers, inside, side, down & ~often, to, xy)
+
+
+def _corners(mesh):
+    """The faces' sizes and first corners, and of every corner its vertex, the
+    next corner of its face and the face."""
+    sizes = np.asarray(mesh.face_sizes, dtype=np.int64)
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    loops = np.asarray(mesh.face_loops, dtype=np.int64).copy()
+    following = np.arange(len(loops)) + 1
+    following[starts + sizes - 1] = starts
+    return sizes, starts, loops, following, np.repeat(np.arange(len(sizes)), sizes)
+
+
+def _turned(at, corner, mesh) -> np.ndarray:
+    """The vertices of the faces of `corner` that do not look up at `at`."""
+    sizes, starts, loops, following, owner = _corners(mesh)
+    base = at[loops[starts[owner[corner]]]]
+    p, q = at[loops[corner]] - base, at[loops[following[corner]]] - base
+    twice = np.bincount(owner[corner], p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1], minlength=len(sizes))
+    bad = np.zeros(len(at), dtype=bool)
+    bad[loops[corner[twice[owner[corner]] <= 1e-9]]] = True
+    return bad
+
+
+def _copied_down(layers, inside, side, down, to, xy) -> int:
+    """A copy of the vertices `down` for the faces `inside`, at the height
+    `to` and `UNDER_EDGE_M` further in than `side` (the corners the edge of
+    those faces goes from), and a face between the two, which keeps the sheet
+    closed. `xy` is where the vertices go. Returns how many were copied."""
+    from .layered import TERRAIN
+
+    mesh = layers.mesh
+    sizes, starts, loops, following, owner = _corners(mesh)
+    count = len(xy)
+    a, b = loops[side], loops[following[side]]
     # In from both sides it is on: the deck is on the left of each.
     ab = xy[b] - xy[a]
     normal = np.column_stack([-ab[:, 1], ab[:, 0]]) / np.maximum(np.hypot(*ab.T), 1e-12)[:, None]
@@ -413,7 +502,7 @@ def _let_down(layers, under, covered, tops) -> int:
     corner = np.flatnonzero(inside[owner])
     while down.any():
         at = xy + reach[:, None] * way_in
-        back = turned(at, corner)
+        back = _turned(at, corner, mesh)
         # The strip from the edge to the copies, as the face it is made.
         u, v, w = xy[b] - xy[a], at[b] - xy[a], at[a] - xy[a]
         strip = (u[:, 0] * v[:, 1] - v[:, 0] * u[:, 1]) + (v[:, 0] * w[:, 1] - w[:, 0] * v[:, 1])
@@ -437,7 +526,7 @@ def _let_down(layers, under, covered, tops) -> int:
     of = owner[side[down[a] | down[b]]]
     loops[corner] = copy[loops[corner]]
     mesh.vertices = np.vstack([
-        mesh.vertices, np.column_stack([at[which], roof[which] - UNDER_GAP_M]),
+        mesh.vertices, np.column_stack([at[which], to[which]]),
     ])
     mesh.measured_z = np.concatenate([mesh.measured_z, np.asarray(mesh.measured_z)[which]])
     mesh.vertex_on = np.concatenate([mesh.vertex_on, np.asarray(mesh.vertex_on)[which]])

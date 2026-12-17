@@ -425,3 +425,75 @@ class GroundUnderANarrowDeckTests(unittest.TestCase):
             through, whole = ground_through_decks(deck, self.ground)
             self.assertAlmostEqual(whole, (x1 - x0) * (y1 - y0), places=6)
             self.assertAlmostEqual(through, share * whole, places=6)
+
+
+class AbutmentTests(unittest.TestCase):
+    """A quay at 1 m with a footpath on it under a bridge, and the street at
+    5.3 m at the bridge's end: between them the one sheet of the ground has
+    nothing but a slope."""
+
+    QUAY, STREET = 1.0, 5.3
+
+    def _ground(self, bank):
+        """Quay to y = 4, up to the street at y = 4 + `bank`, street beyond."""
+        from types import SimpleNamespace
+
+        xs, ys = [0.0, 2.0, 4.0, 6.0], [0.0, 4.0, 4.0 + bank, 8.0 + bank]
+        vertices = np.array([[x, y, self.QUAY if y <= 4.0 else self.STREET] for y in ys for x in xs])
+        faces = [[4 * r + c, 4 * r + c + 1, 4 * r + c + 5, 4 * r + c + 4] for r in range(3) for c in range(3)]
+        mesh = SimpleNamespace(
+            vertices=vertices, measured_z=vertices[:, 2].copy(), vertex_on=np.zeros(16, dtype=np.int8),
+            face_sizes=np.full(9, 4, dtype=np.int32), face_loops=np.concatenate(faces),
+            face_kind=np.zeros(9, dtype=np.int8), face_part=np.zeros(9, dtype=np.int8), _locator=None,
+        )
+        return SimpleNamespace(mesh=mesh, face_material=np.full(9, -1), face_object=np.full(9, -1))
+
+    def _drop(self, bank=1.4, ways=True, deck_to=None):
+        import shapely
+
+        from src.deck_storey import _drop_at_abutments
+
+        layers = self._ground(bank)
+        # The path runs along the west side only; the slope is all one.
+        path = shapely.box(0.0, 0.0, 1.0, 4.0) if ways else shapely.Polygon()
+        end = 4.0 + bank if deck_to is None else deck_to
+        return layers, _drop_at_abutments(layers, shapely.box(-1.0, -1.0, 7.0, end), path)
+
+    def test_it_goes_straight_down_to_the_path(self):
+        from src.checks.conflicts import ground_triangles, top_at
+
+        layers, lowered = self._drop()
+        self.assertEqual(lowered, 4)
+        mesh = layers.mesh
+        tris, _ = ground_triangles({"vertices": mesh.vertices, "face_sizes": mesh.face_sizes,
+                                    "face_loops": mesh.face_loops})
+        for y, z in ((4.5, self.QUAY), (5.3, self.QUAY), (5.5, self.STREET)):
+            at, _ = top_at(tris, np.array([[0.5, y], [3.1, y], [5.5, y]]))
+            np.testing.assert_allclose(at, z, atol=1e-6)
+        for array in (mesh.face_kind, mesh.face_part, layers.face_material, layers.face_object):
+            self.assertEqual(len(array), len(mesh.face_sizes))
+
+    def test_the_sheet_stays_closed(self):
+        """Every side of a face but the area's own edge has a face beside it."""
+        layers, _ = self._drop()
+        mesh, sides, start = layers.mesh, {}, 0
+        for size in mesh.face_sizes:
+            face = mesh.face_loops[start: start + size].tolist()
+            start += size
+            for side in zip(face, face[1:] + face[:1]):
+                self.assertNotIn(side, sides)
+                sides[side] = True
+        for a, b in sides:
+            if (b, a) not in sides:
+                p, q = mesh.vertices[a], mesh.vertices[b]
+                self.assertTrue(any(p[k] == q[k] == edge for k, edge in ((0, 0.0), (0, 6.0), (1, 0.0), (1, 9.4)))
+                                or abs(p[0] - q[0]) < 1e-9, (p, q))
+
+    def test_ground_that_goes_on_past_the_deck_is_left(self):
+        """Its top lies beside the bridge, not under it: let down, the yard
+        at Utrecht Centraal had a notch in its edge."""
+        self.assertEqual(self._drop(deck_to=5.0)[1], 0)
+
+    def test_a_gentle_bank_and_a_bridge_over_no_path_are_left(self):
+        self.assertEqual(self._drop(bank=8.0)[1], 0)
+        self.assertEqual(self._drop(ways=False)[1], 0)
