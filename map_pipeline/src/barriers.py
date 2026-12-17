@@ -38,6 +38,7 @@ Two families of geometry, and they need different treatment:
 
 from __future__ import annotations
 
+import functools
 import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -464,6 +465,10 @@ HALL_AWNING_M2 = 40.0
 ON_WALL_SHARE = 0.5
 ON_WALL_NEAR_M = 0.3
 ON_WALL_READ_M = (0.6, 1.2)
+# A barrier on a deck is cut half a metre past the deck's edge at the most
+# (`_carried_part`): up to this far from the deck it stands at the deck's
+# height there, not on the ground below.
+PAST_DECK_M = 1.0
 UNDER_DECK_SHARE = 0.5
 UNDER_DECK_M = 0.3
 
@@ -1343,6 +1348,31 @@ def _carried_part(geometry: dict, deck_at, step_m: float = 0.5) -> dict | None:
     return None if part.is_empty else mapping(part)
 
 
+def deck_beside(deck_at):
+    """`deck_at`, carried on `PAST_DECK_M` past the deck's edge at the height
+    of the deck beside: the highest one found round each point off it.
+
+    The parapets of the station's upper floor end half a metre past the deck
+    they stand on, or run just outside it. Those corners found no deck, stood
+    on the ground, and the parapet hung down to it like a curtain, 7 m tall.
+    """
+    angles = np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False)
+    round_it = [(r * np.cos(a), r * np.sin(a)) for r in (0.5 * PAST_DECK_M, PAST_DECK_M) for a in angles]
+
+    def at(x, y):
+        x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+        z = np.array(deck_at(x, y), dtype=np.float64).reshape(x.shape)
+        off = ~np.isfinite(z)
+        if off.any():
+            px, py = x[off], y[off]
+            z[off] = np.fmax.reduce([
+                np.asarray(deck_at(px + dx, py + dy), dtype=np.float64).reshape(px.shape) for dx, dy in round_it
+            ])
+        return z
+
+    return at
+
+
 def _along_a_wall(geometry, band) -> bool:
     """Whether a line of the BGT's runs along a wharf's wall: `ON_WALL_SHARE`
     of it on the walls' footprints `band`, or `ON_WALL_NEAR_M` from them."""
@@ -1489,11 +1519,13 @@ def build_barriers(
     footprints_under = _footprint_lookup(buildings)
     across = plan.idents("across_way")
 
-    def on_deck(x, y):
+    def on_deck(x, y, deck_at=deck_at):
         """The deck where there is one, the ground elsewhere."""
         below = np.asarray(terrain.surface(x, y), dtype=np.float64)
         deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(below.shape)
         return np.where(np.isfinite(deck), np.fmax(deck, below), below)
+
+    beside = deck_beside(deck_at) if deck_at is not None else None
 
     # What each wall stands on and how tall it is: beside a bridge, or on
     # the ground measured off the survey (`walls`).
@@ -1569,6 +1601,8 @@ def build_barriers(
                     counts["raised_cut_to_their_deck"] = counts.get("raised_cut_to_their_deck", 0) + 1
                 geometry, geometry_type = carried, str(carried.get("type") or "")
             ground = on_deck if (raised or at_an_end) and deck_at is not None else terrain.surface
+            if raised and not (plain is not None and plain.lift_m > 0):
+                ground = functools.partial(on_deck, deck_at=beside)
             if on_a_wall:
                 ground = _on_the_wall(terrain.surface)
             base = None

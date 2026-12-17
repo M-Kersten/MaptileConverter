@@ -89,7 +89,11 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
         above = np.where(unread, 0.0, above)
         unread = int(unread.sum())
         if deck_at is not None:
-            deck = np.asarray(deck_at(vertices[:, 0], vertices[:, 1]), dtype=np.float64)
+            from ..barriers import deck_beside
+
+            # As they were stood (`barriers.deck_beside`): at the deck's
+            # height a step past its edge as well.
+            deck = deck_beside(deck_at)(vertices[:, 0], vertices[:, 1])
             on_deck = vertices[:, 2] - deck
             # On the deck only from its surface up (less the embed allowed
             # below): a wall the BGT puts under a bridge stands in the water

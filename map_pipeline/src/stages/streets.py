@@ -57,6 +57,22 @@ def _carries_a_street(outline, ends, *, streets, stairs, survey_at, deck_at) -> 
                for side in (ahead, ~ahead)) and bool(ahead.any() and (~ahead).any())
 
 
+def under_buildings(plan):
+    """The ground no one sees or walks on: under the buildings, less every
+    road and path the BGT draws at ground level through one. Not less the bare
+    ground or the planting it draws there: under a building put up since, that
+    is the plot as it was (2,900 m2 under one beside Utrecht Centraal)."""
+    import shapely
+
+    frames = plan.bag_ids("stairs")
+    houses = [p.shape for p in plan.parts if p.collection == "pand" and p.level == 0 and p.bag not in frames]
+    if not houses:
+        return shapely.Polygon()
+    open_ground = [p.shape for p in plan.parts if p.collection == "wegdeel" and p.level == 0]
+    houses = shapely.union_all(np.array(houses, dtype=object))
+    return houses.difference(shapely.union_all(np.array(open_ground, dtype=object))) if open_ground else houses
+
+
 def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=None):
     """The sheet over the streets and paths in `areas` (`layered.GroundArea`)
     and the decks they run over, or None for none of them; with it what lies
@@ -154,4 +170,4 @@ def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=N
     return streets, shapely.union_all([raised, over, *steps]), wet
 
 
-__all__ = ["street_heights"]
+__all__ = ["street_heights", "under_buildings"]

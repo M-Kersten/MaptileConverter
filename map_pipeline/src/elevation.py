@@ -1026,13 +1026,14 @@ def _lower_mesh_under(
 
 
 def mesh_survey_error(
-    terrain: TerrainResult, *, step: int = 2, tolerance_m: float | None = None
+    terrain: TerrainResult, *, step: int = 2, tolerance_m: float | None = None, leave_out=None
 ) -> dict:
     """How far the terrain mesh, as surveyed, strays from the survey under it.
 
     The same measure as for the grid (`_survey_error`), against every `step`th
     measured pixel each way, and leaving out the water: under it the bed is
-    put there on purpose, below anything the scanner saw. A mesh built to a
+    put there on purpose, below anything the scanner saw. Nor what lies in
+    `leave_out` (shapely), the ground under the buildings. A mesh built to a
     `tolerance_m` also gets the share of the ground further off than that.
     """
     import rasterio
@@ -1066,6 +1067,10 @@ def mesh_survey_error(
     found = tri >= 0
     dry = found.copy()
     dry[found] = mesh.face_kind[owner[tri[found]]] != WATER
+    if leave_out is not None and not leave_out.is_empty:
+        import shapely
+
+        dry &= ~shapely.contains_xy(leave_out, x, y)
     corners = triangles[tri[dry]]
     drawn = (w[dry] * mesh.measured_z[corners]).sum(axis=1)
     error = np.abs(drawn - truth[dry])

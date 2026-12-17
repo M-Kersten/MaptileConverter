@@ -1,12 +1,13 @@
 """The walls the ground drops at (src/profiles.py)."""
 
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 from src.geo import BBox
 from src.plan import Plan
-from src.profiles import holding_walls
+from src.profiles import holding_walls, laid_ground
 
 
 def _wall(x0, y0, x1, y1, kind="muur"):
@@ -28,6 +29,25 @@ class HoldingWallsTests(unittest.TestCase):
         walls = holding_walls(plan, survey)
         self.assertEqual(len(walls), 1)
         self.assertLess(walls[0].bounds[1], 11.0)
+
+    def test_a_wall_holds_back_the_tracks_the_survey_could_not_see(self):
+        """The yard by Utrecht Centraal lies under roofs, 4 m over the path at
+        its wall's foot; a wall with nothing laid behind it proves nothing."""
+        plan = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"scheiding_vlak": [
+            _wall(0.0, 10.0, 20.0, 10.4), _wall(0.0, 50.0, 20.0, 50.4),
+        ]})
+        axis = np.arange(0.0, 101.0, 2.0)
+        rows = np.repeat(axis[:, None], len(axis), axis=1)
+        terrain = SimpleNamespace(xs=axis, ys=axis, heights=np.where((rows > 10.2) | (rows > 50.2), 4.2, 0.6))
+
+        def survey(x, y):
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+            return np.where((y < 10.2) | ((y > 30.0) & (y < 50.2)), 0.6, np.nan)
+
+        self.assertEqual(holding_walls(plan, survey), [])
+        self.assertIsNone(laid_ground(terrain, None))
+        walls = holding_walls(plan, survey, laid_ground(terrain, (rows > 10.2) & (rows < 30.0)))
+        self.assertEqual([w.bounds[1] for w in walls], [10.0])
 
     def test_a_quay_wall_away_from_the_water_holds_the_ground_back_too(self):
         """The sides of the Maasdeltatunnel's south cutting are quay walls in

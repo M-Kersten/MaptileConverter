@@ -30,8 +30,12 @@ LANE_INSIDE_M = 0.3
 # carries it, so its foot is this far over the ground, or it is not drawn.
 RAISED_FOOT_M = 1.0
 RAISED_NEAR_M = 0.3
+# A wall's foot is on the deck beside it when it is no further than this under it.
+RAISED_ON_DECK_M = 0.5
 # A deck over the water stands this far over it at least.
 DECK_OVER_WATER_M = 0.5
+# Nearer the waterline than this is the bridge's foot on the bank, not over it.
+WATERLINE_M = 0.05
 # Two surfaces closer than this flicker, the renderer picking one per pixel:
 # the ballast in the gravel of the yard. Over this much area all told fails.
 FLUSH_M = 0.03
@@ -124,12 +128,18 @@ def standing_in_lanes(furniture, kind_names: dict, lanes) -> Counter:
     return out
 
 
-def raised_walls_on_the_ground(barriers, raised_lines, decks, ground_at) -> float:
+def raised_walls_on_the_ground(barriers, raised_lines, decks, ground_at, ground_lines=()) -> float:
     """Metres of the walls the BGT has over the ground (`raised_lines`,
     shapely lines) drawn where no deck was built under them (`decks`,
     triangles) with their foot within `RAISED_FOOT_M` of the ground: walls on
-    the tracks under the station."""
+    the tracks under the station. What stands along a wall the BGT has on the
+    ground (`ground_lines`) is that wall: many a retaining wall is drawn at
+    both levels, one line over the other. Steps are no wall, and one that
+    runs on a step past its deck at the deck's height stands on the deck
+    (`barriers.deck_beside`)."""
     import shapely
+
+    from ..barriers import deck_beside
 
     if not raised_lines or not len(barriers["triangles"]):
         return 0.0
@@ -139,11 +149,25 @@ def raised_walls_on_the_ground(barriers, raised_lines, decks, ground_at) -> floa
     near = shapely.contains_xy(
         shapely.union_all([line.buffer(RAISED_NEAR_M) for line in raised_lines]), middle[:, 0], middle[:, 1],
     )
+    if len(ground_lines) and near.any():
+        near &= ~shapely.contains_xy(
+            shapely.union_all([line.buffer(RAISED_NEAR_M) for line in ground_lines]), middle[:, 0], middle[:, 1],
+        )
+    if "kind_names" in barriers:
+        steps = [i for i, name in enumerate(barriers["kind_names"]) if str(name) == "steps"]
+        near &= ~np.isin(np.asarray(barriers["kind"]), steps)
     if not near.any():
         return 0.0
     low = near.copy()
     low[near] = (foot[near] < np.asarray(ground_at(middle[near, 0], middle[near, 1])) + RAISED_FOOT_M) \
         & ~np.isfinite(top_at(decks, middle[near, :2])[0])
+    if low.any() and len(decks):
+        def deck_at(x, y):
+            z = top_at(decks, np.column_stack([x, y]))[0]
+            return np.where(np.isfinite(z), z, np.nan)
+
+        beside = deck_beside(deck_at)(middle[low, 0], middle[low, 1])
+        low[low] = ~(foot[low] > beside - RAISED_ON_DECK_M)
     if not low.any():
         return 0.0
     drawn = shapely.union_all(shapely.points(middle[low, :2])).buffer(0.5)
@@ -152,7 +176,10 @@ def raised_walls_on_the_ground(barriers, raised_lines, decks, ground_at) -> floa
 
 def decks_into_water(structures, water) -> tuple[float, float]:
     """Square metres of deck over the water lower than `DECK_OVER_WATER_M`
-    over it, and the lowest such deck under the water's level (m)."""
+    over it, and the lowest such deck under the water's level (m). Not the
+    wall of its foot on the bank, which comes down along the waterline."""
+    import shapely
+
     from ..structures import KIND_DECK
 
     tris = np.asarray(structures["tris"])[np.asarray(structures["tri_kind"]) == KIND_DECK]
@@ -165,6 +192,9 @@ def decks_into_water(structures, water) -> tuple[float, float]:
     over = which >= 0
     low_by = np.where(over, level[np.maximum(which, 0)] + DECK_OVER_WATER_M - tris[..., 2].min(axis=1), -np.inf)
     low = low_by > 0
+    if low.any():
+        shore = shapely.union_all(shapely.polygons(sheet[:, :, :2])).boundary
+        low[low] = shapely.distance(shore, shapely.points(middle[low, :2])) > WATERLINE_M
     area = 0.5 * np.linalg.norm(np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1)
     return float(area[low].sum()), float(low_by[low].max() - DECK_OVER_WATER_M) if low.any() else 0.0
 
@@ -264,6 +294,7 @@ def check_conflicts(report: CheckReport, run) -> None:
 
     from ..street_objects import ALL_KIND_NAMES as KIND_NAMES
     from ..sign_poles import KEEP_OFF
+    from ..structures import KIND_STAIRS
 
     work, plan = run.work_dir, run.layout.bgt
     ground, rails = _load(work, "layered_ground"), _load(work, "rails")
@@ -306,9 +337,17 @@ def check_conflicts(report: CheckReport, run) -> None:
         )
     barriers, structures = _load(work, "barriers"), _load(work, "structures")
     if barriers is not None and plan is not None and run.survey.terrain is not None:
+        walls = [p for p in plan.parts if p.collection in ("scheiding_vlak", "scheiding_lijn")]
         raised = [p.shape.boundary if p.shape.geom_type.endswith("Polygon") else p.shape
-                  for p in plan.parts if p.collection in ("scheiding_vlak", "scheiding_lijn") and p.level > 0]
-        metres = raised_walls_on_the_ground(barriers, raised, built_decks(structures, ground), run.survey.terrain.surface)
+                  for p in walls if p.level > 0]
+        # A flight of steps carries the wall along it as a deck does.
+        carriers = [built_decks(structures, ground)]
+        if structures is not None:
+            carriers.append(np.asarray(structures["tris"])[np.asarray(structures["tri_kind"]) == KIND_STAIRS])
+        metres = raised_walls_on_the_ground(
+            barriers, raised, np.concatenate(carriers), run.survey.terrain.surface,
+            ground_lines=[p.shape for p in walls if p.level == 0],
+        )
         report.add(
             "raised_walls_stand_on_what_carries_them", metres < 1.0,
             f"{metres:.0f} m of walls the BGT has over the ground stand on the ground, "

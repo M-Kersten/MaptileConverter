@@ -63,6 +63,19 @@ class TestRoles(unittest.TestCase):
         self.assertEqual([p.kind for p in underpasses], ["fietspad"])
         self.assertEqual([d.level for d in plan.partners("underpass", underpasses[0])], [1])
 
+    def test_a_path_under_the_water_is_no_way_under_the_bridge(self):
+        """The BGT has a footpath at level -2 under the Catharijnesingel; a
+        path along the water at level -1, under the same bridge, is walked."""
+        plan = Plan.of(BBOX, {
+            "overbruggingsdeel": [_part(_box(40, 0, 60, 100), relatieve_hoogteligging=1)],
+            "wegdeel": [
+                _part(_box(0, 62, 100, 66), functie="voetpad", relatieve_hoogteligging=-2),
+                _part(_box(0, 69, 100, 73), functie="voetpad", relatieve_hoogteligging=-1),
+            ],
+            "waterdeel": [_part(_box(0, 60, 100, 70), type="waterloop")],
+        })
+        self.assertEqual([p.level for p in plan.role("underpass")], [-1])
+
     def test_a_fence_on_the_ground_across_a_path_is_marked(self):
         """The railway's fences west of Utrecht Centraal, at level 0, run
         across the cycle path under the tracks; a fence along a path, or one

@@ -613,6 +613,7 @@ def build_layered_ground(
     # bed, the walls' drop and what the BGT names nothing wear the aerial.
     named = np.isin(face_material, [MATERIAL_NAMES.index(m) for m in TERRAIN_MATERIALS])
     face_material = np.where((face_layer == TERRAIN) & ~named, -1, face_material)
+    face_layer, cliffs = _no_kerb_down_a_cliff(points, z, loops, sizes, face_layer)
     face_layer, face_material, blunted = _blunt_walkway_tips(
         points, loops, sizes, face_layer, face_material,
     )
@@ -673,6 +674,7 @@ def build_layered_ground(
         "grid_error_p95_m": round(float(np.percentile(error, 95)), 3) if len(error) else 0.0,
         "walkway_hairpins_removed": int(hairpins),
         "walkway_tips_blunted": int(blunted),
+        "walkway_faces_down_a_cliff": int(cliffs),
         "holes_faces_left_out": int(hole_face.sum()),
         "holes_m2": round(float(opened_m2), 2),
         "retaining_walls": len(wall_bands),
@@ -796,6 +798,39 @@ def _wall_edges(xy, z, loops, sizes, on_wall, ground_at, *, reach_m: float = 0.8
         if len(near):
             z[point] = float(np.max(z[near]))
     return z, len(beside) + len(inside)
+
+
+def _no_kerb_down_a_cliff(points, z, loops, sizes, face_layer, *, rounds: int = 12):
+    """Walkway faces whose outline falls more than `CLIFF_M` at more than
+    `CLIFF_GRADE` become road, in their own paving: what drops like that is a
+    flight of steps or a bank, with no kerb down it.
+
+    Between two planters by Utrecht Centraal a path 1 m wide falls 1.4 m in
+    0.65 m, and the kerb's corner there stood a metre over the path. Round
+    again, since the face beside may have the same cliff for an edge.
+    Returns the layers and how many faces changed.
+    """
+    sizes, loops = np.asarray(sizes, dtype=np.int64), np.asarray(loops, dtype=np.int64)
+    face_layer = np.asarray(face_layer, dtype=np.int64).copy()
+    starts = np.concatenate([[0], np.cumsum(sizes)[:-1]]).astype(np.int64)
+    face_of = np.repeat(np.arange(len(sizes)), sizes)
+    after = np.arange(len(loops)) + 1
+    after[starts + sizes - 1] = starts
+    a, b = loops, loops[after]
+    xy, z = np.asarray(points, dtype=np.float64)[:, :2], np.asarray(z, dtype=np.float64)
+    fall = np.abs(z[a] - z[b])
+    cliff = (fall > CLIFF_M) & (fall > CLIFF_GRADE * np.hypot(*(xy[a] - xy[b]).T))
+    _, edge = np.unique(np.sort(np.column_stack([a, b]), axis=1), axis=0, return_inverse=True)
+    edge, changed = edge.ravel(), 0
+    for _ in range(rounds):
+        walk = face_layer[face_of] == WALKWAY
+        outline = walk & (np.bincount(edge[walk], minlength=int(edge.max()) + 1)[edge] == 1)
+        faces = np.unique(face_of[outline & cliff])
+        if not len(faces):
+            break
+        face_layer[faces] = ROAD
+        changed += len(faces)
+    return face_layer, changed
 
 
 def _blunt_walkway_tips(points, loops, sizes, face_layer, face_material, *,
@@ -948,6 +983,10 @@ def _islands(pieces):
 
 
 HAIRPIN_DEG = 20.0
+# An edge of pavement that falls this far, and steeper than this, has no kerb
+# (`_no_kerb_down_a_cliff`).
+CLIFF_M = 0.5
+CLIFF_GRADE = 1.0
 
 
 # ... and how much area taking one corner away may move between pieces: a

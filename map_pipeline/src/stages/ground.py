@@ -18,7 +18,7 @@ from ..elevation import ensure_dsm, mesh_survey_error, raster_sampler
 from ..guardrails import GuardrailSet, build_guardrails
 from ..harbour import HarbourSet, build_harbour
 from ..layered import MOTORWAY, build_layered_ground, flush_walkways
-from ..profiles import holding_walls
+from ..profiles import holding_walls, laid_ground
 from ..plan import Plan
 from ..railings import guarded_area
 from ..rails import KIND_NAMES as RAIL_KIND_NAMES
@@ -29,7 +29,7 @@ from ..structures import bridge_parts, deck_outlines, decks_on_the_ground, fill_
 from ..surfaces import build_surfaces, write_land_cover
 from ..tunnel_ground import dig_approaches, lift_area_tunnels, plan_area_tunnels
 from ..tunnels import hole_lid, mouth_holes, mouths, seat_mouths
-from .streets import street_heights
+from .streets import street_heights, under_buildings
 
 LOG = logging.getLogger(__name__)
 
@@ -186,9 +186,11 @@ def terrain_and_layers(run) -> None:
         streets, keep, wet = street_heights(
             run, areas, survey_at=survey, mouth_list=mouth_list, tunnels=early_tunnels, laid=laid,
         )
+    built = None
     if streets is not None:
+        built = under_buildings(run.layout.bgt)
         street_stats = {**streets.stats, **lay_grid(
-            terrain, streets, survey_at=survey, laid=laid, keep=keep, wet=wet,
+            terrain, streets, survey_at=survey, laid=laid, keep=keep, wet=wet, built=built,
         )}
     run.ground.streets = streets
     # The walls between a canal street and its wharf, every other wall the
@@ -197,7 +199,7 @@ def terrain_and_layers(run) -> None:
     # down a bank.
     walls = [
         *(surfaces.walls if settings.get("werven", True) else ()),
-        *(holding_walls(run.layout.bgt, survey) if survey is not None else ()),
+        *(holding_walls(run.layout.bgt, survey, laid_ground(terrain, laid)) if survey is not None else ()),
     ]
     if streets is not None:
         drops = streets.drops(walls)
@@ -258,7 +260,7 @@ def terrain_and_layers(run) -> None:
     terrain.mesh = ground_layers.mesh
     terrain.layers = ground_layers
     ground_layers.save(work_dir)
-    error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]))
+    error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]), leave_out=built)
     if error:
         terrain.survey_error = error
         LOG.info(

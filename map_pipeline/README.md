@@ -816,6 +816,24 @@ the squares beside it. One solution gives all the heights at once.
 * **A flight of steps** is not in the sheet. It starts at the street at its
   head and at its foot, and its sides keep their own heights.
 
+The ground beside the streets follows from them, and from what the survey
+could and could not see:
+
+* **Under a building** the survey's readings are not used, unless a road or
+  path runs there. Where the building is newer than the survey they are of
+  the site: beside Utrecht Centraal a pit and heaps of earth, 5 m from top to
+  bottom. What nobody saw is stretched smooth between its sides, and a
+  building at the foot of a bank is not filled from the bank.
+* **A wall that holds back the tracks** is a retaining wall even where the
+  survey could not see the tracks under their roofs: the beds as laid say how
+  high the ground behind it is (`profiles.holding_walls`). Only the beds;
+  ground that was filled in proves nothing about a wall.
+* **A pavement that drops like a wall**, more than 0.5 m and steeper than
+  45 degrees, has no kerb there.
+* **A path the BGT has under the water** is no way under the bridge over that
+  water, and opens nothing in the bridge's foot.
+* **Water the BGT has twice** is drawn once.
+
 The net is solved exactly, by cutting it in two until the pieces are small,
 so the same downloads give the same model to the last bit. It runs on one
 BLAS thread (`OPENBLAS_NUM_THREADS`, set in `pipeline.py`), which is faster
@@ -2336,7 +2354,9 @@ under the bridge is metres below the deck and stays a wall. The wall is read
 every metre along, and is a wing wall only where its ground meets the deck
 beside it: a wall 155 m along the bus lane at Utrecht Centraal passed a low
 deck piece at one end and the station square at the other, and as a wing wall
-it went up 8 m to the square. A street photo taken on a
+it went up 8 m to the square. A parapet drawn just outside its deck stands at
+the deck's height too, up to 1 m past the edge: read off the ground there, it
+hung from the deck like a curtain, 7 m long. A street photo taken on a
 bridge stands on its deck as well: placed on the survey, the camera stood on
 the wharf four metres down, inside the bridge, and was matched against walls
 it could not see.

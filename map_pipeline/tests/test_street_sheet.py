@@ -195,6 +195,72 @@ class WorksTests(unittest.TestCase):
         np.testing.assert_allclose(at[9:13], 3.0, atol=0.15)  # y 18 to 24, between the two
         self.assertAlmostEqual(float(at[20]), -2.0, delta=0.1)  # y 40, 10 m past them
 
+    def test_the_pit_a_building_was_built_in_is_no_ground(self):
+        """The survey flown while the pit was open, the map drawn since."""
+        pit = shapely.box(40.0, 24.0, 70.0, 38.0)
+
+        def survey(x, y):
+            return np.where(shapely.contains_xy(pit, np.asarray(x, float), np.asarray(y, float)), -1.0, 3.0)
+
+        sheet = _lay([_street()], survey)
+        axis_x, axis_y = np.arange(0.0, 121.0, 2.0), np.arange(0.0, 45.0, 2.0)
+        gx, gy = np.meshgrid(axis_x, axis_y)
+        for built, z in ((None, -1.0), (pit, 3.0)):
+            terrain = types.SimpleNamespace(xs=axis_x, ys=axis_y, heights=survey(gx, gy), measured=None)
+            stats = lay_grid(terrain, sheet, survey_at=survey, built=built)
+            self.assertAlmostEqual(float(terrain.heights[15, 27]), z, places=3)
+        self.assertGreater(stats["grid_nodes_seen_under_a_building"], 50)
+
+    def test_what_nobody_saw_is_stretched_flat_between_its_sides(self):
+        """3 m on one side, 5 m on the other: one even slope and no ridge; and
+        a building beside a bank is not filled from the bank."""
+        from src.street_sheet import _stretched
+
+        z = np.full((9, 21), np.nan)
+        z[:, 0], z[:, -1] = 3.0, 5.0
+        seed = np.isfinite(z)
+        np.testing.assert_allclose(_stretched(z, ~seed, seed)[4], np.linspace(3.0, 5.0, 21), atol=0.05)
+
+        sheet = _lay([_street()], _flat(3.0))
+        axis_x, axis_y = np.arange(0.0, 121.0, 2.0), np.arange(0.0, 45.0, 2.0)
+        gx, gy = np.meshgrid(axis_x, axis_y)
+        bank = gy > 38.0
+        terrain = types.SimpleNamespace(xs=axis_x, ys=axis_y, heights=np.where(bank, 8.0, 3.0), measured=None)
+        lay_grid(terrain, sheet, survey_at=_flat(3.0), laid=bank, built=shapely.box(40.0, 24.0, 70.0, 39.0))
+        np.testing.assert_allclose(terrain.heights[~bank], 3.0, atol=0.01)
+
+    def test_a_passage_through_a_building_is_still_ground(self):
+        from src.geo import BBox
+        from src.plan import Plan
+        from src.stages.streets import under_buildings
+
+        def feature(shape, **properties):
+            return {"properties": {"relatieve_hoogteligging": 0, **properties},
+                    "geometry": shapely.geometry.mapping(shape)}
+
+        plan = Plan.of(BBox(0.0, 0.0, 50.0, 50.0), {
+            "pand": [feature(shapely.box(10, 10, 30, 30))],
+            "wegdeel": [feature(shapely.box(18, 0, 22, 50), functie="voetpad")],
+            "onbegroeidterreindeel": [feature(shapely.box(0, 0, 18, 50), fysiek_voorkomen="onverhard")],
+        })
+        under = under_buildings(plan)
+        self.assertAlmostEqual(under.area, 320.0)
+        self.assertFalse(under.contains(shapely.Point(20, 20)))
+
+
+class CliffTests(unittest.TestCase):
+    def test_pavement_that_drops_like_a_wall_has_no_kerb(self):
+        """Three squares of pavement: level, down 1.4 m in 1 m, level again."""
+        from src.layered import ROAD, WALKWAY, _no_kerb_down_a_cliff
+
+        points = np.array([[x, y] for x in range(4) for y in range(2)], float)
+        z = np.repeat([3.0, 3.0, 1.6, 1.6], 2)
+        loops = np.concatenate([[2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1] for i in range(3)])
+        layers, changed = _no_kerb_down_a_cliff(points, z, loops, np.full(3, 4), np.full(3, WALKWAY))
+        self.assertEqual((layers.tolist(), changed), ([WALKWAY, ROAD, WALKWAY], 1))
+        _, changed = _no_kerb_down_a_cliff(points, 3.0 - 0.1 * (3.0 - z), loops, np.full(3, 4), np.full(3, WALKWAY))
+        self.assertEqual(changed, 0)
+
 
 class DeckTests(unittest.TestCase):
     """A canal, x 50 to 70, with a bridge over it."""

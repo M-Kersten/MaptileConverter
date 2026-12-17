@@ -451,6 +451,8 @@ def build_surfaces(
         ]
         polygons, found, piers = _water_under_bridges(polygons, found, plan)
         result.counts["bridge_piers_in_water"] = piers
+        polygons, found, twice = _water_once(polygons, found)
+        result.counts["water_drawn_twice"] = twice
         level_source, level_bounds = raster, raster_bounds
         if level_raster is not None and Path(level_raster).is_file():
             with rasterio.open(level_raster) as dataset:
@@ -695,8 +697,17 @@ def _water_under_bridges(polygons, found, plan):
         filled += 1
     if not filled:
         return polygons, found, 0
+    LOG.info("%d bridge piers stand in the water; the water runs on under them", filled)
+    return *_changed_water(polygons, grown, found), filled
+
+
+def _changed_water(polygons, changed, found) -> tuple[list, list]:
+    """The water polygons as `changed` and their rings, a body cut apart as
+    its pieces; those still the same object as in `polygons` as `found`."""
+    import shapely
+
     out_polygons, out_found = [], []
-    for before, after, rings in zip(polygons, grown, found):
+    for before, after, rings in zip(polygons, changed, found):
         if after is before:
             out_polygons.append(before)
             out_found.append(rings)
@@ -709,8 +720,35 @@ def _water_under_bridges(polygons, found, plan):
                 [np.asarray(piece.exterior.coords)[:, :2]]
                 + [np.asarray(r.coords)[:, :2] for r in piece.interiors]
             )
-    LOG.info("%d bridge piers stand in the water; the water runs on under them", filled)
-    return out_polygons, out_found, filled
+    return out_polygons, out_found
+
+
+def _water_once(polygons, found):
+    """The water polygons with none of them over another: what two share is the
+    larger one's.
+
+    The BGT has 19 m2 of the Catharijnesingel twice, a piece of canal on the
+    canal. Two sheets of water on one spot at one level flicker, or go black.
+
+    Returns the polygons, their rings, and how many were cut.
+    """
+    import shapely
+
+    if len(polygons) < 2:
+        return polygons, found, 0
+    tree = shapely.STRtree(np.array(polygons, dtype=object))
+    changed, cut = list(polygons), 0
+    rank = [(p.area, -i) for i, p in enumerate(polygons)]
+    for i, polygon in enumerate(polygons):
+        over = [polygons[j] for j in tree.query(polygon, predicate="intersects").tolist() if rank[j] > rank[i]]
+        over = [p for p in over if p.intersection(polygon).area >= 0.5]
+        if over:
+            changed[i] = polygon.difference(shapely.union_all(np.array(over, dtype=object)))
+            cut += 1
+    if not cut:
+        return polygons, found, 0
+    LOG.info("%d waters lay on another; what they share is the larger one's", cut)
+    return *_changed_water(polygons, changed, found), cut
 
 
 # Waterline within this of a jetty deck is the shore the deck stands off.

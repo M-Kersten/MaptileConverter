@@ -56,6 +56,17 @@ class TestConflicts(unittest.TestCase):
         self.assertGreater(C.raised_walls_on_the_ground(barriers, [wall], np.zeros((0, 3, 3)), flat), 9.0)
         deck = np.array([[[-1, -1, 0], [12, -1, 0], [12, 1, 0]], [[-1, -1, 0], [12, 1, 0], [-1, 1, 0]]], float)
         self.assertEqual(C.raised_walls_on_the_ground(barriers, [wall], deck, flat), 0.0)
+        # The BGT has the first 6 m of it on the ground as well: those may stand there.
+        also = shapely.LineString([(0, 0.1), (6, 0.1)])
+        left = C.raised_walls_on_the_ground(barriers, [wall], np.zeros((0, 3, 3)), flat, ground_lines=[also])
+        self.assertTrue(3.0 < left < 5.5, left)
+        # A deck half a metre beside it, at its foot, carries it; one 5 m up does not.
+        aside = deck + np.array([0.0, 1.5, 0.0])
+        self.assertEqual(C.raised_walls_on_the_ground(barriers, [wall], aside, flat), 0.0)
+        self.assertGreater(C.raised_walls_on_the_ground(barriers, [wall], aside + np.array([0, 0, 5.0]), flat), 9.0)
+        # Steps under a raised fence are not the fence.
+        steps = {**barriers, "kind": np.zeros(10, int), "kind_names": np.array(["steps"])}
+        self.assertEqual(C.raised_walls_on_the_ground(steps, [wall], np.zeros((0, 3, 3)), flat), 0.0)
 
     def test_a_needle_of_pavement_counts_and_a_square_does_not(self):
         """The kerb's mitre runs off a walkway tip sharper than the limit."""
@@ -98,6 +109,18 @@ class TestConflicts(unittest.TestCase):
         self.assertAlmostEqual(area, 8.0)
         self.assertAlmostEqual(below, 0.2)
         self.assertEqual(C.decks_into_water(deck(3.0), water), (0.0, 0.0))
+
+    def test_the_bridges_foot_along_the_waterline_is_no_low_deck(self):
+        """The wall of a concrete bridge's foot comes down the bank at the
+        water's edge; the same wall out in the water hangs in it."""
+        from src.structures import KIND_DECK
+
+        water = {"water_tris": np.array([[[0, 0, 0.6], [10, 0, 0.6], [0, 10, 0.6]]], float),
+                 "water_tri_body": np.array([0]), "water_levels": np.array([0.6])}
+        wall = lambda y: {"tris": np.array([[[1, y, 0.8], [5, y, 0.8], [5, y, 3.8]]], float),  # noqa: E731
+                          "tri_kind": np.array([KIND_DECK])}
+        self.assertEqual(C.decks_into_water(wall(0.0), water)[0], 0.0)
+        self.assertAlmostEqual(C.decks_into_water(wall(2.0), water)[0], 6.0)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ ACROSS_M = 0.6
 LINE_WALL_M = 0.3
 
 
-def holding_walls(plan, survey_at) -> list:
+def holding_walls(plan, survey_at, laid_at=None) -> list:
     """The BGT's walls (``scheiding`` "muur", at ground level) that hold back a
     fall, as shapely polygons in RD: to the ground, retaining walls like the
     wharves' (`layered.build_layered_ground` ``walls``), with a top edge at
@@ -33,8 +33,21 @@ def holding_walls(plan, survey_at) -> list:
     And its quay walls ("kademuur") away from the water: the BGT draws the
     sides of the Maasdeltatunnel's south cutting so, and without them its
     banks were bare earth, sheer on one side and a saw-tooth on the other.
-    At the water a quay wall is the harbour's (`harbour.QUAY_REACH_M`)."""
+    At the water a quay wall is the harbour's (`harbour.QUAY_REACH_M`).
+
+    `laid_at` gives the ground laid to the tracks (`laid_ground`), read where
+    the survey saw nothing: the yard by Utrecht Centraal lies under roofs, and
+    the wall that holds it 4 m over the path beside it was a saw-toothed bank.
+    Not the rest of the ground there: filled in from both sides, it slopes
+    across any wall that stands on it."""
     import shapely
+
+    if laid_at is not None:
+        measured_at = survey_at
+
+        def survey_at(x, y):
+            seen = np.asarray(measured_at(x, y), dtype=np.float64)
+            return np.where(np.isfinite(seen), seen, laid_at(x, y))
 
     from .harbour import QUAY_REACH_M
 
@@ -60,6 +73,23 @@ def holding_walls(plan, survey_at) -> list:
             out.extend(p for p in getattr(wall, "geoms", [wall]) if p.geom_type == "Polygon")
     LOG.info("%d BGT walls hold back a fall and are retaining walls to the ground", len(out))
     return out
+
+
+def laid_ground(terrain, laid):
+    """The heights of the grid's nodes `laid` (a mask, or None) as a sampler
+    like the survey's: the nearest node's, NaN where that one is not laid."""
+    if laid is None:
+        return None
+    xs, ys = np.asarray(terrain.xs), np.asarray(terrain.ys)
+    z = np.where(np.asarray(laid, dtype=bool), terrain.heights, np.nan)
+
+    def at(x, y):
+        col = np.rint((np.asarray(x, dtype=np.float64) - xs[0]) / (xs[1] - xs[0])).astype(np.int64)
+        row = np.rint((np.asarray(y, dtype=np.float64) - ys[0]) / (ys[1] - ys[0])).astype(np.int64)
+        inside = (col >= 0) & (col < len(xs)) & (row >= 0) & (row < len(ys))
+        return np.where(inside, z[np.clip(row, 0, len(ys) - 1), np.clip(col, 0, len(xs) - 1)], np.nan)
+
+    return at
 
 
 def _falls(wall, survey_at) -> bool:
@@ -96,4 +126,4 @@ def _falls(wall, survey_at) -> bool:
                 and falling.sum() * 0.5 >= 2.0 * FALL_LENGTH_M)
 
 
-__all__ = ["holding_walls"]
+__all__ = ["holding_walls", "laid_ground"]

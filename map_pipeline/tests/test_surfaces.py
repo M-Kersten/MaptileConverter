@@ -311,6 +311,20 @@ class TestWaterLevels(unittest.TestCase):
         self.assertAlmostEqual(polygons[0].area, 1000.0, delta=1.0)
         self.assertEqual(len(found[0]), 1)
 
+    def test_no_water_lies_on_another(self):
+        """A canal, a piece of it drawn again, and a pond half over its edge."""
+        import shapely
+
+        from src.surfaces import _water_once
+
+        canal, again, pond = shapely.box(0, 0, 100, 20), shapely.box(40, 5, 45, 9), shapely.box(90, 10, 110, 14)
+        rings = [[np.asarray(p.exterior.coords)] for p in (canal, again, pond)]
+        polygons, found, cut = _water_once([canal, again, pond], rings)
+        self.assertEqual((len(polygons), len(found), cut), (2, 2, 2))
+        self.assertIs(polygons[0], canal)
+        self.assertAlmostEqual(polygons[1].area, 40.0)
+        self.assertAlmostEqual(shapely.union_all(polygons).area, sum(p.area for p in polygons))
+
     def test_a_water_flown_twice_reads_its_lower_peak(self):
         """A tidal river flown at two tides has two water peaks; the level is
         one of them, not the gap between."""

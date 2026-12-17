@@ -100,6 +100,9 @@ class Rule:
     * ``across``: one of them at its level cut in two by it, the smaller
       piece at least `least` of that one;
     * ``beside``: a border of at least `least` metres with them.
+
+    Not where more than half of what lies so lies under `beneath` too, parts
+    at a higher level than its own.
     """
 
     role: str
@@ -107,6 +110,7 @@ class Rule:
     relation: str
     other: Pick
     least: float
+    beneath: Pick | None = None
 
 
 RULES = (
@@ -121,8 +125,11 @@ RULES = (
     Rule("track_bed_on_deck", Pick(("wegdeel",), ("spoorbaan",), "raised"), "on",
          Pick(("overbruggingsdeel",), None, "raised"), 0.5),
     # A road or path under a deck goes through it: the cycle path under the
-    # tracks west of Utrecht Centraal, the buses under the Stationsplein.
-    Rule("underpass", Pick(("wegdeel",), TRAVELLED), "under", Pick(("overbruggingsdeel",)), 0.05),
+    # tracks west of Utrecht Centraal, the buses under the Stationsplein. Not
+    # one under the water the deck crosses: the footpath the BGT has at level
+    # -2 under the Catharijnesingel opened the bridge's foot on the quay.
+    Rule("underpass", Pick(("wegdeel",), TRAVELLED), "under", Pick(("overbruggingsdeel",)), 0.05,
+         beneath=Pick(("waterdeel",))),
     # No fence stands across a road: one the BGT puts on the ground across
     # it stands on the deck over it (`barriers`). The fences along the
     # tracks west of Utrecht Centraal, at level 0, closed the cycle path
@@ -258,7 +265,8 @@ class Plan:
                     continue
                 near = [j for j in tree.query(part.shape, predicate="intersects") if j != i]
                 others = [j for j in near if rule.other.takes(self.parts[j]) and self._levels_fit(rule, part, self.parts[j])]
-                if others and self._holds(rule, part, others):
+                if (others and self._holds(rule, part, others)
+                        and not self._beneath(rule, part, others, near)):
                     found.append(i)
                     links[i] = others
             self.roles[rule.role], self.links[rule.role] = found, links
@@ -274,6 +282,22 @@ class Plan:
         if rule.relation == "across":
             return other.level == part.level
         return True
+
+    def _beneath(self, rule: Rule, part: Part, others: list[int], near: list[int]) -> bool:
+        """Whether what lies against `others` is mostly under the rule's
+        `beneath` (`Rule`)."""
+        import shapely
+
+        if rule.beneath is None:
+            return False
+        over = [self.parts[j].shape for j in near
+                if rule.beneath.takes(self.parts[j]) and self.parts[j].level > part.level]
+        if not over:
+            return False
+        others = shapely.union_all(np.array([self.parts[j].shape for j in others], dtype=object))
+        inside = part.shape.intersection(others)
+        covered = inside.intersection(shapely.union_all(np.array(over, dtype=object)))
+        return _measure(covered) > 0.5 * _measure(inside)
 
     def _holds(self, rule: Rule, part: Part, others: list[int]) -> bool:
         import shapely

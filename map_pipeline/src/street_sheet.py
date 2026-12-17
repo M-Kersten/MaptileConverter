@@ -102,6 +102,10 @@ ROAD_LOST_SHARE = 0.5
 # ... and the ground this near it, where the survey has it this far off the
 # road: the verge and the grass between two lanes had the trench still.
 WORKS_REACH_M = 8.0
+# The ground nobody saw is stretched between what was seen until no node moves
+# more than this in a pass, or this many passes (`_stretched`).
+STRETCH_DONE_M = 0.0005
+STRETCH_PASSES = 2000
 WORKS_OFF_M = 0.5
 MEET_M = 0.4
 # ... and this where the two parts are apart along most of what was read.
@@ -810,20 +814,22 @@ def lay_streets(bounds, surfaces: list[Surface], *, ground_at, grid_at, deck_at=
 # ---------------------------------------------------------------------------
 
 
-def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, wet=None) -> dict:
+def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, wet=None, built=None) -> dict:
     """The terrain grid on the streets, and what the survey saw nothing at
     filled again between them, in place (`heights` and `measured`).
 
     The grid's holes had been filled from all round: between a bridge and the
     corner of the quay from the canal's bed as well, 2 m down. Filled from the
     streets and the ground the survey saw, never from the water (`wet`); and
-    so is a trench beside a road that runs on over it (`_beside_works`). Not
-    the nodes `laid` on the tracks' beds, and not those in `keep` (under the
+    so is a trench beside a road that runs on over it (`_beside_works`), and
+    the ground under a building (`built`, shapely), whatever the survey read
+    there: beside Utrecht Centraal it read the pit dug for the building and
+    the heaps of earth round it, 5 m from top to bottom. A building beside a
+    railway's bank stands at its foot: it is not filled from the bank. Not the
+    nodes `laid` on the tracks' beds, and not those in `keep` (under the
     decks, over the tunnels), which steps before this one set.
     """
     import shapely
-
-    from .elevation import _fill_holes
 
     measured = terrain.measured if terrain.measured is not None else terrain.heights
     gx, gy = np.meshgrid(np.asarray(terrain.xs, dtype=np.float64), np.asarray(terrain.ys, dtype=np.float64))
@@ -834,6 +840,11 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
     survey = np.asarray(survey_at(gx.ravel(), gy.ravel()), dtype=np.float64)
     works = _beside_works(sheet, gx.ravel(), gy.ravel(), survey).reshape(new.shape)
     unseen = works | ~np.isfinite(survey).reshape(new.shape)
+    roofed = np.zeros(new.shape, dtype=bool)
+    if built is not None and not built.is_empty:
+        roofed = shapely.contains_xy(built, gx, gy)
+    read = roofed & ~unseen
+    unseen |= roofed
     todo = unseen & ~street & ~held
     if keep is not None and not keep.is_empty:
         todo &= ~shapely.contains_xy(keep, gx, gy)
@@ -842,9 +853,9 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
         water = shapely.contains_xy(wet, gx, gy)
     todo &= ~water
     seed = ~todo & ~water
-    if todo.any() and seed.any():
-        filled, _ = _fill_holes(np.where(seed, new, np.nan))
-        new[todo] = filled[todo]
+    for mine, source in ((todo & ~roofed, seed), (todo & roofed, (seed | todo & ~roofed) & ~held)):
+        if mine.any() and (source.any() or seed.any()):
+            new[mine] = _stretched(new, mine, source if source.any() else seed)[mine]
     moved = np.abs(new - measured)
     for grid in {id(terrain.heights): terrain.heights, id(measured): measured}.values():
         grid[...] = new.astype(grid.dtype)
@@ -852,9 +863,40 @@ def lay_grid(terrain, sheet: StreetSheet, *, survey_at, laid=None, keep=None, we
         "grid_nodes_on_streets": int(street.sum()),
         "grid_nodes_filled_between": int(todo.sum()),
         "grid_nodes_in_a_trench_or_a_heap": int((todo & works).sum()),
+        "grid_nodes_seen_under_a_building": int((todo & read).sum()),
         "grid_moved_on_streets_p95_m": round(float(np.percentile(moved[street], 95)), 3) if street.any() else 0.0,
         "grid_moved_between_p95_m": round(float(np.percentile(moved[todo], 95)), 3) if todo.any() else 0.0,
     }
+
+
+def _stretched(z, todo, seed) -> np.ndarray:
+    """`z` with its nodes `todo` on a sheet stretched between those in `seed`.
+
+    Filled in from the edges first (`elevation._fill_holes`), which leaves a
+    ridge where the fills of two sides meet; then every node is the mean of
+    its neighbours, over and over, until it is. Nodes that are neither are
+    left out of it.
+    """
+    from .elevation import _fill_holes
+
+    out, _ = _fill_holes(np.where(seed, z, np.nan))
+    row, col = np.nonzero(todo)
+    r0, r1 = max(row.min() - 1, 0), row.max() + 2
+    c0, c1 = max(col.min() - 1, 0), col.max() + 2
+    part, mine = out[r0:r1, c0:c1], todo[r0:r1, c0:c1]
+    weight = np.pad((mine | seed[r0:r1, c0:c1]).astype(np.float64), 1)
+    sides = ((slice(None, -2), slice(1, -1)), (slice(2, None), slice(1, -1)),
+             (slice(1, -1), slice(None, -2)), (slice(1, -1), slice(2, None)))
+    count = sum(weight[s] for s in sides)
+    mine = mine & (count > 0)
+    for _ in range(STRETCH_PASSES):
+        padded = np.pad(part, 1) * weight
+        mean = sum(padded[s] for s in sides)[mine] / count[mine]
+        moved = np.abs(mean - part[mine]).max() if mine.any() else 0.0
+        part[mine] = mean
+        if moved < STRETCH_DONE_M:
+            break
+    return out
 
 
 def _beside_works(sheet: StreetSheet, x, y, z) -> np.ndarray:

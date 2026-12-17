@@ -514,6 +514,18 @@ class TestRaisedBarriers(unittest.TestCase):
         self.assertIs(_carried_part(inside, deck_at), inside)
         self.assertIsNone(_carried_part(fence, lambda x, y: np.full(np.shape(x), np.nan)))
 
+    def test_it_stands_at_the_decks_height_just_past_its_edge(self):
+        """Off the deck by half a metre: still the deck's height. Further off
+        there is no deck, and nothing is made up."""
+        import shapely
+
+        from src.barriers import deck_beside
+
+        deck = shapely.box(45, -5, 55, 5)
+        deck_at = lambda x, y: np.where(shapely.contains_xy(deck, np.asarray(x), np.asarray(y)), 6.0, np.nan)
+        z = deck_beside(deck_at)(np.array([50.0, 55.5, 44.4, 60.0]), np.zeros(4))
+        np.testing.assert_array_equal(z, [6.0, 6.0, 6.0, np.nan])
+
     def test_a_fence_is_cut_to_its_deck_and_a_canopy_is_not(self):
         """A fence and a canopy, both over the ground and 40 m long, with a
         deck under their first 10 m: the fence, a railing up there, is drawn
