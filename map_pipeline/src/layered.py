@@ -983,10 +983,6 @@ def _islands(pieces):
 
 
 HAIRPIN_DEG = 20.0
-# An edge of pavement that falls this far, and steeper than this, has no kerb
-# (`_no_kerb_down_a_cliff`).
-CLIFF_M = 0.5
-CLIFF_GRADE = 1.0
 
 
 # ... and how much area taking one corner away may move between pieces: a
@@ -1000,6 +996,10 @@ HAIRPIN_ALWAYS_DEG = 6.0
 # HAIRPIN_ALWAYS_DEG is a sliver too.
 SLIVER_M = 0.3
 SLIVER_MAX_M2 = 50.0
+# An edge of pavement that falls this far, and steeper than this, has no kerb
+# (`_no_kerb_down_a_cliff`).
+CLIFF_M = 0.5
+CLIFF_GRADE = 1.0
 
 
 def _hairpins(polygon, limit_deg: float = HAIRPIN_DEG, max_m2: float | None = None) -> set:

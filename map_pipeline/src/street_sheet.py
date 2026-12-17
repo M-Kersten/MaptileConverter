@@ -102,11 +102,11 @@ ROAD_LOST_SHARE = 0.5
 # ... and the ground this near it, where the survey has it this far off the
 # road: the verge and the grass between two lanes had the trench still.
 WORKS_REACH_M = 8.0
+WORKS_OFF_M = 0.5
 # The ground nobody saw is stretched between what was seen until no node moves
 # more than this in a pass, or this many passes (`_stretched`).
 STRETCH_DONE_M = 0.0005
 STRETCH_PASSES = 2000
-WORKS_OFF_M = 0.5
 MEET_M = 0.4
 # ... and this where the two parts are apart along most of what was read.
 MEET_APART_M = 0.12

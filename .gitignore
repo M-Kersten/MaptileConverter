@@ -10,6 +10,8 @@ __pycache__/
 .venv/
 venv/
 .DS_Store
+# Blender's own backup beside a saved file.
+*.blend1
 
 # A personal Mapillary access token, read by src/mapillary.py. Never commit it.
 map_pipeline/mapillary_token.txt
