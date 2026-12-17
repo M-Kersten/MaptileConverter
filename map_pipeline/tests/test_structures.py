@@ -455,6 +455,9 @@ class TestDeckSlab(unittest.TestCase):
         from src.checks import CheckReport, check_structures
 
         built = self._build([(0.0, 20.0, 4.0)])
+        # The AHN's own mark for no return. Written out as 3.4028235e38 it is
+        # just over what a float32 holds, and with NumPy 1 rasterio refuses it.
+        no_return = float(np.finfo(np.float32).max)
 
         def verdict(survey_value):
             with tempfile.TemporaryDirectory() as folder:
@@ -463,7 +466,7 @@ class TestDeckSlab(unittest.TestCase):
                 with rasterio.open(
                     path, "w", driver="GTiff", width=80, height=40, count=1, dtype="float32",
                     crs="EPSG:28992", transform=from_origin(-10.0, 15.0, 0.5, 0.5),
-                    nodata=3.4028235e38,
+                    nodata=no_return,
                 ) as out:
                     out.write(band, 1)
                 terrain = types_namespace(
@@ -475,7 +478,7 @@ class TestDeckSlab(unittest.TestCase):
                 check_structures(report, built, terrain)
             return {c.name: c for c in report.checks}["decks_above_the_ground_they_cross"].passed
 
-        self.assertTrue(verdict(3.4028235e38), "no return under the deck: the canal bed counts")
+        self.assertTrue(verdict(no_return), "no return under the deck: the canal bed counts")
         self.assertFalse(verdict(5.0), "the survey saw ground over the deck: buried")
 
 
