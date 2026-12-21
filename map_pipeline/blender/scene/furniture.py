@@ -1,5 +1,7 @@
-"""Street furniture: lamp posts, benches, bins and the rest, built from boxes
-and rings on one atlas.
+"""Street furniture: lamp posts, benches, bins and the rest, on one atlas.
+
+Most kinds are the kit's models (assets/kit, packed by src/kit_models.py into
+kit_models.npz); the kinds nobody has modelled yet are drawn as boxes.
 """
 
 from __future__ import annotations
@@ -9,6 +11,130 @@ from pathlib import Path
 import numpy as np
 
 from scene.common import build_mesh_object, log
+from scene.kit_models import SWAP_CANVAS, SWAP_FRAME, box_part, load_models, place
+
+# The bicycle's front axle (blender/kit/street.py build_bicycle): where it sits
+# in a rack's stand (the rack's kit_stands), and its wheelbase.
+BIKE_FRONT_AXLE = np.array([0.57, 0.0, 0.355])
+BIKE_WHEELBASE_M = 1.14
+# A terrace table's chairs, from its centre (blender/kit/terrace.py CHAIR_RING_M).
+CHAIR_RING_M = 0.55
+# A memorial this tall or taller is the obelisk; lower, the slab.
+OBELISK_FROM_M = 3.5
+
+# The models each kind needs; a kind is drawn from them or not at all.
+MODELLED = {
+    0: ("lamppost",), 1: ("bollard",), 2: ("bench",), 5: ("bus_shelter",),
+    8: ("memorial_slab", "memorial_obelisk"), 11: ("cabinet",), 12: ("waste_point",),
+    13: ("catenary_mast",), 14: ("bike_rack", "bicycle"), 15: ("bin",),
+    20: ("terrace_planter",), 21: ("post_box",), 22: ("sign_pole",),
+    23: ("statue_plinth", "statue_figure", "statue_pedestal", "statue_bust"),
+    24: ("terrace_table", "terrace_chair"), 25: ("terrace_parasol",),
+    32: ("parking_meter",), 35: ("bollard",), 37: ("charger",), 38: ("bus_stop",),
+    39: ("terrace_planter",),
+}
+
+
+def _dice(x, y, salt=0):
+    """A generator seeded by the spot, so a piece's choices survive a rerun
+    and do not shift when another piece is added."""
+    return np.random.default_rng([int(round(x * 10)) & 0xFFFFFFFF,
+                                  int(round(y * 10)) & 0xFFFFFFFF, salt])
+
+
+def _model_parts(kind, x, y, base, spin, uv, cfg, models, height=float("nan"),
+                 size=float("nan")):
+    """The kit's models one piece of furniture is drawn with, placed.
+
+    X along `spin`, +Y (the front) towards the street, as the kit is
+    modelled. Poles stretch in their stretch zone, so a head keeps its size.
+    """
+    def put(model, dx=0.0, dy=0.0, dz=0.0, turn=0.0, scale=1.0, pitch=0.0, swaps=None):
+        if isinstance(model, str):
+            model = models[model]
+        px, py = _along(x, y, spin, dx, dy)
+        return place(model, px, py, base + dz, spin + turn, uv, scale, pitch, swaps)
+
+    def tall(name, height_m):
+        return models[name].stretched_z(height_m)
+
+    if kind == 0:  # lamppost; the model is the config's default, 5 m
+        lamp = models["lamppost"]
+        return [put(lamp.stretched_z(lamp.height + float(cfg.get("lamp_height_m", 5.0)) - 5.0))]
+    if kind == 1:
+        return [put(tall("bollard", float(cfg.get("bollard_height_m", 0.9))))]
+    if kind == 2:  # bench, the model 1.8 m long
+        return [put("bench", scale=(float(cfg.get("bench_length_m", 1.8)) / 1.8, 1.0, 1.0))]
+    if kind == 8:  # memorial: the obelisk if tall, the slab if low, else the dice
+        dice = _dice(x, y, 8).random()
+        if np.isfinite(height):
+            obelisk = height >= OBELISK_FROM_M
+        else:
+            obelisk = dice < 0.5
+        if obelisk:
+            return [put(tall("memorial_obelisk", height) if np.isfinite(height) else "memorial_obelisk")]
+        return [put("memorial_slab")]
+    if kind == 13:  # catenary mast; the model is the config's default, 7.5 m
+        mast = models["catenary_mast"]
+        return [put(mast.stretched_z(mast.height + float(cfg.get("catenary_height_m", 7.5)) - 7.5))]
+    if kind == 14:  # bike rack, its module repeated, with the bikes parked in it
+        rack = models["bike_rack"]
+        module = float(rack.extras.get("kit_module_m", 1.2))
+        spots = np.asarray(rack.extras.get("kit_stands", [0.0, 0.0, 0.355]), dtype=np.float64)
+        spots = spots.reshape(-1, 3)
+        stands = int(np.clip(size if np.isfinite(size) else 6, 2, 12))
+        modules = int(np.ceil(stands / len(spots)))
+        parts, dice = [], _dice(x, y, 14)
+        for m in range(modules):
+            dx = (m - (modules - 1) / 2.0) * module
+            parts.append(put(rack, dx))
+            for k, (sx, sy, sz) in enumerate(spots):
+                i = m * len(spots) + k
+                # Seven in ten stands taken: a Dutch rack is never empty.
+                if i >= stands or (i * 7) % 10 >= 7:
+                    continue
+                # Front wheel in the stand, the bike out on the -Y side; a high
+                # stand tips it back onto its rear wheel.
+                pitch = float(np.arcsin(np.clip((sz - BIKE_FRONT_AXLE[2]) / BIKE_WHEELBASE_M, -1, 1)))
+                c, s = np.cos(pitch), np.sin(pitch)
+                fx, fz = c * BIKE_FRONT_AXLE[0] - s * BIKE_FRONT_AXLE[2], s * BIKE_FRONT_AXLE[0] + c * BIKE_FRONT_AXLE[2]
+                frame = SWAP_FRAME[int(dice.integers(len(SWAP_FRAME)))]
+                parts.append(put("bicycle", dx + sx, sy - fx, sz - fz, np.pi / 2, pitch=pitch,
+                                 swaps={"swap_frame": frame}))
+        return parts
+    if kind == 22:  # pole: the sign pole, as tall as surveyed
+        return [put(tall("sign_pole", height if np.isfinite(height) else 4.0))]
+    if kind == 23:  # statue: a bust on its pedestal, or a figure on a plinth
+        if np.isfinite(size) and size == 1.0:
+            bust = models["statue_bust"]
+            top = float(np.clip((height if np.isfinite(height) else 2.0) - bust.height, 0.9, 1.8))
+            return [put(tall("statue_pedestal", top)), put(bust, dz=top)]
+        total = height if np.isfinite(height) else 3.2
+        plinth = float(np.clip(0.38 * total, 0.5, 1.6))
+        figure = models["statue_figure"]
+        scale = max(total - plinth, 0.8) / figure.height
+        return [put(tall("statue_plinth", plinth)), put(figure, dz=plinth, scale=scale)]
+    if kind == 24:  # terrace table and its chairs, turned to it give or take 10 degrees
+        chairs = 4 if not np.isfinite(size) or size >= 3 else 2
+        dice = _dice(x, y, 24)
+        parts = [put("terrace_table")]
+        for dx, dy in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)][:chairs]:
+            turn = np.arctan2(dx, -dy) + np.radians(dice.uniform(-10.0, 10.0))
+            parts.append(put("terrace_chair", CHAIR_RING_M * dx, CHAIR_RING_M * dy, turn=turn))
+        return parts
+    if kind == 25:  # parasol, its canvas one colour per cafe (20 m round)
+        width = size if np.isfinite(size) and size > 0 else 2.6
+        canvas = SWAP_CANVAS[int(_dice(round(x / 20.0), round(y / 20.0), 25).integers(len(SWAP_CANVAS)))]
+        return [put("terrace_parasol", scale=(width / 2.6, width / 2.6, 1.0),
+                    swaps={"swap_canvas": canvas})]
+    if kind == 35:  # mooring bollard: the street bollard, squat and wide
+        return [put("bollard", scale=(2.4, 2.4, 0.6 / models["bollard"].height))]
+    if kind == 37:  # charging point: a pillar for every two connectors
+        pillars = int(min(4, max(1, np.ceil(float((size if np.isfinite(size) and size > 0 else 0) or 2) / 2.0))))
+        return [put("charger", (k - (pillars - 1) / 2.0) * 1.4) for k in range(pillars)]
+    # The rest stand as modelled: a terrace's planter (39) with its length
+    # out from the wall, as src/terraces.py turns it.
+    return [put(MODELLED[kind][0])]
 
 
 def _box(cx, cy, cz, sx, sy, sz, spin=0.0):
@@ -40,69 +166,9 @@ def _box(cx, cy, cz, sx, sy, sz, spin=0.0):
     return corners, faces
 
 
-def _bar(p0, p1, width):
-    """A square bar from p0 to p1, as (verts, faces): a box turned along it."""
-    p0 = np.asarray(p0, dtype=np.float64)
-    p1 = np.asarray(p1, dtype=np.float64)
-    axis = p1 - p0
-    length = float(np.linalg.norm(axis))
-    if length < 1e-6:
-        return _box(*p0, width, width, width)
-    axis /= length
-    up = np.array([0.0, 0.0, 1.0]) if abs(axis[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
-    side = np.cross(axis, up)
-    side /= np.linalg.norm(side)
-    other = np.cross(axis, side)
-    half = width / 2.0
-    corners = []
-    for end in (p0, p1):
-        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-            corners.append(end + side * a * half + other * b * half)
-    _, faces = _box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
-    return np.array(corners), faces
-
-
-def _bicycle(x, y, base, spin, colour):
-    """A parked bicycle: two wheels and a frame, in thin bars, along `spin`."""
-    d = np.array([np.cos(spin), np.sin(spin), 0.0])
-    across = np.array([-np.sin(spin), np.cos(spin), 0.0])
-    z = np.array([0.0, 0.0, 1.0])
-    o = np.array([x, y, base])
-    r = 0.33
-    pieces = []
-    for axle in (-0.52, 0.52):
-        centre = o + d * axle + z * r
-        ring = [centre + r * (np.cos(t) * d + np.sin(t) * z) for t in np.radians(np.arange(0, 360, 60))]
-        for a, b in zip(ring, ring[1:] + ring[:1]):
-            pieces.append((_bar(a, b, 0.035), colour))
-    rear, front = o + d * -0.52 + z * r, o + d * 0.52 + z * r
-    crank, seat, head = o + z * 0.3, o + d * -0.15 + z * 0.85, o + d * 0.36 + z * 0.82
-    for a, b in ((rear, crank), (crank, seat), (seat, rear), (seat, head), (crank, head), (head, front)):
-        pieces.append((_bar(a, b, 0.03), colour))
-    bar = head + z * 0.18
-    pieces.append((_bar(bar - across * 0.28, bar + across * 0.28, 0.03), colour))
-    pieces.append((_bar(head, bar, 0.03), colour))
-    pieces.append((_box(*(seat + z * 0.04), 0.24, 0.1, 0.05, spin), colour))
-    return pieces
-
-
 def _along(x, y, spin, a, c=0.0):
     """The point `a` along `spin` and `c` across it from (x, y)."""
     return (x + a * np.cos(spin) - c * np.sin(spin), y + a * np.sin(spin) + c * np.cos(spin))
-
-
-def _figure(x, y, z, height, spin, colour):
-    """A standing figure in boxes: legs, body, arms, head, `height` tall."""
-    s = height / 1.75
-    pieces = []
-    for side in (-1.0, 1.0):
-        lx, ly = _along(x, y, spin, 0.0, side * 0.09 * s)
-        pieces.append((_box(lx, ly, z + 0.42 * s, 0.14 * s, 0.13 * s, 0.84 * s, spin), colour))
-        ax, ay = _along(x, y, spin, 0.0, side * 0.25 * s)
-        pieces.append((_box(ax, ay, z + 1.13 * s, 0.1 * s, 0.1 * s, 0.6 * s, spin), colour))
-    pieces.append((_box(x, y, z + 1.14 * s, 0.24 * s, 0.4 * s, 0.62 * s, spin), colour))
-    pieces.append((_box(x, y, z + 1.6 * s, 0.17 * s, 0.17 * s, 0.24 * s, spin), colour))
-    return pieces
 
 
 def _ring_solid(cx, cy, cz, axis, side, radius, half, sides=8, rim=0.0):
@@ -152,34 +218,16 @@ def _ring_solid(cx, cy, cz, axis, side, radius, half, sides=8, rim=0.0):
 
 def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
                       size=float("nan"), lift=float("nan")):
-    """The boxes one piece of street furniture is made of.
+    """The boxes a kind with no model yet is drawn as (`_model_parts` has the rest).
 
     A proxy, not a model: three or four boxes that read correctly at the
     distance anyone will see them from. What matters is the silhouette -- a
-    flagpole is tall and thin with something at the top, a bus shelter is a
-    roof on posts -- because that is all the eye gets at street scale, and
-    anything more would be a thousand objects nobody asked to be detailed.
+    flagpole is tall and thin with something at the top -- because that is
+    all the eye gets at street scale.
     """
     metal, wood = uv["metal"], uv["wood"]
     stone, glass, paint = uv["stone"], uv["glass"], uv["paint"]
-    lamp_h = float(cfg.get("lamp_height_m", 5.0))
-    bollard_h = float(cfg.get("bollard_height_m", 0.9))
-    bench_l = float(cfg.get("bench_length_m", 1.8))
 
-    if kind == 0:  # lamppost: column plus a short arm
-        return [
-            (_box(x, y, base + lamp_h / 2, 0.14, 0.14, lamp_h, spin), metal),
-            (_box(x, y, base + lamp_h + 0.08, 0.7, 0.24, 0.16, spin), metal),
-        ]
-    if kind == 1:  # bollard
-        return [
-            (_box(x, y, base + bollard_h / 2, 0.16, 0.16, bollard_h, spin), metal),
-        ]
-    if kind == 2:  # bench: seat on two legs
-        return [
-            (_box(x, y, base + 0.45, bench_l, 0.5, 0.08, spin), wood),
-            (_box(x, y, base + 0.22, bench_l * 0.8, 0.1, 0.44, spin), metal),
-        ]
     if kind == 3:  # sign post
         return [
             (_box(x, y, base + 1.1, 0.09, 0.09, 2.2, spin), metal),
@@ -195,12 +243,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
             (_box(x + 0.5 * np.cos(spin), y + 0.5 * np.sin(spin),
                   base + pole - 1.1, 1.0, 0.04, 0.7, spin), glass),
         ]
-    if kind == 5:  # bus shelter: roof on four posts, one glazed side
-        return [
-            (_box(x, y, base + 2.45, 3.6, 1.6, 0.12, spin), metal),
-            (_box(x, y, base + 1.2, 3.4, 0.06, 2.4, spin), glass),
-            (_box(x, y, base + 0.5, 2.4, 0.4, 0.08, spin), wood),
-        ]
     if kind == 6:  # advertising column: a drum on a plinth
         return [
             (_box(x, y, base + 0.1, 1.3, 1.3, 0.2, spin), stone),
@@ -212,12 +254,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
         return [
             (_box(x, y, base + 0.2, 1.6, 1.6, 0.4, spin), stone),
             (_box(x, y, base + 0.4 + top / 2, 0.7, 0.7, top, spin + 0.6), stone),
-        ]
-    if kind == 8:  # memorial: a wider plinth, a slab, and a step
-        return [
-            (_box(x, y, base + 0.15, 3.0, 2.2, 0.3, spin), stone),
-            (_box(x, y, base + 0.5, 2.2, 1.4, 0.4, spin), stone),
-            (_box(x, y, base + 1.7, 1.4, 0.5, 2.0, spin), stone),
         ]
     if kind == 9:  # playground: a frame with a crossbar and a slide
         return [
@@ -238,46 +274,9 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
                   base + 0.45, 1.8, 0.3, 0.06, spin), wood),
             (_box(x, y, base + 0.35, 0.2, 0.7, 0.7, spin), metal),
         ]
-    if kind == 11:  # electrical cabinet: a box with a lid
-        return [
-            (_box(x, y, base + 0.6, 0.9, 0.45, 1.2, spin), paint),
-            (_box(x, y, base + 1.23, 0.96, 0.5, 0.06, spin), metal),
-        ]
-    if kind == 12:  # waste collection point: a below-ground container's head
-        return [
-            (_box(x, y, base + 0.05, 1.5, 1.5, 0.1, spin), stone),
-            (_box(x, y, base + 0.6, 0.8, 0.8, 1.0, spin), metal),
-        ]
-    if kind == 13:  # catenary mast: a tapered post with a bracket arm
-        mast = float(cfg.get("catenary_height_m", 7.5))
-        return [
-            (_box(x, y, base + mast / 2, 0.24, 0.24, mast, spin), paint),
-            (_box(x + 0.8 * np.cos(spin), y + 0.8 * np.sin(spin),
-                  base + mast - 0.4, 1.6, 0.1, 0.1, spin), paint),
-        ]
     # Patches a scene file from before the atlas grew to sixteen lacks.
-    black, red, white = (uv.get(n, metal) for n in ("black", "red", "white"))
-    canvas, rattan, bronze = (uv.get(n, stone) for n in ("canvas", "rattan", "bronze"))
-    water, terracotta, hedge = (uv.get(n, glass) for n in ("water", "terracotta", "hedge"))
-    if kind == 14:  # bike rack, with the bikes parked in it
-        stands = int(np.clip(size if np.isfinite(size) else 6, 2, 12))
-        length = 0.6 * stands
-        pieces = [(_box(x, y, base + 0.3, length, 0.05, 0.08, spin), metal)]
-        for i in range(stands):
-            sx, sy = _along(x, y, spin, -length / 2 + 0.3 + 0.6 * i)
-            pieces.append((_box(sx, sy, base + 0.2, 0.04, 0.5, 0.4, spin), metal))
-        # Seven in ten stands taken: a Dutch rack is never empty.
-        for i in range(stands):
-            if (i * 7) % 10 >= 7:
-                continue
-            bx, by = _along(x, y, spin, -length / 2 + 0.3 + 0.6 * i)
-            pieces += _bicycle(bx, by, base, spin + np.pi / 2, black)
-        return pieces
-    if kind == 15:  # litter bin
-        return [
-            (_box(x, y, base + 0.45, 0.42, 0.42, 0.9, spin), black),
-            (_box(x, y, base + 0.92, 0.48, 0.48, 0.05, spin), metal),
-        ]
+    black, white = (uv.get(n, metal) for n in ("black", "white"))
+    water = uv.get("water", glass)
     if kind == 18:  # manhole cover, gully grating, valve lid
         side = size if np.isfinite(size) else 0.6
         return [(_box(x, y, base + 0.006, side, side * (0.7 if side < 0.5 else 1.0), 0.012, spin), metal)]
@@ -289,50 +288,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
             (_box(x, y, base + 0.44, 2.3, 2.3, 0.04, spin), water),
             (_box(x, y, base + 1.0, 0.4, 0.4, 1.4, spin), stone),
             (_box(x, y, base + 1.7, 0.9, 0.9, 0.12, spin), stone),
-        ]
-    if kind == 20:  # planter with a shrub in it
-        return [
-            (_box(x, y, base + 0.3, 1.1, 1.1, 0.6, spin), terracotta),
-            (_box(x, y, base + 0.95, 0.9, 0.9, 0.7, spin + 0.4), hedge),
-        ]
-    if kind == 21:  # post box on its post
-        return [
-            (_box(x, y, base + 0.5, 0.12, 0.12, 1.0, spin), metal),
-            (_box(x, y, base + 1.2, 0.46, 0.34, 0.5, spin), red),
-        ]
-    if kind == 22:  # pole
-        tall = height if np.isfinite(height) else 4.0
-        return [(_box(x, y, base + tall / 2, 0.12, 0.12, tall, spin), metal)]
-    if kind == 23:  # statue: a plinth and a figure on it, as tall as surveyed
-        total = height if np.isfinite(height) else 3.2
-        plinth = float(np.clip(0.38 * total, 0.5, 1.6))
-        figure = max(total - plinth, 0.8)
-        return [(_box(x, y, base + plinth / 2, 1.1, 1.1, plinth, spin), stone)] + _figure(
-            x, y, base + plinth, figure, spin, bronze,
-        )
-    if kind == 24:  # terrace table and its chairs
-        chairs = 4 if not np.isfinite(size) or size >= 3 else 2
-        pieces = [
-            (_box(x, y, base + 0.74, 0.7, 0.7, 0.04, spin), white),
-            (_box(x, y, base + 0.37, 0.07, 0.07, 0.72, spin), black),
-        ]
-        sides = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)][:chairs]
-        for da, dc in sides:
-            cx, cy = _along(x, y, spin, 0.62 * da, 0.62 * dc)
-            facing = spin + (0.0 if dc == 0 else np.pi / 2)
-            pieces.append((_box(cx, cy, base + 0.45, 0.42, 0.42, 0.05, facing), rattan))
-            pieces.append((_box(cx, cy, base + 0.22, 0.05, 0.05, 0.44, facing), black))
-            rx, ry = _along(cx, cy, spin, 0.2 * da, 0.2 * dc)
-            pieces.append((_box(rx, ry, base + 0.7, 0.05 if dc == 0 else 0.42,
-                                0.42 if dc == 0 else 0.05, 0.5, spin), rattan))
-        return pieces
-    if kind == 25:  # parasol
-        width = size if np.isfinite(size) else 2.6
-        return [
-            (_box(x, y, base + 1.2, 0.06, 0.06, 2.4, spin), metal),
-            (_box(x, y, base + 2.3, width, width, 0.05, spin), canvas),
-            (_box(x, y, base + 2.4, width * 0.62, width * 0.62, 0.14, spin), canvas),
-            (_box(x, y, base + 2.5, width * 0.25, width * 0.25, 0.1, spin), canvas),
         ]
     if kind == 26:  # lantern on a bracket on the facade
         z = base + (lift if np.isfinite(lift) else 4.5)
@@ -347,7 +302,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
     cos_s, sin_s = np.cos(spin), np.sin(spin)
     up = np.array([0.0, 0.0, 1.0])
     along = np.array([cos_s, sin_s, 0.0])
-    across = np.array([-sin_s, cos_s, 0.0])
 
     def at(dx, dy):
         return x + dx * cos_s - dy * sin_s, y + dx * sin_s + dy * cos_s
@@ -361,13 +315,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
         half = (z1 - z0) / 2.0
         return (
             _ring_solid(px, py, base + z0 + half, up, along, radius, half, sides),
-            uv[patch],
-        )
-
-    def wheel(dx, dy, radius, patch):
-        px, py = at(dx, dy)
-        return (
-            _ring_solid(px, py, base + radius, along, across, radius, 0.02, 6, 0.05),
             uv[patch],
         )
 
@@ -401,12 +348,6 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
             box(0.55, 0.0, 0.9, 0.08, 0.08, 1.8, "wood"),
             box(0.0, 0.0, 1.45, 1.2, 0.05, 0.8, "green"),
         ]
-    if kind == 32:  # parking meter: a grey pillar with a blue head
-        return [
-            box(0.0, 0.0, 0.75, 0.38, 0.3, 1.5, "grey"),
-            box(0.0, 0.02, 1.55, 0.42, 0.34, 0.12, "blue"),
-            box(0.0, 0.16, 1.2, 0.22, 0.02, 0.18, "black"),
-        ]
     if kind == 33:  # public toilet: a green drum under a cap
         return [
             post(0.0, 0.0, 0.0, 2.1, 0.9, "green", 10),
@@ -417,43 +358,21 @@ def _furniture_pieces(kind, x, y, base, spin, uv, cfg, height=float("nan"),
             box(0.0, 0.0, 0.65, 2.0, 1.2, 1.3, "grey"),
             box(0.0, 0.0, 1.36, 1.9, 0.9, 0.12, "grey"),
         ]
-    if kind == 35:  # mooring bollard: short, wide, cast iron
-        return [
-            post(0.0, 0.0, 0.0, 0.5, 0.14, "black"),
-            post(0.0, 0.0, 0.5, 0.6, 0.19, "black"),
-        ]
     if kind == 36:  # hectometre post: a white post and a green plate
         return [
             box(0.0, 0.0, 0.55, 0.08, 0.08, 1.1, "white"),
             box(0.0, 0.0, 1.2, 0.3, 0.04, 0.35, "green"),
-        ]
-    if kind == 37:  # charging point: pillars, one for every two connectors
-        pillars = int(min(4, max(1, np.ceil(float((size if np.isfinite(size) and size > 0 else 0) or 2) / 2.0))))
-        out = []
-        for k in range(pillars):
-            dx = (k - (pillars - 1) / 2.0) * 1.4
-            out += [
-                box(dx, 0.0, 0.65, 0.4, 0.25, 1.3, "white"),
-                box(dx, 0.0, 1.33, 0.42, 0.27, 0.06, "green"),
-                box(dx, 0.13, 1.0, 0.24, 0.02, 0.2, "black"),
-            ]
-        return out
-    if kind == 38:  # bus stop: a pole with its sign, the timetable below
-        return [
-            post(0.0, 0.0, 0.0, 2.9, 0.05, "grey"),
-            box(0.25, 0.0, 2.55, 0.5, 0.04, 0.55, "white"),
-            box(0.25, 0.0, 2.88, 0.5, 0.045, 0.1, "blue"),
-            box(0.0, 0.06, 1.4, 0.35, 0.06, 0.5, "white"),
         ]
     # Anything unmapped would be a guess. Drawing nothing is the honest answer.
     return []
 
 
 def build_furniture(scene: dict, work_dir: Path, material):
-    """Street furniture as small groups of boxes, one shape per BGT type.
+    """Street furniture: the kit's models, and boxes for the kinds without one.
 
     Every piece shares one material and one atlas, so a couple of thousand
-    objects cost one draw call rather than a couple of thousand.
+    objects cost one draw call rather than a couple of thousand. The models
+    keep their own normals, so a pole is round and a box is still a box.
     """
     furniture_file = scene.get("furniture", {}).get("file")
     if not furniture_file or not (work_dir / furniture_file).is_file():
@@ -516,10 +435,13 @@ def build_furniture(scene: dict, work_dir: Path, material):
 
     # One object per group, so a designer can hide the summer terraces or
     # the lanterns on the facades in one click; one material for all of them.
-    furniture_groups = {24: "Terraces", 25: "Terraces", 26: "FacadeDetail"}
+    furniture_groups = {24: "Terraces", 25: "Terraces", 39: "Terraces", 26: "FacadeDetail"}
     groups: dict[str, dict] = {}
     rng = np.random.default_rng(808)
     drawn = 0
+    models_file = cfg.get("models")
+    models = load_models(work_dir / models_file) if models_file else {}
+    unmodelled: dict[int, int] = {}
 
     for index in range(len(xy)):
         x = float(xy[index, 0]) - origin_x
@@ -532,21 +454,32 @@ def build_furniture(scene: dict, work_dir: Path, material):
         if np.isfinite(spins[index]):
             spin = float(spins[index])
 
-        pieces = _furniture_pieces(
-            kind, x, y, base, spin, uv, cfg,
-            height=float(heights[index]), size=float(sizes[index]), lift=float(lifts[index]),
-        )
-        if pieces:
+        if kind in MODELLED:
+            if all(name in models for name in MODELLED[kind]):
+                parts = _model_parts(
+                    kind, x, y, base, spin, uv, cfg, models,
+                    height=float(heights[index]), size=float(sizes[index]),
+                )
+            else:
+                parts = []
+                unmodelled[kind] = unmodelled.get(kind, 0) + 1
+        else:
+            parts = [box_part(*piece, patch) for piece, patch in _furniture_pieces(
+                kind, x, y, base, spin, uv, cfg,
+                height=float(heights[index]), size=float(sizes[index]), lift=float(lifts[index]),
+            )]
+        if parts:
             drawn += 1
         group = groups.setdefault(
             furniture_groups.get(kind, "StreetFurniture"),
-            {"vertices": [], "faces": [], "uvs": [], "offset": 0},
+            {"vertices": [], "faces": [], "uvs": [], "normals": [], "offset": 0},
         )
-        for (piece_verts, piece_faces), uv_patch in pieces:
-            group["vertices"].append(piece_verts)
-            group["faces"].append(piece_faces + group["offset"])
-            group["uvs"].append(np.tile(uv_patch, (len(piece_faces) * 3, 1)))
-            group["offset"] += len(piece_verts)
+        for part in parts:
+            group["vertices"].append(part.vertices)
+            group["faces"].append(part.faces + group["offset"])
+            group["uvs"].append(np.repeat(part.face_uv, 3, axis=0))
+            group["normals"].append(part.normals[part.faces].reshape(-1, 3))
+            group["offset"] += len(part.vertices)
 
     made = []
     for name, group in groups.items():
@@ -563,9 +496,13 @@ def build_furniture(scene: dict, work_dir: Path, material):
             np.vstack(group["uvs"]),
             np.zeros(n_triangles),
             [material],
-            shade_smooth=False,
+            shade_smooth=True,
+            normals=np.vstack(group["normals"]),
         ))
         log(f"street furniture: {name}, {n_triangles} triangles")
+    if unmodelled:
+        log(f"street furniture: no model for {sum(unmodelled.values())} objects of kinds "
+            f"{sorted(unmodelled)} (is {models_file or 'kit_models.npz'} missing?); not drawn")
     if not made:
         log("street furniture: nothing of a drawable type")
         return None

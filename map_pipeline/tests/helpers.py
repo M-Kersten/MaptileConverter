@@ -138,9 +138,20 @@ def _stubbed_process(record):
         "make_textured_material": lambda *a, **k: "M",
         "table_material": lambda *a, **k: "M",
     }
+    import sys
+
+    def stdlib(node) -> bool:
+        """An import of the standard library's, which any Python has: json,
+        dataclasses. Not bpy, and not the stage's own modules, flattened here."""
+        names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+        return all(n.split(".")[0] in sys.stdlib_module_names for n in names)
+
     # Pull in every helper and table the builders lean on, module by module.
     for node in ast.parse(_scene_source()).body:
-        if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and not stdlib(node):
+            continue
+        if not isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign,
+                                 ast.Import, ast.ImportFrom)):
             continue
         # Stubbed above, and the real ones need bpy.
         if getattr(node, "name", None) in ("build_mesh_object", "table_material"):

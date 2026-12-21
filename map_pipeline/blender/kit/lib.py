@@ -160,13 +160,10 @@ class Kit:
         rings = [[(cx + sx * r * a, cy + sy * r * b, z) for a, b in sec] for z, r in profile]
         return self.loft(rings, mats, smooth, cap0=cap_bottom, cap1=cap_top, cap_mat=cap_mat)
 
-    def sweep(self, path, sec, mats, up=(0, 0, 1), smooth=40.0, caps=True, closed=False):
-        """A section swept along a path. `up` steadies the section's turn."""
-        up = Vector(up)
-        sec = list(reversed(sec))          # clockwise in (side, up) = outward faces
-        pts = [Vector(p) for p in path]
+    @staticmethod
+    def _frames(pts, up, closed=False):
+        """Each path point with its (side, up) pair, the section's plane."""
         n = len(pts)
-        rings = []
         for i, p in enumerate(pts):
             if closed:
                 t = pts[(i + 1) % n] - pts[i - 1]
@@ -176,10 +173,35 @@ class Kit:
                 t = pts[-1] - pts[-2]
             else:
                 t = (pts[i + 1] - p).normalized() + (p - pts[i - 1]).normalized()
-            side, u = _basis(t, up)
-            rings.append([p + side * a + u * b for a, b in sec])
+            yield (p, *_basis(t, up))
+
+    def sweep(self, path, sec, mats, up=(0, 0, 1), smooth=40.0, caps=True, closed=False):
+        """A section swept along a path. `up` steadies the section's turn."""
+        sec = list(reversed(sec))          # clockwise in (side, up) = outward faces
+        pts = [Vector(p) for p in path]
+        rings = [[p + side * a + u * b for a, b in sec]
+                 for p, side, u in self._frames(pts, Vector(up), closed)]
         open_ends = caps and not closed
         return self.loft(rings, mats, smooth, cap0=open_ends, cap1=open_ends, closed=closed)
+
+    def taper(self, path, radii, sides, mats, up=(0, 0, 1), smooth=70.0, cap0=False,
+              cap1=False, squash=1.0, turn=None):
+        """A round section along a path, its radius at each point: limbs,
+        hands, shoes. `squash` flattens it along the section's `up`."""
+        sec = list(reversed(round_sec(1.0, sides, turn)))
+        pts = [Vector(p) for p in path]
+        rings = [[p + side * (a * r) + u * (b * r * squash) for a, b in sec]
+                 for (p, side, u), r in zip(self._frames(pts, Vector(up)), radii)]
+        return self.loft(rings, mats, smooth, cap0=cap0, cap1=cap1)
+
+    def panel(self, pts, mat, out):
+        """One flat face, turned to face `out`: a plaque, a louvre, a window."""
+        vs = [self.bm.verts.new(Vector(p)) for p in pts]
+        f = self._face(vs, mat, 0.0)
+        f.normal_update()
+        if f.normal.dot(Vector(out)) < 0:
+            f.normal_flip()
+        return self._done([f])
 
     def tube(self, p0, p1, r, sides, mat, caps=True, smooth=70.0, up=(0, 0, 1)):
         return self.sweep([p0, p1], round_sec(r, sides), mat, up=up, smooth=smooth, caps=caps)

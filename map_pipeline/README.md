@@ -1644,7 +1644,7 @@ more sources fill in behind the BGT:
 |---|---|---|
 | NDW charging point register (CC0) | public charging points, one pillar per two connectors | 39 locations |
 | OpenStreetMap (ODbL) | bicycle racks with their capacity, litter bins, post boxes, artworks, bus stops, cameras, information boards, fountains | 166 bins, 37 racks with 500 bicycles, 20 cameras, 10 bus stops |
-| OpenStreetMap cafes and restaurants with `outdoor_seating` | a terrace in front of the facade: tables, chairs, a parasol each | 22 terraces round the Neude alone |
+| OpenStreetMap cafes and restaurants with `outdoor_seating` | a terrace in front of the facade: tables, chairs, a parasol and a planter at each end | 22 terraces round the Neude alone |
 
 An OpenStreetMap object is kept only where the BGT has nothing of the same kind
 within a few metres (`furniture.OSM_WANTED` gives the radius per kind), and only
@@ -1837,7 +1837,10 @@ which is how the old centres are lit: 33 of the 52 it found beyond the BGT's
 turned to its long side, parasols over every other table. A café, bar or
 restaurant tagged `outdoor_seating=yes` with no outline gets a row of three
 along its own facade, where the BGT says there is paving in front that is not
-asphalt, water or a yard.
+asphalt, water or a yard. The row ends in a planter at each end, square to
+the facade, like the side screens of a real terrace. A planter is left out
+where it would stand off the paving or too close to the next café's table or
+planter.
 
 **Steps** (`src/stairs.py`) are cut into treads: the BGT's flights of public
 steps (*voetpad op trap*), OpenStreetMap's `highway=steps` where the BGT has
@@ -3416,6 +3419,39 @@ loses the rest, so the Unity importer reads this file and applies it (see
 [Importing into Unity](#importing-into-unity)). Materials made without a
 description of their own are read off their node trees, the kerb's too, which
 the curb generator puts on in geometry nodes.
+
+### The kit's models
+
+The street furniture, the terraces, the statues, the containers and the
+cranes are modelled pieces, not boxes. They are `.glb` files in
+`assets/kit/`, made in Blender by the builders in `blender/kit/`. To remake
+them, open `assets/kit/kit.blend` and run `from kit.build import build;
+build()` with `blender/` on Blender's Python path. Each piece has a triangle budget in
+its node's extras (`kit_budget`), and `tests/test_kit_assets.py` keeps it to
+that budget.
+
+`src/kit_models.py` reads them with numpy, without a glTF library. It turns
+glTF's Y up back to Z up, and writes every piece to
+`work/<area>/kit_models.npz` for the Blender stage. A piece is modelled
+once, at one size, and the extras say how to fit it to its spot:
+
+| Extra | What it does |
+| --- | --- |
+| `kit_stretch_z` | a lamp post or a sign pole gets longer between these two heights; its head keeps its shape |
+| `kit_stretch_x`, `kit_length_m`, `kit_section` | a crane member gets longer along X, and a `unit` section is scaled to the member's width and depth |
+| `kit_top_m` | where a statue's plinth ends, and the figure stands |
+| `kit_stands` | where a bicycle's front wheel goes in a rack |
+| `kit_bay_m` | the spacing of the posts on a catwalk, and of the bays in a jib |
+
+A face's material names its atlas patch (`metal`, `wood`, `red` ...) or a
+`swap_` slot that the placement fills: a bicycle's frame, a parasol's
+canvas, a crane's paint. The models keep their own normals, so a rounded
+bin looks round at 300 triangles.
+
+Most kinds are drawn with a model (`MODELLED` in
+`blender/scene/furniture.py`). A kind that has no model yet is still drawn
+as boxes. If a model file is missing, the Blender stage logs the kinds it
+could not draw.
 
 ## Collision shapes
 

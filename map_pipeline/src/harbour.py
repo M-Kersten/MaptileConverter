@@ -125,6 +125,9 @@ class HarbourSet:
     # Per triangle, which of `harbour_kit.PAINT_MATERIALS` it is painted, or -1 for
     # the material of its kind.
     tri_paint: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int8))
+    # Per triangle, its corners' normals where it is the kit's model (a crane,
+    # a container); NaN where it is plain geometry and Blender works them out.
+    tri_normals: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     counts: dict = field(default_factory=dict)
     # Per deck: its top, and the water level under it, for the checks.
     deck_top: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -152,6 +155,7 @@ class HarbourSet:
             tris=self.tris.astype(np.float64),
             tri_kind=self.tri_kind.astype(np.int8),
             tri_paint=self.tri_paint.astype(np.int8),
+            tri_normals=self.tri_normals.astype(np.float32),
             paint_names=np.array(kit.PAINT_MATERIALS, dtype=str),
             kind_names=np.array([KIND_NAMES[k] for k in sorted(KIND_NAMES)], dtype=str),
         )
@@ -395,9 +399,13 @@ def build_harbour(
         )
 
     if chunks:
-        result.tris = np.concatenate([t for t, _, _ in chunks])
-        result.tri_kind = np.concatenate([np.full(len(t), k, dtype=np.int8) for t, k, _ in chunks])
-        result.tri_paint = np.concatenate([np.full(len(t), p, dtype=np.int8) for t, _, p in chunks])
+        # A chunk is (triangles, kind, paint), and the kit's carry their normals.
+        result.tris = np.concatenate([c[0] for c in chunks])
+        result.tri_kind = np.concatenate([np.full(len(c[0]), c[1], dtype=np.int8) for c in chunks])
+        result.tri_paint = np.concatenate([np.full(len(c[0]), c[2], dtype=np.int8) for c in chunks])
+        result.tri_normals = np.concatenate([
+            c[3] if len(c) > 3 else np.full(np.shape(c[0]), np.nan) for c in chunks
+        ])
     LOG.info(
         "harbour: %s",
         ", ".join(f"{k} {v}" for k, v in result.counts.items()) or "nothing",
@@ -512,9 +520,9 @@ def _terminal(result, chunks, bgt, wet, surface_at, dsm, *, cranes, containers, 
                     crane.centre, track.along, track.gauge, ground, top,
                     np.r_[crane.tip, ground + crane.tip_m],
                 )
-            for tris, paint in parts:
-                chunks.append((tris, CRANE, kit.PAINT_MATERIALS.index(paint)))
-            plan = np.concatenate([tris.reshape(-1, 3)[:, :2] for tris, _ in parts])
+            for tris, paint, normals in parts:
+                chunks.append((tris, CRANE, kit.PAINT_MATERIALS.index(paint), normals))
+            plan = np.concatenate([tris.reshape(-1, 3)[:, :2] for tris, _, _ in parts])
             result.crane_footprints.append(
                 shapely.MultiPoint(plan).convex_hull.buffer(CRANE_CLEAR_M)
             )
@@ -569,9 +577,9 @@ def _terminal(result, chunks, bgt, wet, surface_at, dsm, *, cranes, containers, 
             ]))
             for tier in range(stack.tiers):
                 bottom = ground + tier * kit.CONTAINER_HEIGHT_M
-                tris = kit.container(stack.centre, stack.along, stack.length, bottom)
                 # No floor under any of them, and a roof only on the top one.
-                tris = np.concatenate([tris[:2], tris[4:]]) if tier == stack.tiers - 1 else tris[4:]
+                tris = kit.container(stack.centre, stack.along, stack.length, bottom,
+                                     roof=tier == stack.tiers - 1)
                 choice = kit.pick(
                     stack.centre[0] + 0.3 * tier, stack.centre[1], len(colours),
                     kit.CONTAINER_WEIGHTS,
@@ -579,7 +587,8 @@ def _terminal(result, chunks, bgt, wet, surface_at, dsm, *, cranes, containers, 
                 by_paint.setdefault(colours[choice], []).append(tris)
                 built += 1
         for paint, parts in by_paint.items():
-            chunks.append((np.concatenate(parts), CONTAINER, paint))
+            chunks.append((np.concatenate([t for t, _ in parts]), CONTAINER, paint,
+                           np.concatenate([n for _, n in parts])))
         if built:
             result.counts["container"] = built
             result.counts["container_stack"] = len(tiers)

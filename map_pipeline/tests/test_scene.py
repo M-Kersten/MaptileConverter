@@ -164,6 +164,7 @@ def _blender_mesh_calls():
             "material_indices": len(mats),
             "materials": len(materials),
             "max_index": int(np.max(loops)) if len(loops) else -1,
+            "normals": None if kw.get("normals") is None else len(kw["normals"]),
         })
 
     namespace = _stubbed_process(record)
@@ -192,8 +193,17 @@ def _run_blender_builders(namespace, calls, rng, folder):
     np.savez(folder / "trees.npz", xy=xy, ground_z_nap=np.zeros(n),
              height_m=rng.uniform(3, 20, n), crown_radius_m=rng.uniform(1, 4, n),
              trunk_height_m=rng.uniform(1, 3, n), detected=np.arange(n) >= 5)
-    np.savez(folder / "furniture.npz", xy=xy, ground_z_nap=np.zeros(n),
-             kind=np.arange(n) % 14)
+    # Every kind once, the kit's models packed beside it the way the scene
+    # step does (src/kit_models.py): a bike rack's bikes and a bust in sizes.
+    from src.kit_models import write_kit_models
+
+    kinds = np.arange(40)
+    furniture_rng = np.random.default_rng(12)
+    np.savez(folder / "furniture.npz", xy=furniture_rng.uniform(0, 200, (40, 2)),
+             ground_z_nap=np.zeros(40), kind=kinds,
+             spin=np.where(kinds % 3 == 0, np.nan, 0.5), height_m=np.where(kinds % 2 == 0, 4.0, np.nan),
+             size=np.where(kinds == 14, 5.0, np.where(kinds == 23, 1.0, np.nan)))
+    write_kit_models(folder)
     verts = triangles.reshape(-1, 3)
     np.savez(folder / "barriers.npz", vertices=verts,
              triangles=np.arange(len(verts)).reshape(-1, 3).astype(np.int32),
@@ -239,7 +249,7 @@ def _run_blender_builders(namespace, calls, rng, folder):
         "aerial": {"bbox_local": [-200.0, -200.0, 200.0, 200.0]},
         "trees": {"file": "trees.npz", "texture": "t.png"},
         "furniture": {"file": "furniture.npz", "texture": "f.png",
-                      "atlas_uv": {}},
+                      "atlas_uv": {}, "models": "kit_models.npz"},
         "signs": {"file": "signs.npz", "texture": "s.png"},
         "barriers": {"file": "barriers.npz", "texture": "f.png"},
         "structures": {"file": "structures.npz", "kind_names": {"0": "bridge"}},
@@ -323,6 +333,12 @@ class TestBlenderMeshContract(unittest.TestCase):
                         f"{label}: {call['totals']} loop totals for "
                         f"{call['polygons']} polygons",
                     )
+                    if call["normals"] is not None:
+                        self.assertEqual(
+                            call["normals"], call["loops"],
+                            f"{label}: {call['normals']} normals for {call['loops']} "
+                            f"loops. Custom normals are per loop, like UVs.",
+                        )
         self.assertGreater(checked, 8, f"only {checked} meshes were exercised")
 
     def test_the_welded_builders_really_are_welded(self):

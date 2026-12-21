@@ -56,6 +56,11 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str, quay_brick=None) -> 
         else np.full(len(kinds), -1, dtype=np.int64)
     )
     paint_names = [str(n) for n in data["paint_names"]] if "paint_names" in data.files else []
+    # The kit's models (cranes, containers) bring their normals; NaN elsewhere.
+    normals = (
+        data["tri_normals"].astype(np.float64) if "tri_normals" in data.files
+        else np.full(tris.shape, np.nan)
+    )
     origin_x, origin_y = scene["origin_rd"]
     z_offset = float(scene["ground_z_offset_nap"])
     tris = tris - [origin_x, origin_y, z_offset]
@@ -79,6 +84,10 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str, quay_brick=None) -> 
         if kind == "quay" and quay_brick is not None:
             # Where the streets have cellar walls the quays are their brick.
             materials[0], uvs = quay_brick, _face_uv(sel, set_tile(scene, "M_werf_brick"))
+        # A kind that is all the kit's models keeps the models' own normals,
+        # and needs no weld: they come closed and facing out.
+        modelled = normals[kinds == k].reshape(-1, 3)
+        modelled = modelled if np.isfinite(modelled).all() else None
         obj = build_mesh_object(
             f"{prefix}_{word}",
             corners,
@@ -88,15 +97,17 @@ def build_harbour(scene: dict, work_dir: Path, prefix: str, quay_brick=None) -> 
             uvs,
             slot_of,
             materials,
-            shade_smooth=False,
+            shade_smooth=modelled is not None,
+            normals=modelled,
         )
-        # One vertex per corner, and the faces turned outwards.
-        bm = bmesh.new()
-        bm.from_mesh(obj.data)
-        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-        bm.to_mesh(obj.data)
-        bm.free()
+        if modelled is None:
+            # One vertex per corner, and the faces turned outwards.
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(obj.data)
+            bm.free()
         obj["maptile_role"] = f"harbour_{kind}"
         made.append(obj.name)
         log(f"harbour: {obj.name}, {n} triangles")

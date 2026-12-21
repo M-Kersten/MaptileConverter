@@ -12,8 +12,6 @@ Kraan_Huis, Kraan_Kabel, Kraan_Geel, glass.
 """
 import math
 
-from mathutils import Vector
-
 from kit.lib import Kit, round_sec
 
 COLL = "crane_kit"
@@ -28,16 +26,6 @@ def sec8(hy, hz, c):
 
 def xring(x, sec, dz=0.0):
     return [(x, a, b + dz) for a, b in sec]
-
-
-def panel(k, pts, mat, out):
-    """One flat face, turned to face `out`."""
-    vs = [k.bm.verts.new(Vector(p)) for p in pts]
-    f = k._face(vs, mat, 0.0)
-    f.normal_update()
-    if f.normal.dot(Vector(out)) < 0:
-        f.normal_flip()
-    return k._done([f])
 
 
 def member_extra(length, s0=0.0, s1=None, section="unit"):
@@ -179,10 +167,10 @@ def build_crane_house():
     for s in (-1, 1):
         y = s * (Wy / 2 + 0.02)
         for x in (-3.5, 0.0, 3.5):
-            panel(k, [(x - 0.9, y, 2.6), (x + 0.9, y, 2.6), (x + 0.9, y, 3.8), (x - 0.9, y, 3.8)],
+            k.panel([(x - 0.9, y, 2.6), (x + 0.9, y, 2.6), (x + 0.9, y, 3.8), (x - 0.9, y, 3.8)],
                   CABLE, (0, s, 0))
     x = -Lx / 2 - 0.02
-    panel(k, [(x, -0.5, 0.2), (x, 0.5, 0.2), (x, 0.5, 2.3), (x, -0.5, 2.3)], CABLE, (-1, 0, 0))
+    k.panel([(x, -0.5, 0.2), (x, 0.5, 0.2), (x, 0.5, 2.3), (x, -0.5, 2.3)], CABLE, (-1, 0, 0))
     return k.finish(50, collection=COLL)
 
 
@@ -194,7 +182,7 @@ def build_crane_cab():
     k.recolor(faces, "glass", lambda f: f.normal.x > 0.3)
     for s in (-1, 1):
         y = s * 1.27
-        panel(k, [(-0.2, y, 1.0), (1.3, y, 1.0), (1.3, y, 2.2), (-0.2, y, 2.2)], "glass", (0, s, 0))
+        k.panel([(-0.2, y, 1.0), (1.3, y, 1.0), (1.3, y, 2.2), (-0.2, y, 2.2)], "glass", (0, s, 0))
     return k.finish(24, collection=COLL)
 
 

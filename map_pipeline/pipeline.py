@@ -57,6 +57,7 @@ from src.sources import (  # noqa: E402
 )
 from src.atlases import generate_furniture_texture, generate_tree_texture  # noqa: E402
 from src.kit_materials import build_kit_materials  # noqa: E402
+from src.kit_models import write_kit_models  # noqa: E402
 from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
 from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402
 from src.sign_poles import site_of, stand_free  # noqa: E402
@@ -906,6 +907,9 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 size_px=int(config.export.get("pbr_texture_px", 1024)),
                 photo=bool(config.export.get("pbr_photo_textures", True)),
             )
+        # The kit's modelled pieces (assets/kit), for the furniture's kinds
+        # that have one (src/kit_models.py).
+        models = write_kit_models(work_dir) if run.objects.furniture_texture is not None else None
         write_scene_description(
             name=config.name,
             geo=config.geo,
@@ -918,6 +922,7 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
             sign_texture=sign_texture,
             traffic_texture=traffic_texture,
             furniture_cfg=config.furniture,
+            furniture_models=models.name if models is not None else None,
             kit=kit,
             buildings=buildings.scene(run),
             ground=ground.scene(run),

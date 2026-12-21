@@ -78,7 +78,7 @@ KIND_MOORING_BOLLARD = 35
 KIND_HECTOMETRE = 36
 KIND_CHARGER = 37
 KIND_BUS_STOP = 38
-KIND_TERRACE = 39
+KIND_TERRACE_PLANTER = 39  # at either end of a café's row of tables (src/terraces.py)
 
 KIND_NAMES = {
     KIND_LAMP: "lamppost",
@@ -112,6 +112,7 @@ KIND_NAMES = {
     KIND_BIKE_RACK: "bicycle rack",
     KIND_POST_BOX: "post box",
     KIND_BUS_STOP: "bus stop",
+    KIND_TERRACE_PLANTER: "terrace planter",
 }
 
 # Kinds that hang off something rather than standing on the ground.
@@ -209,12 +210,6 @@ OSM_WANTED: tuple[tuple[str, str, int, float], ...] = (
     ("highway", "bus_stop", KIND_BUS_STOP, 10.0),
     ("barrier", "bollard", KIND_BOLLARD, 1.5),
 )
-
-# A cafe that OpenStreetMap says has seats outside gets a terrace in front of
-# its facade: this many metres out, a table per this many metres of front.
-TERRACE_OUT_M = 2.4
-TERRACE_TABLE_M = 2.2
-HORECA_AMENITIES = frozenset({"restaurant", "cafe", "bar", "pub", "fast_food", "ice_cream"})
 
 # Artwork painted on or set into a wall; there is nothing to stand in the street.
 FLAT_ARTWORK = frozenset({"mural", "graffiti", "relief", "mosaic", "painting"})
@@ -332,58 +327,6 @@ class Footprints:
             return False
         point = shapely.Point(float(xy[0]), float(xy[1]))
         return bool(len(self.tree.query(point, predicate="within")))
-
-    def facade(self, xy, reach: float) -> tuple[np.ndarray, np.ndarray] | None:
-        """The nearest point on a facade within `reach`, and the direction out
-        of the building there."""
-        found = self.wall(xy, reach)
-        if found is None:
-            return None
-        distance, outward = found
-        xy = np.asarray(xy, dtype=np.float64)
-        inside = self.inside(xy)
-        point = xy + outward * distance if inside else xy - outward * distance
-        return point, outward
-
-    def street_facade(self, xy, reach: float, clear: float = 1.5):
-        """The nearest point on a facade within `reach` whose outside is not
-        another building, and the direction out there.
-
-        The nearest wall to a point inside a terraced house is as often the
-        party wall as the front; this walks the outline for the nearest
-        stretch that faces the street.
-        """
-        import shapely
-
-        found = self.facade(xy, reach)
-        if found is None:
-            return None
-        point, outward = found
-        if not self.inside(point + outward * clear):
-            return point, outward
-        here = shapely.Point(float(xy[0]), float(xy[1]))
-        best = None
-        for index in self.tree.query(here.buffer(reach)):
-            shape = self.shapes[int(index)]
-            for polygon in shapely.get_parts(shape):
-                if polygon.geom_type != "Polygon":
-                    continue
-                polygon = shapely.orient_polygons(polygon) if hasattr(shapely, "orient_polygons") else polygon
-                ring = shapely.get_coordinates(shapely.segmentize(polygon.exterior, 0.5))[:, :2]
-                for a, b in zip(ring[:-1], ring[1:]):
-                    edge = b - a
-                    length = float(np.linalg.norm(edge))
-                    if length < 1e-6:
-                        continue
-                    middle = (a + b) / 2.0
-                    distance = float(np.linalg.norm(middle - np.asarray(xy, dtype=np.float64)))
-                    if distance > reach or (best is not None and distance >= best[0]):
-                        continue
-                    # Counter-clockwise: the outside is on the right.
-                    out = np.array([edge[1], -edge[0]]) / length
-                    if not self.inside(middle + out * clear):
-                        best = (distance, middle, out)
-        return None if best is None else (best[1], best[2])
 
     def wall(self, xy, reach: float) -> tuple[float, np.ndarray] | None:
         """Distance to the nearest facade within `reach`, and the direction
@@ -641,34 +584,6 @@ def _osm_items(osm, bbox: BBox) -> list[_Item]:
     return items
 
 
-def terraces(osm, footprints: "Footprints", bbox: BBox) -> list[_Item]:
-    """A terrace in front of every cafe OpenStreetMap seats outside."""
-    out: list[_Item] = []
-    if not footprints:
-        return out
-    for node in getattr(osm, "nodes", None) or []:
-        tags = node.tags
-        if tags.get("amenity") not in HORECA_AMENITIES:
-            continue
-        if tags.get("outdoor_seating") not in ("yes", "sidewalk", "street", "terrace", "pedestrian_zone"):
-            continue
-        x, y = node.xy
-        if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
-            continue
-        facade = footprints.street_facade((x, y), 10.0)
-        if facade is None:
-            continue
-        point, outward = facade
-        spot = point + outward * TERRACE_OUT_M
-        if footprints.inside(spot) or footprints.inside(point + outward * (TERRACE_OUT_M + 1.0)):
-            continue
-        along = np.array([-outward[1], outward[0]])
-        # Local +Y towards the street, the way the tables are set.
-        spin = float(np.arctan2(along[1], along[0]))
-        out.append(_Item(float(spot[0]), float(spot[1]), KIND_TERRACE, "osm", spin, 2.0))
-    return out
-
-
 def _near(items: list[_Item], kind: int, xy, radius: float) -> bool:
     for item in items:
         if item.kind == kind and (item.x - xy[0]) ** 2 + (item.y - xy[1]) ** 2 <= radius * radius:
@@ -757,8 +672,6 @@ def build_furniture(
     extra: list[_Item] = list(chargers or [])
     if osm is not None and bool(furniture_cfg.get("osm", True)):
         found = _osm_items(osm, bbox)
-        if bool(furniture_cfg.get("terraces", True)):
-            found.extend(terraces(osm, footprints, bbox))
         # Anything OpenStreetMap places inside a building is indoors: a bench
         # in a station hall, a bicycle rack in a garage. A camera against a
         # facade is on the facade, and drawn on a pole it would stand in
@@ -857,7 +770,7 @@ __all__ = [
     "KIND_PLAYGROUND",
     "KIND_SHELTER",
     "KIND_SIGN",
-    "KIND_TERRACE",
+    "KIND_TERRACE_PLANTER",
     "KIND_WALL_LAMP",
     "KIND_WASTE",
     "MOUNTED_KINDS",
@@ -872,6 +785,5 @@ __all__ = [
     "merge_sources",
     "osm_kind",
     "parse_chargers",
-    "terraces",
     "save_furniture",
 ]

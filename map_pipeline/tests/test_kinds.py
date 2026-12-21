@@ -4,7 +4,6 @@ import unittest
 
 import numpy as np
 
-from src.geo import BBox
 from tests.helpers import _building
 
 
@@ -398,24 +397,3 @@ class TestBuildingKinds(unittest.TestCase):
         gutter = parts.tris[parts.kind == PART_KINDS.index("gutter")]
         self.assertEqual(len(gutter), 20)
         self.assertTrue((np.abs(gutter[:, :, 2] - eave) < 0.2).all())
-
-    def test_a_cafe_with_seats_outside_gets_a_terrace(self):
-        import shapely
-
-        from src.furniture import KIND_TERRACE, Footprints, terraces
-        from src.osm_ways import OsmData, OsmNode
-
-        footprints = Footprints(polygons=[shapely.box(0, 0, 10, 10)])
-        osm = OsmData(nodes=[
-            OsmNode(1, (5.0, 1.0), {"amenity": "cafe", "outdoor_seating": "yes"}),
-            OsmNode(2, (5.0, 9.0), {"amenity": "restaurant"}),  # seats inside only
-            OsmNode(3, (5.0, 5.0), {"amenity": "bench", "outdoor_seating": "yes"}),
-        ])
-        found = terraces(osm, footprints, BBox(-20, -20, 30, 30))
-        self.assertEqual(len(found), 1)
-        item = found[0]
-        self.assertEqual(item.kind, KIND_TERRACE)
-        self.assertAlmostEqual(item.x, 5.0, places=6)
-        self.assertAlmostEqual(item.y, -2.4, places=6)
-        # The tables run along the front.
-        np.testing.assert_allclose([np.cos(item.spin), np.sin(item.spin)], [1.0, 0.0], atol=1e-9)
