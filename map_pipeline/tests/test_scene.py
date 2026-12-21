@@ -12,6 +12,9 @@ import numpy as np
 
 from tests.helpers import REPO_ROOT, SCENE, _building_over, _scene_source, _stubbed_process
 
+# The kit models' builders (assets/kit/*.glb), held to the same rules.
+KIT = REPO_ROOT / "blender" / "kit"
+
 
 class TestBlenderStageIsolation(unittest.TestCase):
     """The Blender scripts may only use what Blender itself bundles.
@@ -51,15 +54,19 @@ class TestBlenderStageIsolation(unittest.TestCase):
                     modules.add(f"<relative:{node.module}>")
         return modules
 
+    def _scripts(self):
+        return (sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py"))
+                + sorted(KIT.glob("*.py")))
+
     def test_blender_scripts_import_nothing_extra(self):
-        scripts = sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py"))
+        scripts = self._scripts()
         self.assertTrue(scripts, "no Blender scripts found")
         # A script may import another one beside it -- the scene package
         # writes the 3D view with web_export.py, and its modules import each
-        # other as `scene.<module>` -- and the material table, because those
-        # are held to this same rule here.
+        # other as `scene.<module>`, the kit's as `kit.<module>` -- and the
+        # material table, because those are held to this same rule here.
         allowed = (
-            self.BUNDLED | set(sys.stdlib_module_names) | {"scene"}
+            self.BUNDLED | set(sys.stdlib_module_names) | {"scene", "kit"}
             | {s.stem for s in scripts if s.parent.name == "blender"}
         )
         scripts.append(REPO_ROOT / "src" / "materials.py")
@@ -79,7 +86,7 @@ class TestBlenderStageIsolation(unittest.TestCase):
 
     def test_blender_scripts_import_only_the_material_table_of_the_pipeline(self):
         """They read intermediate files, and from src/ the table alone."""
-        for script in sorted((REPO_ROOT / "blender").glob("*.py")) + sorted(SCENE.glob("*.py")):
+        for script in self._scripts():
             modules = self._imported_modules(script)
             pipeline = {m for m in modules if m.split(".")[0] == "src"}
             self.assertLessEqual(pipeline, {self.TABLE}, f"{script.name} imports {pipeline}")
