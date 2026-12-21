@@ -126,6 +126,37 @@ class TestWallHeights(unittest.TestCase):
             survey = WallSurvey(Terrain(ground), surface_at=path, survey_at=path, laid_at=laid_at)
             self.assertEqual(survey.stand(line, self._style(line=True)).style.name, name)
 
+    def test_a_wall_the_ground_drops_at_covers_the_drop(self):
+        """The wall that holds the yard of Utrecht Centraal 3.6 m over the
+        path beside it: the ground drops across a strip wider than the wall,
+        and the wall stood on the middle of it, a metre of bare earth under
+        its foot. Not on a wharf: that wall stands on the wharf's own."""
+        from src.barriers import _sweep_line
+        from src.walls import HELD_WIDTH_M, WallSurvey
+
+        def ground(x, y):  # the drop, across the strip cut for the wall
+            return 1.0 + 3.0 * np.clip((np.asarray(y) + 0.31) / 0.62, 0.0, 1.0)
+
+        seen = raster(lambda x, y: np.where(y > 0.0, 4.0, 1.0))
+        points = np.array([[0.0, 0.0], [10.0, 0.0]])
+        line = shapely.LineString(points)
+        held = line.buffer(0.15, cap_style="flat")
+        style, top, base = WallSurvey(
+            Terrain(ground), surface_at=seen, survey_at=seen, held=held,
+        ).stand(line, self._style(line=True))
+        self.assertEqual(style.name, "holding_wall")
+        self.assertAlmostEqual(style.thickness_m, HELD_WIDTH_M)
+        vertices, _, _ = _sweep_line(points, top, style, base=base)
+        # Its foot in the path, no deeper than any wall's is in the ground.
+        self.assertLessEqual(float(vertices[:, 2].min()), 1.0)
+        self.assertGreater(float(vertices[:, 2].min()), 0.7)
+        self.assertGreaterEqual(float(vertices[:, 2].max()), 4.0)
+
+        wharf = WallSurvey(
+            Terrain(ground), surface_at=seen, survey_at=seen, held=held, wharves=[held.buffer(0.1)],
+        ).stand(line, self._style(line=True))
+        self.assertEqual(wharf.style.name, "step_wall")
+
     def test_a_wide_wall_the_ground_filter_kept_is_low(self):
         """Most of a wide wall in the bare-earth model: the survey's ground
         filter took its top for the ground, and something else -- a planter's

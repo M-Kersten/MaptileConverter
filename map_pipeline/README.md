@@ -1768,7 +1768,11 @@ so its height comes from a table by type in `barriers.LINE_STYLES` and
 `AREA_STYLES`. A wall on the ground is measured off the AHN (`src/walls.py`):
 the surface model over its footprint less the bare earth round it, and a row of
 `walls.WALL_CLASSES` for a tree bench, a pond rim, a ramp's retaining wall or a
-wall at a step. `barriers.heights` overrides any of them by name.
+wall at a step. A wall the ground drops at (`profiles.holding_walls`) is drawn
+as wide as that drop, its foot on the lower side: the drop is its face. The
+wall that holds the yard of Utrecht Centraal 3.6 m over the path beside it
+stood on the middle of the drop, with a metre of bare earth under its foot.
+`barriers.heights` overrides any of them by name.
 
 Three things about the geometry are worth knowing:
 

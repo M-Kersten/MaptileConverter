@@ -1541,7 +1541,7 @@ def build_barriers(
         terrain, surface_at=surface_at, survey_at=survey_at, deck_at=deck_at,
         footprints_under=footprints_under, trees=trees, heights=heights,
         water=getattr(surfaces, "water", None), areas=getattr(surfaces, "areas", None),
-        laid_at=laid_at,
+        laid_at=laid_at, held=held, wharves=getattr(surfaces, "walls", None),
     )
 
     # The BGT draws many a bridge's parapet twice, a wall and a fence on one

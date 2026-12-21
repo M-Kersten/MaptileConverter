@@ -31,6 +31,8 @@ Its shape says what some walls are, and each class is a row of
   on the bed the ground is cut to under the water;
 * a wall along a sunken road part -- a ramp down to a garage -- holds the
   street up: its top over the street, its foot on the ramp floor beside it;
+* a wall the ground drops at holds the higher side up: the drop is its
+  face, so its foot is on the lower side and it is as wide as the drop;
 * any other wall at a step in the ground stands over its higher side, its
   foot on the ground under it, and a post there stands on the higher side.
 
@@ -102,6 +104,17 @@ LOW_WALL_SHARE = 0.5
 LOW_WALL_M = 0.5
 
 
+# A wall is one of those the ground drops at where this share of it lies
+# within `HELD_REACH_M` of one, and none of the wharves' walls is that near:
+# the wall on a wharf's coping stands on the wharf's own wall (`werf`).
+HELD_SHARE = 0.5
+HELD_REACH_M = 0.25
+# The ground drops at a wall across the strip it cuts for it
+# (`werf.wall_band` of `profiles.holding_walls`): a line's 0.3 m and 0.16 m
+# either side.
+HELD_WIDTH_M = 0.62
+
+
 @dataclass(frozen=True)
 class WallClass:
     """How one kind of wall on the ground is drawn.
@@ -144,6 +157,12 @@ WALL_CLASSES: dict[str, WallClass] = {
     # the ground falls a metre or more, 37 in 100 had their top within 0.3 m
     # of it.
     "step_wall": WallClass(0.1, 3.5, 0.8, "", "higher side", "ground"),
+    # A wall the ground drops at (`WallSurvey.held`): the drop is its face.
+    # Its foot is on the lower side, and a line is as wide as the drop is in
+    # the ground (`HELD_WIDTH_M`). Stood as a step wall, the one that holds the
+    # yard of Utrecht Centraal 3.6 m over the path beside it had its foot
+    # halfway up the drop, on a metre of bare earth.
+    "holding_wall": WallClass(0.1, 3.5, 0.8, "", "higher side", "lower side"),
     # A post at a step -- on the coping of a wharf's wall, at a ramp's
     # edge: on the higher side, its foot under its top, no taller than a
     # railing's post. The survey's few cells over it read the crown or the
@@ -301,15 +320,20 @@ class WallSurvey:
     `footprints_under(polygon)` the buildings under a polygon
     (`barriers._footprint_lookup`), `trees` the run's trees, `water` its
     water bodies and `areas` the BGT's ground (`surfaces.SurfaceSet`), and
-    `heights` the config's `barriers.heights`. `records` holds a
-    `WallRecord` for each wall stood on the ground.
+    `heights` the config's `barriers.heights`. `held` (shapely) are the walls
+    the ground drops at (`profiles.holding_walls`) and `wharves` the wharves'
+    walls (`werf.retaining_walls`). `records` holds a `WallRecord` for each
+    wall stood on the ground.
     """
 
     def __init__(self, terrain, *, surface_at=None, survey_at=None, deck_at=None,
-                 footprints_under=None, trees=None, water=None, areas=None, heights=None, laid_at=None):
+                 footprints_under=None, trees=None, water=None, areas=None, heights=None, laid_at=None,
+                 held=None, wharves=None):
         from .layered import GRASS
 
         self.terrain = terrain
+        self.held = None if held is None or held.is_empty else held.buffer(HELD_REACH_M)
+        self.wharves = _union(list(wharves or ()))
         self.surface_at, self.survey_at, self.laid_at = surface_at, survey_at, laid_at
         self.deck_at, self.footprints_under = deck_at, footprints_under
         self.heights = heights or {}
@@ -389,6 +413,8 @@ class WallSurvey:
         sides = self._sides(shape, footprint, line)
         name, level = self._class_of(shape, footprint, line, sides)
         row = WALL_CLASSES[name]
+        if name == "holding_wall" and line:
+            style = replace(style, thickness_m=max(style.thickness_m, HELD_WIDTH_M))
         ground = {
             "ground": self.terrain.surface,
             "higher side": self.higher,
@@ -523,9 +549,19 @@ class WallSurvey:
             and shapely.dwithin(self.sunken, footprint, SUNKEN_REACH_M)
         ):
             return "retaining_wall", np.nan
+        if self._holds(footprint):
+            return "holding_wall", np.nan
         if fall >= STEP_M:
             return "step_wall", np.nan
         return "wall", np.nan
+
+    def _holds(self, footprint) -> bool:
+        """Whether a wall is one the ground drops at, and not on a wharf's."""
+        if self.held is None:
+            return False
+        if footprint.intersection(self.held).area < HELD_SHARE * footprint.area:
+            return False
+        return self.wharves is None or not shapely.dwithin(self.wharves, footprint, HELD_REACH_M)
 
     def _is_ring(self, shape, footprint, line: bool) -> bool:
         """A closed ring round a tree or a planting bed (`RING_AREA_M2`)."""
