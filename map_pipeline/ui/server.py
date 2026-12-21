@@ -1663,6 +1663,127 @@ def viewer_state(name: str, *, retry: bool = False, start: bool = True) -> dict:
     return {"state": "preparing", "elapsed": 0.0}
 
 
+# ---------------------------------------------------------------------------
+# Hotspots: the places to look at after every build (src/hotspots.py). The
+# spots live in golden/hotspots/<place>.json in RD; the pictures the 3D view
+# takes of them are a cache in work/_hotspots/<id>/.
+# ---------------------------------------------------------------------------
+
+HOTSPOT_DIR = REPO_ROOT / "golden" / "hotspots"
+HOTSPOT_SHOTS = REPO_ROOT / "work" / "_hotspots"
+# A picture is a JPEG of a few hundred kB; this only refuses nonsense.
+MAX_SHOT_BYTES = 8 * 1024 * 1024
+HOTSPOT_LOCK = threading.Lock()
+
+
+def area_frame(name: str) -> dict | None:
+    """An area's square and origin, as its metadata.json has them."""
+    meta = _read_json(output_dir(name) / "metadata.json") or {}
+    try:
+        origin = [float(meta["origin_rd"][0]), float(meta["origin_rd"][1]),
+                  float(meta.get("ground_z_offset_nap") or 0.0)]
+        bbox = [float(v) for v in meta["bbox_rd"]][:4]
+    except (KeyError, TypeError, ValueError, IndexError):
+        return None
+    return {"origin": origin, "bbox": bbox} if len(bbox) == 4 else None
+
+
+def view_built_ns(name: str) -> int:
+    """Which save of the model the 3D view shows: its model.blend's time."""
+    stamp = _read_stamp(REPO_ROOT / "work" / name / VIEWER_STAMP) or {}
+    try:
+        return int(stamp.get("source_mtime_ns") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _shot_entry(spot_id: str, shot: dict | None) -> dict | None:
+    if not shot:
+        return None
+    built = datetime.fromtimestamp(shot["built_ns"] / 1e9, tz=timezone.utc)
+    return {
+        "url": f"/hotspot-shots/{spot_id}/{urllib.parse.quote(shot['file'])}",
+        "area": shot["area"],
+        "built": built.isoformat(timespec="seconds"),
+    }
+
+
+def hotspots_for(name: str) -> dict:
+    """The spots on an area's square, with the camera on each in the model's
+    own metres, and this build's picture and the one before."""
+    from src import hotspots
+
+    frame = area_frame(name)
+    if frame is None:
+        return {"spots": [], "places": hotspots.places(HOTSPOT_DIR), "built_ns": 0}
+    built = view_built_ns(name)
+    out = []
+    for spot in hotspots.load_spots(HOTSPOT_DIR):
+        if not spot.inside(frame["bbox"]):
+            continue
+        now, before = hotspots.this_and_before(
+            hotspots.shots_of(HOTSPOT_SHOTS, spot.id), built, name,
+        )
+        out.append({
+            **spot.to_json(),
+            "place": spot.place,
+            "camera": spot.camera(frame["origin"]),
+            "shot": _shot_entry(spot.id, now),
+            "before": _shot_entry(spot.id, before),
+        })
+    return {"spots": out, "places": hotspots.places(HOTSPOT_DIR), "built_ns": built}
+
+
+def add_hotspot(payload: dict) -> dict:
+    """Keep where the 3D view of an area looks as a new spot."""
+    from src import hotspots
+
+    name = str(payload.get("name") or "")
+    if not area_name_ok(name):
+        raise ValueError("ongeldige naam")
+    frame = area_frame(name)
+    if frame is None:
+        raise ValueError("dit model heeft geen metadata.json met zijn oorsprong")
+    camera = payload.get("camera") or {}
+    if len(camera.get("target") or []) != 3:
+        raise ValueError("geen camera meegegeven")
+    place = hotspots.slug(str(payload.get("place") or "")).replace("-", "_") or name.lower()
+    spot = hotspots.spot_from_camera(
+        camera, frame["origin"], title=str(payload.get("title") or ""),
+        note=str(payload.get("note") or ""), hide=payload.get("hide") or [], place=place,
+    )
+    with HOTSPOT_LOCK:
+        spot = hotspots.add_spot(HOTSPOT_DIR, spot)
+    return {**spot.to_json(), "place": spot.place, "camera": spot.camera(frame["origin"])}
+
+
+def save_hotspot_shot(payload: dict) -> dict:
+    """Keep the 3D view's picture of a spot, for the build it shows now."""
+    import base64
+
+    from src import hotspots
+
+    name, spot_id = str(payload.get("name") or ""), str(payload.get("id") or "")
+    if not area_name_ok(name) or not hotspots.id_ok(spot_id):
+        raise ValueError("ongeldige naam")
+    image = str(payload.get("image") or "")
+    head, _, data = image.partition(",")
+    if head != "data:image/jpeg;base64" or not data:
+        raise ValueError("geen JPEG meegegeven")
+    body = base64.b64decode(data, validate=True)
+    if len(body) > MAX_SHOT_BYTES:
+        raise ValueError("de foto is te groot")
+    built = view_built_ns(name)
+    folder = HOTSPOT_SHOTS / spot_id
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / hotspots.shot_name(built, name)
+    partial = path.with_name(path.name + ".part")
+    partial.write_bytes(body)
+    partial.replace(path)
+    shot = {"file": path.name, "built_ns": built, "area": name}
+    return {"shot": _shot_entry(spot_id, shot)}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "MapPipelineUI/1.0"
 
@@ -1787,6 +1908,25 @@ class Handler(BaseHTTPRequestHandler):
                 return
             retry = (query.get("retry") or ["0"])[0] not in ("", "0", "false", "no")
             self.send_json(viewer_state(name, retry=retry))
+            return
+
+        if route == "/api/hotspots":
+            name = (query.get("name") or [""])[0]
+            if not area_name_ok(name):
+                self.send_json({"error": "ongeldige naam"}, status=400)
+                return
+            self.send_json(hotspots_for(name))
+            return
+
+        if route.startswith("/hotspot-shots/"):
+            # A picture of a spot: <id>/<file>, nothing else from that folder.
+            from src.hotspots import id_ok
+
+            parts = urllib.parse.unquote(route[len("/hotspot-shots/") :]).split("/")
+            if len(parts) == 2 and id_ok(parts[0]) and area_name_ok(parts[1]):
+                self.serve_file(HOTSPOT_SHOTS / parts[0] / parts[1], HOTSPOT_SHOTS)
+                return
+            self.send_json({"error": "niet gevonden"}, status=404)
             return
 
         if route.startswith("/viewer/"):
@@ -2231,6 +2371,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"error": refused[1]}, status=refused[0])
                 return
             self.send_json({"ok": True})
+            return
+
+        if route in ("/api/hotspots/add", "/api/hotspots/shot"):
+            try:
+                payload = self.read_json()
+                if route == "/api/hotspots/add":
+                    answer = add_hotspot(payload)
+                else:
+                    answer = save_hotspot_shot(payload)
+            except (ValueError, KeyError, TypeError) as exc:
+                self.send_json({"error": str(exc)}, status=400)
+                return
+            except OSError as exc:
+                self.send_json({"error": f"kon niet bewaren: {exc}"}, status=500)
+                return
+            self.send_json(answer)
             return
 
         # One build of a place: put an older one back, remove one, take or

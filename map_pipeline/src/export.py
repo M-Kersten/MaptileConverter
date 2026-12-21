@@ -198,6 +198,7 @@ def write_scene_description(
     sign_texture: Path | None = None,
     traffic_texture: Path | None = None,
     furniture_cfg: dict | None = None,
+    furniture_models: str | None = None,
     kit: dict | None = None,
     buildings: dict | None = None,
     ground: dict | None = None,
@@ -251,6 +252,9 @@ def write_scene_description(
                 # gets what is bundled for it and two copies of a UV table is
                 # two copies to get wrong.
                 "atlas_uv": _atlas_uv(),
+                # The kit's modelled pieces, packed (src/kit_models.py); a
+                # kind with a model is drawn with it or not at all.
+                **({"models": furniture_models} if furniture_models else {}),
             }
             if furniture_texture is not None
             else {}

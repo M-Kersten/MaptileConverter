@@ -171,11 +171,13 @@ class TestUIPage(unittest.TestCase):
         controls = set(re.findall(r'<(?:input|select)[^>]*\bid="(\w+)"', self.html))
         groups = set(re.findall(r'<input type="radio" name="(\w+)"', self.html))
         # The model list's own search is not a build setting, and neither are
-        # the 3D view's search and wireframe choice.
+        # the 3D view's search, wireframe choice and the card that keeps a
+        # spot to look at after every build.
         self.assertEqual(
             # Outside the build form: finding models, the viewer, and the one-off
             # setup ticked off on an area page.
             (controls | groups) - {"modelFilter", "viewerSearch", "wireMode",
+                                   "spotTitle", "spotPlace",
                                    "setupBlender", "setupUnity"},
             {"q", "size", "name", "goal", "detail", "collision", "photoInput", "mlyTextures"},
         )

@@ -13,8 +13,10 @@ two ways:
   facade, on the side where the BGT says there is paving, a public street or
   square, and not a yard, a carriageway or the water.
 
-They are summer furniture, and a model is for every season, so they are
-objects of their own a designer can hide in one click.
+A café's row ends in a planter at either end, square to the facade, the
+way a terrace is screened off from the next one. They are summer furniture,
+and a model is for every season, so they are objects of their own a designer
+can hide in one click.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import logging
 
 import numpy as np
 
+from .furniture import KIND_TERRACE_PLANTER
 from .street_objects import KIND_PARASOL, KIND_TABLE, SOURCE_OSM, Footprints, StreetObject
 
 LOG = logging.getLogger(__name__)
@@ -34,6 +37,14 @@ VENUE_REACH_M = 12.0  # a venue's node this far from its facade, at most
 VENUE_ROW = (-2.0, 0.0, 2.0)  # tables along the facade, from the venue
 VENUE_DEPTH_M = 1.3  # the row's distance out from the wall
 OUTLINED_NEAR_M = 15.0  # a venue this close to a mapped terrace has it
+CHAIR_ROOM_M = 0.9  # a table's chairs reach this far towards the street
+# A planter at a row's end: this far past the last table, clear of its
+# chairs, and as far out as the tables, so its metre runs from 0.8 to 1.8 m
+# out from the wall.
+PLANTER_PAST_M = 1.05
+PLANTER_HALF_M = 0.5
+PLANTER_GAP_M = 0.5  # two cafés' planters side by side, not in each other
+TABLE_CLEAR_M = 1.6  # a table from the next café's
 
 # Paving a terrace may stand on: walkways of any kind, and road in anything
 # but asphalt (a pedestrian street paved in brick is a road in the BGT).
@@ -111,7 +122,8 @@ def build_terraces(
     import shapely
 
     out: list[StreetObject] = []
-    stats = {"outlined": 0, "along_facades": 0, "venues_without_room": 0, "tables": 0, "parasols": 0}
+    stats = {"outlined": 0, "along_facades": 0, "venues_without_room": 0, "tables": 0, "parasols": 0,
+             "planters": 0}
     outlines = [f for f in getattr(osm, "features", []) if f.kind == "terrace" and len(f.xy) >= 4]
     polygons = []
     for feature in outlines:
@@ -134,7 +146,27 @@ def build_terraces(
                 out.append(StreetObject(KIND_PARASOL, x, y, SOURCE_OSM, spin=angle, size=2.6))
 
     covered = shapely.union_all(np.array(polygons, dtype=object)) if polygons else None
-    taken = []
+    taken = []  # table centres placed so far
+    planted = []  # planter centres placed so far
+
+    def room(points, reach):
+        """Which `points` are clear for a terrace: out of the buildings and
+        the water, on paving a terrace may stand on, and so is each point
+        moved on by `reach` (a vector, towards the street)."""
+        free = ~footprints.inside(points[:, 0], points[:, 1])
+        if paving_ok is not None:
+            free &= paving_ok(points[:, 0], points[:, 1])
+            free &= paving_ok(points[:, 0] + reach[0], points[:, 1] + reach[1])
+        if water_at is not None:
+            free &= ~np.array([bool(water_at(px, py)) for px, py in points])
+        return free
+
+    def far_from(points, others, distance):
+        free = np.ones(len(points), dtype=bool)
+        for ox, oy in others:
+            free &= np.hypot(points[:, 0] - ox, points[:, 1] - oy) > distance
+        return free
+
     for feature in getattr(osm, "features", []):
         if feature.kind != "terrace_venue" or footprints is None:
             continue
@@ -148,20 +180,16 @@ def build_terraces(
         foot, normal, along = wall
         row = [foot + normal * VENUE_DEPTH_M + along * t for t in VENUE_ROW]
         row = np.asarray(row)
-        free = ~footprints.inside(row[:, 0], row[:, 1])
-        if paving_ok is not None:
-            free &= paving_ok(row[:, 0], row[:, 1])
-            # Room for the chairs on the street side, too.
-            outer = row + normal * 0.9
-            free &= paving_ok(outer[:, 0], outer[:, 1])
-        if water_at is not None:
-            free &= ~np.array([bool(water_at(px, py)) for px, py in row])
-        for other in taken:
-            free &= np.hypot(row[:, 0] - other[0], row[:, 1] - other[1]) > 1.6
+        # Room for the chairs on the street side, too; clear of the cafés
+        # next door, their tables and their planters.
+        free = room(row, normal * CHAIR_ROOM_M)
+        free &= far_from(row, taken, TABLE_CLEAR_M)
+        free &= far_from(row, planted, PLANTER_PAST_M)
         if not free.any():
             stats["venues_without_room"] += 1
             continue
         stats["along_facades"] += 1
+        next_door = list(taken)
         spin = float(np.arctan2(along[1], along[0]))
         for (px, py), ok in zip(row, free):
             if ok:
@@ -171,14 +199,28 @@ def build_terraces(
         if free[len(row) // 2]:
             out.append(StreetObject(KIND_PARASOL, float(middle[0]), float(middle[1]), SOURCE_OSM,
                                     spin=spin, size=2.6))
+        # A planter past either end of the row, its length out from the wall:
+        # where there is paving all along it, and no table next door as close
+        # as its own.
+        used = np.flatnonzero(free)
+        ends = np.array([row[used[0]] - along * PLANTER_PAST_M, row[used[-1]] + along * PLANTER_PAST_M])
+        clear = room(ends - normal * PLANTER_HALF_M, normal * 2.0 * PLANTER_HALF_M)
+        clear &= far_from(ends, next_door, PLANTER_PAST_M)
+        clear &= far_from(ends, planted, PLANTER_GAP_M)
+        for (px, py), ok in zip(ends, clear):
+            if ok:
+                out.append(StreetObject(KIND_TERRACE_PLANTER, float(px), float(py), SOURCE_OSM,
+                                        spin=float(np.arctan2(normal[1], normal[0])), size=1.0))
+                planted.append((float(px), float(py)))
     stats["tables"] = sum(1 for o in out if o.kind == KIND_TABLE)
     stats["parasols"] = sum(1 for o in out if o.kind == KIND_PARASOL)
+    stats["planters"] = sum(1 for o in out if o.kind == KIND_TERRACE_PLANTER)
     if out:
         LOG.info(
             "terraces: %d outlined in OpenStreetMap, %d along a café's facade, %d tables, "
-            "%d parasols; %d cafés had no paving in front to put one on",
+            "%d parasols, %d planters; %d cafés had no paving in front to put one on",
             stats["outlined"], stats["along_facades"], stats["tables"], stats["parasols"],
-            stats["venues_without_room"],
+            stats["planters"], stats["venues_without_room"],
         )
     return out, stats
 

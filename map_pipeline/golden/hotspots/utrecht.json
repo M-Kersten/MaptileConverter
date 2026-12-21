@@ -1,0 +1,127 @@
+{
+  "place": "Utrecht Centraal en centrum",
+  "spots": [
+    {
+      "id": "hoog-catharijne-brug-zuidkant",
+      "title": "Hoog Catharijne, brug zuidkant",
+      "rd": [
+        136250.22,
+        455885.34
+      ],
+      "nap": 3.43,
+      "distance": 60.0,
+      "yaw": 0.5,
+      "pitch": 0.7,
+      "note": "Het deel van het dek buiten het dak ontbreekt: een dek over water dat voor 82% onder daken ligt wordt helemaal weggelaten (structures.ROOFED_SHARE).",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "hoog-catharijne-brug-noordkant",
+      "title": "Hoog Catharijne, brug noordkant",
+      "rd": [
+        136192.22,
+        455989.34
+      ],
+      "nap": 3.43,
+      "distance": 60.0,
+      "yaw": 3.542,
+      "pitch": 0.7,
+      "note": "Zelfde dek als de zuidkant: 194 m2 open dek aan de noordkant ontbreekt.",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "perrons-bij-de-onderdoorgang",
+      "title": "Perrons bij de onderdoorgang",
+      "rd": [
+        135935.22,
+        455977.34
+      ],
+      "nap": 6.43,
+      "distance": 70.0,
+      "yaw": 2.642,
+      "pitch": 0.35,
+      "note": "Perrons stoppen bij het viaduct: de BGT tekent het perron daar op niveau 1 en platform_outlines slaat dat over.",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "parkeerhelling-catharijnebaan",
+      "title": "Parkeerhelling Catharijnebaan",
+      "rd": [
+        136281.22,
+        455780.34
+      ],
+      "nap": 4.43,
+      "distance": 45.0,
+      "yaw": 0.3,
+      "pitch": 0.8,
+      "note": "Tunnelbuis en kap van een parkeerhelling steken boven de straat uit; de kap ligt altijd 0,6 m boven de grond.",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "oudegracht-brug-met-borstwering",
+      "title": "Oudegracht, brug met borstwering",
+      "rd": [
+        136579.22,
+        455970.34
+      ],
+      "nap": 6.43,
+      "distance": 22.0,
+      "yaw": 1.75,
+      "pitch": 0.35,
+      "note": "Borstwering vlak op kruinhoogte en geknipt op het kleine BGT-dek; de straat erover komt van het terrein. Uiteinden zweven.",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "westplein-tramviaduct",
+      "title": "Westplein, tramviaduct",
+      "rd": [
+        135755.22,
+        455882.34
+      ],
+      "nap": 8.43,
+      "distance": 60.0,
+      "yaw": -0.2,
+      "pitch": 0.55,
+      "note": "Sneltram gebouwd als metro: ballastbed van 3,3 m, ook over de busbaan op het viaduct.",
+      "hide": [
+        "Buildings"
+      ],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "tramhalte-westplein",
+      "title": "Tramhalte Westplein",
+      "rd": [
+        135717.22,
+        455742.34
+      ],
+      "nap": 6.43,
+      "distance": 35.0,
+      "yaw": 0.9,
+      "pitch": 0.5,
+      "note": "Tramperrons naast de sneltram worden niet gebouwd: vlakke grond met de luchtfoto erop.",
+      "hide": [],
+      "added": "2026-12-21"
+    },
+    {
+      "id": "tram-langs-jaarbeurszijde",
+      "title": "Tram langs Jaarbeurszijde",
+      "rd": [
+        135958.22,
+        455977.34
+      ],
+      "nap": 7.43,
+      "distance": 45.0,
+      "yaw": 3.442,
+      "pitch": 0.55,
+      "note": "Tramsporen op ballast langs de stationsmuur, hoogtes van verschillende bronnen.",
+      "hide": [],
+      "added": "2026-12-21"
+    }
+  ]
+}

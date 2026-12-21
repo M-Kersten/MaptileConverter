@@ -54,6 +54,7 @@ KIND_PLANTER = 20
 KIND_POSTBOX = 21
 KIND_POLE = 22
 KIND_STATUE = 23
+STATUE_BUST = 1.0  # a statue's size when it is a bust
 KIND_TABLE = 24  # a terrace table and its chairs
 KIND_PARASOL = 25
 KIND_WALL_LAMP = 26  # a lantern on a bracket on the facade
@@ -120,7 +121,7 @@ class StreetObject:
     source: int
     spin: float = float("nan")  # radians; NaN lets the builder choose
     height_m: float = float("nan")  # the object's own height, where known
-    size: float = float("nan")  # per kind: a bike rack's bikes, a fountain's width
+    size: float = float("nan")  # per kind: a bike rack's bikes, a fountain's width, a bust (STATUE_BUST)
     z_m: float = float("nan")  # height above the ground it hangs at, for signs
 
 
@@ -215,7 +216,10 @@ def _statue(tags: dict, x: float, y: float, surface_at, ground_at) -> StreetObje
             # Under a tree the survey sees the crown: few statues are 6 m.
             if 0.6 <= measured <= 6.0:
                 height = measured
-    return StreetObject(kind, x, y, SOURCE_OSM, height_m=height)
+    # A statue's size says what it is: a bust stands on a pedestal, not a plinth.
+    bust = kind == KIND_STATUE and "bust" in (artwork, memorial)
+    return StreetObject(kind, x, y, SOURCE_OSM, height_m=height,
+                        size=STATUE_BUST if bust else float("nan"))
 
 
 def mapillary_objects(features: list[dict]) -> list[StreetObject]:
@@ -545,6 +549,7 @@ __all__ = [
     "SOURCE_MAPILLARY",
     "SOURCE_NAMES",
     "SOURCE_OSM",
+    "STATUE_BUST",
     "StreetObject",
     "add_street_objects",
     "from_furniture",

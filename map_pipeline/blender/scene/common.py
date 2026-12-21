@@ -23,12 +23,16 @@ def build_mesh_object(
     material_indices: np.ndarray,
     materials: list,
     shade_smooth: bool,
+    normals: np.ndarray | None = None,
 ):
     """Create a mesh through the bulk API.
 
     ``foreach_set`` moves whole numpy arrays across in one call, which keeps a
     few hundred thousand triangles well under a second. Building the same mesh
     element by element takes minutes.
+
+    `normals`, one per loop, are set as the mesh's own (custom split normals):
+    a modelled pole stays round and its box beside it stays sharp.
     """
     mesh = bpy.data.meshes.new(name)
     n_vertices = len(vertices)
@@ -73,6 +77,14 @@ def build_mesh_object(
         mesh.polygons.foreach_set(
             "use_smooth", np.full(n_polygons, bool(shade_smooth), dtype=bool)
         )
+    if normals is not None:
+        if len(mesh.loops) == n_loops == len(normals):
+            mesh.normals_split_custom_set(np.asarray(normals, dtype=np.float32).reshape(-1, 3))
+        else:
+            # validate() dropped a degenerate face, and the loops no longer
+            # line up with the normals: Blender's own are close enough.
+            log(f"{name}: {len(mesh.loops)} loops after validation for {len(normals)} normals; "
+                f"kept Blender's normals")
 
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)

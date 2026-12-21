@@ -181,35 +181,47 @@ class TestStreetDetail(unittest.TestCase):
         )
 
     def test_every_furniture_kind_has_a_shape(self):
-        """A type that reaches the export with no proxy is an invisible object
-        that still costs a fetch. A type with no *name* is worse."""
-        import re
-
-        from src.furniture import KIND_NAMES, WANTED
+        """A type that reaches the export with no shape is an invisible object
+        that still costs a fetch. A type with no *name* is worse. A kind is
+        drawn with the kit's models (`MODELLED`) or, without one yet, boxes."""
+        import tempfile
+        from pathlib import Path
 
         from src.atlases import FURNITURE_PATCHES
-        from src.furniture import MOUNTED_KINDS
+        from src.furniture import KIND_NAMES, MOUNTED_KINDS, WANTED
+        from src.kit_models import load_kit, write_kit_models
+        from tests.helpers import _stubbed_process
 
-        source = _scene_source()
-        namespace = {"np": np}
-        for name in ("_box", "_bar", "_along", "_bicycle", "_figure", "_ring_solid",
-                     "_furniture_pieces"):
-            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
-            self.assertIsNotNone(body, f"{name} moved")
-            exec(body.group(0), namespace)  # noqa: S102 - our own source, in a test
+        namespace = _stubbed_process(lambda *a, **k: None)
+        for name in ("_box", "_along", "_ring_solid", "_furniture_pieces", "_model_parts",
+                     "MODELLED", "load_models"):
+            self.assertIn(name, namespace, f"{name} moved")
+        modelled = namespace["MODELLED"]
+        kit = set(load_kit())
+        with tempfile.TemporaryDirectory() as folder:
+            models = namespace["load_models"](write_kit_models(Path(folder)))
 
         uv = {n: np.array([0.5, 0.5]) for n, *_rest in FURNITURE_PATCHES}
         for kind in sorted(KIND_NAMES):
-            pieces = namespace["_furniture_pieces"](kind, 0.0, 0.0, 0.0, 0.3, uv, {})
-            self.assertTrue(pieces, f"{KIND_NAMES[kind]} has no proxy shape")
-            corners = np.vstack([p[0][0] for p in pieces])
+            if kind in modelled:
+                missing = set(modelled[kind]) - kit
+                self.assertFalse(missing, f"{KIND_NAMES[kind]} needs {sorted(missing)} in assets/kit")
+                parts = namespace["_model_parts"](kind, 0.0, 0.0, 0.0, 0.3, uv, {}, models)
+                self.assertTrue(parts, f"{KIND_NAMES[kind]} has no model placed")
+                corners = np.vstack([p.vertices for p in parts])
+                tolerance = 0.01  # a model's feet are modelled, not snapped
+            else:
+                pieces = namespace["_furniture_pieces"](kind, 0.0, 0.0, 0.0, 0.3, uv, {})
+                self.assertTrue(pieces, f"{KIND_NAMES[kind]} has no proxy shape")
+                corners = np.vstack([p[0][0] for p in pieces])
+                tolerance = 1e-6
             if kind in MOUNTED_KINDS:
                 # Hung on a facade: off the ground, and below the gutter.
                 self.assertGreater(float(corners[:, 2].min()), 3.0, KIND_NAMES[kind])
                 self.assertLess(float(corners[:, 2].max()), 6.0, KIND_NAMES[kind])
                 continue
             self.assertAlmostEqual(
-                float(corners[:, 2].min()), 0.0, places=6,
+                float(corners[:, 2].min()), 0.0, delta=tolerance,
                 msg=f"{KIND_NAMES[kind]} does not stand on the ground",
             )
             self.assertLess(
@@ -231,9 +243,8 @@ class TestStreetDetail(unittest.TestCase):
 
         source = _scene_source()
         namespace = {"np": np}
-        for name in ("_box", "_bar", "_along", "_bicycle", "_figure", "_ring_solid",
-                     "_furniture_pieces"):
-            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef )", source, re.S)
+        for name in ("_box", "_along", "_ring_solid", "_furniture_pieces"):
+            body = re.search(rf"\ndef {name}\(.*?\n(?=\ndef |\n# --- )", source, re.S)
             exec(body.group(0), namespace)  # noqa: S102 - our own source, in a test
 
         uv = {n: np.array([0.5, 0.5]) for n, *_rest in FURNITURE_PATCHES}

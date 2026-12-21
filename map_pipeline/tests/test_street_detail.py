@@ -254,6 +254,19 @@ class StreetObjectTests(unittest.TestCase):
         (made,) = osm_objects(SimpleNamespace(features=[statue]), surface_at=surface, ground_at=ground)
         self.assertEqual(made.kind, KIND_STATUE)
         self.assertAlmostEqual(made.height_m, 3.4, places=3)
+        # A standing figure: no bust mark in its size.
+        self.assertTrue(np.isnan(made.size))
+
+    def test_a_bust_says_so_in_its_size(self):
+        """Blender stands a bust on its pedestal, not a figure on a plinth."""
+        from src.osm import OsmFeature
+        from src.street_objects import KIND_STATUE, STATUE_BUST, osm_objects
+
+        bust = OsmFeature("n2", "statue", {"tourism": "artwork", "artwork_type": "bust"},
+                          np.array([[10.0, 10.0]]))
+        (made,) = osm_objects(SimpleNamespace(features=[bust]))
+        self.assertEqual(made.kind, KIND_STATUE)
+        self.assertEqual(made.size, STATUE_BUST)
 
     def test_mapillary_classes_become_objects(self):
         from src.furniture import KIND_SIGN
@@ -305,6 +318,39 @@ class TerraceTests(unittest.TestCase):
         row = [t for t in tables if 25 < t.x < 45]
         self.assertTrue(row and all(10.5 < t.y < 12.5 for t in row))
         self.assertTrue(any(o.kind == KIND_PARASOL for o in made))
+        # Planters close off the café's row; a mapped outline gets none.
+        self.assertEqual(stats["planters"], 2)
+
+    def test_a_row_ends_in_a_planter_either_side_that_gives_way(self):
+        """Three cafés along one front: the second's left planter would stand
+        in the first's right one, and the third's right one off the paving."""
+        from src.furniture import KIND_TERRACE_PLANTER
+        from src.layered import GroundArea, WALKWAY
+        from src.osm import OsmFeature, OsmSet
+        from src.street_objects import Footprints
+        from src.terraces import PLANTER_PAST_M, build_terraces, paving_for_terraces
+
+        footprints = Footprints(SimpleNamespace(buildings=[_building(0, 0, 40, 10)]))
+        cafe = {"amenity": "cafe", "outdoor_seating": "yes"}
+        osm = OsmSet(features=[
+            OsmFeature(f"n{i}", "terrace_venue", cafe, np.array([[x, 9.5]]))
+            for i, x in enumerate((10.0, 16.5, 25.0))
+        ])
+        areas = [GroundArea([_ring(-5, 10, 27.5, 20)], WALKWAY, "Bakstenen")]
+        made, stats = build_terraces(osm, footprints, paving_ok=paving_for_terraces(areas))
+
+        planters = sorted((o for o in made if o.kind == KIND_TERRACE_PLANTER), key=lambda o: o.x)
+        self.assertEqual(stats["along_facades"], 3)
+        # Tables at 8-10-12, 14.5-16.5-18.5 and 23-25-27: the first café's
+        # two planters, the second's right one, the third's left one.
+        past = PLANTER_PAST_M
+        np.testing.assert_allclose([p.x for p in planters],
+                                   [8.0 - past, 12.0 + past, 18.5 + past, 23.0 - past], atol=1e-6)
+        row_y = {round(o.y, 6) for o in made if o.kind != KIND_TERRACE_PLANTER}
+        for planter in planters:
+            # As far out as the tables, its length (+X) out from the wall.
+            self.assertEqual({round(planter.y, 6)}, row_y)
+            np.testing.assert_allclose([np.cos(planter.spin), np.sin(planter.spin)], [0.0, 1.0], atol=1e-9)
 
 
 class StairTests(unittest.TestCase):
