@@ -79,6 +79,54 @@ class TestDecksOverLand(unittest.TestCase):
         self.assertAlmostEqual(float(on_a_train.top(20.0, 3.0)[0]), 4.6, delta=0.05)
         self.assertEqual(on_a_train.counts.get("beds_read_a_train"), 1)
 
+    def test_a_bridge_that_bends_is_cut_where_its_beds_leave_one_plane(self):
+        """The tram's bridge beside Utrecht Centraal turns as it climbs, 69 m
+        in one piece: its plane stood 0.11 m over one track's bed where it
+        meets the street, and the rails stepped there."""
+        import shapely
+
+        from src.raised import plan_raised
+
+        deck = shapely.box(0.0, 0.0, 80.0, 6.0)
+        along = np.arange(0.5, 80.0)
+        # Level, then up three in a hundred.
+        bed = np.column_stack([along, np.full(len(along), 3.0),
+                               4.0 + 0.03 * np.clip(along - 40.0, 0.0, None)])
+        plan = plan_raised(
+            [deck], [(deck, "ov-baan")], ground_at=lambda x, y: np.zeros(np.shape(np.atleast_1d(x))),
+            dsm_at=lambda x, y: np.full(np.shape(np.atleast_1d(x)), 4.3),
+            beds=lambda outline: bed[shapely.contains_xy(outline, bed[:, 0], bed[:, 1])],
+        )
+        np.testing.assert_allclose(plan.top(bed[:, 0], bed[:, 1]), bed[:, 2], atol=0.02)
+        self.assertEqual(plan.counts.get("cut_at_the_beds"), 1)
+        self.assertEqual(plan.counts.get("on_the_tracks"), 2)
+
+    def test_a_strip_along_a_sloping_deck_slopes_with_it(self):
+        """Level, the kerb along that bridge was a metre under its deck at one
+        end and a metre over it at the other. A square beside it stays level:
+        what it touches along one side says nothing of its far side."""
+        import shapely
+
+        from src.raised import plan_raised
+
+        deck = shapely.box(0.0, 0.0, 60.0, 6.0)
+        along = np.arange(0.5, 60.0)
+        bed = np.column_stack([along, np.full(len(along), 3.0), 4.0 + 0.03 * along])
+        at = np.array([2.0, 30.0, 58.0])
+        tops = {}
+        for name, beside in (("kerb", shapely.box(0.0, 6.0, 60.0, 6.4)),
+                             ("square", shapely.box(0.0, 6.0, 60.0, 30.0))):
+            plan = plan_raised(
+                [deck.union(beside)], [(deck, "ov-baan"), (beside, "voetpad")],
+                ground_at=lambda x, y: np.zeros(np.shape(np.atleast_1d(x))),
+                dsm_at=lambda x, y: np.full(np.shape(np.atleast_1d(x)), np.nan),
+                beds=lambda outline: bed[shapely.contains_xy(outline, bed[:, 0], bed[:, 1])],
+            )
+            middle = 0.5 * (beside.bounds[1] + beside.bounds[3])
+            tops[name] = plan.top(at, np.full(3, middle))
+        np.testing.assert_allclose(tops["kerb"], 4.0 + 0.03 * at, atol=0.02)
+        np.testing.assert_allclose(tops["square"], 4.9, atol=0.05)
+
     def test_a_deck_with_track_comes_up_to_the_street_over_its_last_metre(self):
         """Its nearest corner was 7 m from the street, and that far the deck
         of the tram's bridge beside Utrecht Centraal lay over the ballast."""

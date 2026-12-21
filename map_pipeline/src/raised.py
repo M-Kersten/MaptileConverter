@@ -15,13 +15,15 @@ more), and what is left of the deck between them. Each piece gets
 
 * where it carries track, the plane through the beds under the ballast
   (`track_profile`): the beds are fitted along the rails, and the survey
-  over a yard reads rails, trains and wires as much as the deck;
+  over a yard reads rails, trains and wires as much as the deck. A bridge
+  that turns as it climbs is no plane, and is cut until each part is one;
 * else a plane, level or tilted, fitted to the surface model's readings inside it
   (`fit_plane`), and only to those in the open air: under an awning, a canopy
   or a building's roof the survey saw the roof. The survey errs upwards and
   never downwards -- a tree, a lamp post, a bus -- so the plane is the floor
   under the readings, not their middle;
-* or, where the survey saw none of it, the height of the pieces it touches;
+* or, where the survey saw none of it, the height of the pieces it touches,
+  and their slope where it is a strip along them;
 * or, for a flight of steps, treads from the piece at its foot to the one at
   its head (`stairs.cut_flight`).
 
@@ -63,6 +65,11 @@ MIN_READINGS = 12
 # the beds, unless they stand `TRAIN_M` over the survey's floor on it.
 MIN_BED_POINTS = 3
 TRAIN_M = 1.0
+# Where the beds leave the plane through them by more than this, the piece is
+# cut in two like one the survey fits badly. The tram's bridge beside Utrecht
+# Centraal turns as it climbs, 69 m in one piece: its plane stood 0.11 m over
+# one track's bed where it meets the street, and the rails stepped there.
+BED_OFF_M = 0.05
 # With less than this share of a piece in the open air the readings say how
 # high it is and not how it tilts: a slope read off one corner of a hall and
 # carried across it is a ramp into the roof.
@@ -75,6 +82,13 @@ MIN_FIT_SHARE = 0.3
 GOOD_FIT_SHARE = 0.6
 SPLIT_MIN_M2 = 400.0
 SPLIT_DEPTH = 3
+# A piece no wider than `STRIP_M`, `STRIP_LONG` times as long as wide, that
+# touches something along `STRIP_ALONG` of its length is a strip of it, and
+# slopes with it. Level, the kerb along that bridge was a metre under its deck
+# at one end and a metre over it at the other.
+STRIP_M = 5.0
+STRIP_LONG = 4.0
+STRIP_ALONG = 0.8
 # A plane that climbs less than this across its piece is level.
 LEVEL_RISE_M = 0.10
 # A walking surface is no steeper than this; steps are (`STAIR_GRADE`).
@@ -471,21 +485,39 @@ def _links(pieces, reach: float = 0.05, min_m: float = 0.4) -> dict:
     return links
 
 
-def _level_beside(index: int, pieces, links) -> float | None:
-    """The height of what a piece touches: of the largest stretch of its
-    outline that is at one height. A piece between the hall's floor and the
-    street takes the one it lies along, not the middle of the two."""
+def _beside(index: int, pieces, links) -> np.ndarray | None:
+    """What a piece touches, ``(n, 3)`` along the edges they share: the
+    largest stretch of its outline that is at one height. A piece between the
+    hall's floor and the street takes the one it lies along, not the middle
+    of the two."""
     seen = []
     for other, points in links[index]:
         z = pieces[other].joins(points)
-        seen.append(z[np.isfinite(z)])
+        there = np.isfinite(z)
+        seen.append(np.column_stack([points[there], z[there]]))
     if not seen:
         return None
-    z = np.sort(np.concatenate(seen))
-    if not len(z):
+    seen = np.concatenate(seen)
+    if not len(seen):
         return None
-    groups = np.split(z, np.flatnonzero(np.diff(z) > STEP_M) + 1)
-    return float(np.mean(max(groups, key=len)))
+    seen = seen[np.argsort(seen[:, 2], kind="stable")]
+    groups = np.split(seen, np.flatnonzero(np.diff(seen[:, 2]) > STEP_M) + 1)
+    return max(groups, key=len)
+
+
+def _lies_along(polygon, beside: np.ndarray) -> bool:
+    """Whether a piece is a strip along what it touches (`STRIP_M`)."""
+    import shapely
+
+    from .stairs import long_axis
+
+    axis, _ = long_axis(polygon)
+    length = float(np.ptp(shapely.get_coordinates(polygon) @ axis))
+    width = polygon.area / max(length, 1e-9)
+    return (
+        width <= STRIP_M and length >= STRIP_LONG * width
+        and float(np.ptp(beside[:, :2] @ axis)) >= STRIP_ALONG * length
+    )
 
 
 def _settle(pieces, links) -> int:
@@ -497,10 +529,12 @@ def _settle(pieces, links) -> int:
         for index, piece in enumerate(pieces):
             if piece.stair or piece.c is not None:
                 continue
-            height = _level_beside(index, pieces, links)
-            if height is None:
+            beside = _beside(index, pieces, links)
+            if beside is None:
                 continue
-            piece.level(height, "neighbours")
+            piece.level(float(beside[:, 2].mean()), "neighbours")
+            if _lies_along(piece.polygon, beside):
+                piece.centre, piece.grad, piece.c = _plane_through(beside)
             changed = True
             done += 1
     return done
@@ -959,10 +993,10 @@ def _faces(a, b, top_a, top_b, low_a, low_b) -> np.ndarray:
     ])
 
 
-def _bed_plane(points: np.ndarray):
-    """The plane through the beds of the track on a piece, ``(centre, grad,
-    c)``: a least-squares fit, held level across where the points hardly
-    span it (one track)."""
+def _plane_through(points: np.ndarray):
+    """The plane through the beds of the track on a piece, or through what a
+    strip lies along, ``(centre, grad, c)``: a least-squares fit, held level
+    across where the points hardly span it (one track)."""
     centre = points[:, :2].mean(axis=0)
     d = points[:, :2] - centre
     a = d.T @ d + np.eye(2) * 1e-2 * len(points)
@@ -1032,10 +1066,23 @@ def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = No
         points, z, seen = _readings(piece.polygon, dsm_at, shelter)
         carried = beds(piece.polygon) if beds is not None else ()
         if len(carried) >= MIN_BED_POINTS:
-            centre, grad, c = _bed_plane(carried)
+            centre, grad, c = _plane_through(carried)
             # Beds a metre over the lowest the survey saw on the piece were
             # read off a train standing on it: the floor under it is the deck.
             if len(z) < MIN_READINGS or c - float(np.percentile(z, 5)) < TRAIN_M:
+                off = carried[:, 2] - (c + (carried[:, :2] - centre) @ grad)
+                if (
+                    float(np.abs(off).max()) > BED_OFF_M
+                    and piece.depth < SPLIT_DEPTH and piece.polygon.area >= SPLIT_MIN_M2
+                ):
+                    halves = _halves(piece.polygon, carried[:, :2], carried[:, 2])
+                    if len(halves) >= 2:
+                        count("cut_at_the_beds")
+                        todo.extend(
+                            Piece(half, on_deck=piece.on_deck, depth=piece.depth + 1)
+                            for half in reversed(halves)
+                        )
+                        continue
                 piece.centre, piece.grad, piece.c = centre, grad, c
                 piece.source = "track"
                 count("on_the_tracks")
@@ -1137,7 +1184,8 @@ def plan_raised(decks, parts, *, ground_at, dsm_at, shelter: Shelter | None = No
         "deck as a whole, %d from the nearest, %d guessed; %d flights of steps; %d cut in two",
         len(plan.built), counts.get("measured", 0), counts.get("from_what_they_touch", 0),
         counts.get("from_the_deck_as_a_whole", 0), counts.get("from_the_nearest", 0),
-        counts.get("guessed", 0), counts.get("flights", 0), counts.get("cut_in_two", 0),
+        counts.get("guessed", 0), counts.get("flights", 0),
+        counts.get("cut_in_two", 0) + counts.get("cut_at_the_beds", 0),
     )
     return plan
 

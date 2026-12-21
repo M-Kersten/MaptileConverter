@@ -2223,7 +2223,11 @@ because the parts are tied to each other. The railings, the parapets and
 whatever else stands on the deck follow it. Piers are extruded from the deck
 down to whatever they stand on. A deck that carries track takes its top from
 the track's bed instead, and a bridge built without the sheet still eases
-down to its streets (`decks.deck_profile`).
+down to its streets (`decks.deck_profile`). Such a deck is one plane through
+its beds, and a bridge that turns as it climbs is none: where the beds leave
+the plane by more than 5 cm the deck is cut in two, each half a plane of its
+own. In one piece, the tram's bridge beside Utrecht Centraal stood 11 cm over
+one track's bed where it meets the street, and the rails stepped 15 cm there.
 
 **The street up to a bridge is the street.** AHN files a canal bridge's ramps
 with the bridge, so the bare earth has a hole three to five metres into each
@@ -2307,7 +2311,10 @@ over it even where the roof has more readings. A piece too big for one plane
 (the Stationsplein) is cut in two, up to three times. Nothing is read under an
 awning, a canopy or a building's roof. A piece nothing reads takes the level
 of the pieces it touches, then its deck's reading as a whole in the open air,
-then the nearest piece within 40 m. Pieces that meet within 8 cm meet at one
+then the nearest piece within 40 m. A strip along a piece, no wider than 5 m,
+takes that piece's slope as well: the kerb along a bridge that climbs 2 m was
+level, a metre under the deck at one end and a metre over it at the other.
+Pieces that meet within 8 cm meet at one
 level, their corners are welded, and where one is lower its side is drawn as
 a step, down to 2 m. Over the square kilometre round Utrecht Centraal: 27
 decks over land in 250 pieces, 122 measured, 80 from what they touch, 5
