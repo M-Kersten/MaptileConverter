@@ -40,6 +40,31 @@ class TestConflicts(unittest.TestCase):
         under = C.ground_over_track(_square(0, 0, 10, 0.7), _bed(0.8))
         self.assertEqual(under["covered_m2"], 0.0)
 
+    def test_a_bridge_over_the_track_is_not_ground_on_the_ballast(self):
+        """The street of the viaduct at Hazeldonk (RD 109840, 389430), 8.2 m
+        over the track, read as 140 m2 of asphalt on the ballast. A street
+        on a deck is ground on the track only where no train passes under it."""
+        ground = _square(0, 0, 10, 0.7)
+        street = _square(0, 0, 10, 9.0)
+        both = {
+            "vertices": np.vstack([ground["vertices"], street["vertices"]]),
+            "face_sizes": np.array([4, 4]), "face_loops": np.arange(8),
+            "face_material": np.array([0, 1]), "material_names": np.array(["Grind", "Asfalt"]),
+            "face_deck": np.array([-1, 0]),
+        }
+        self.assertEqual(C.ground_over_track(both, _bed(0.8))["covered_m2"], 0.0)
+        # The same street laid on the track of its own deck does count,
+        both["vertices"][4:, 2] = 1.1
+        low = C.ground_over_track(both, _bed(0.8))
+        self.assertAlmostEqual(low["covered_m2"], 8.0)
+        self.assertEqual(list(low["by_material"]), ["Asfalt"])
+        # and so does the sheet under the bridge where it comes over the bed.
+        both["vertices"][4:, 2] = 9.0
+        both["vertices"][:4, 2] = 1.0
+        under = C.ground_over_track(both, _bed(0.8))
+        self.assertAlmostEqual(under["covered_m2"], 8.0)
+        self.assertEqual(list(under["by_material"]), ["Grind"])
+
     def test_a_lamp_in_the_cycle_path_counts_and_a_bollard_does_not(self):
         lane = shapely.box(0, 0, 10, 3)
         furniture = {"xy": np.array([[5, 1.5], [5, 1.6], [5, 6]]), "kind": np.array([0, 1, 0]),

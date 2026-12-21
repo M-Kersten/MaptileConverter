@@ -79,15 +79,26 @@ def build_guardrails(scene: dict, work_dir: Path, prefix: str):
 # How near a vertex of the object has to be to a point src/guardrails.py
 # placed to be that point: it is a vertex, moved only by float32.
 GUARDRAIL_POINT_REACH_M = 0.002
+# A point is over a bridge's street when it is this near it on the map, on it
+# give or take float32; and a street more than `GUARDRAIL_OVERHEAD_M` over a
+# point is a bridge overhead, not the ground the post stands on.
+GUARDRAIL_ON_DECK_M = 0.002
+GUARDRAIL_OVERHEAD_M = 1.0
 
 
-def _guardrail_summary(obj, ground, height_on) -> dict:
+def _guardrail_summary(obj, grounds, height_on) -> dict:
     """How the guardrails stand on the ground as built, for the checks.
 
     For every post src/guardrails.py placed, whether the object has its four
     foot corners, and how far into the ground each corner is; for every
     post, whether the object has the top of the rail's face there, and how
     high above the ground that is.
+
+    `grounds` are the sheet and, over it, the streets on the bridge decks
+    (`ground_summary._layered_summary`). A post stands on the higher of the
+    two under it. Measured against the sheet alone, the posts at the ends of
+    the viaduct at Hazeldonk (RD 109880, 389430), which stand on its street,
+    read 0.19 m out of the ground.
     """
     from mathutils.kdtree import KDTree
 
@@ -101,14 +112,25 @@ def _guardrail_summary(obj, ground, height_on) -> dict:
         lookup.insert(point, i)
     lookup.balance()
 
+    def ground_under(x, y, z):
+        """The ground a point at (x, y, z) stands on: the highest that is not
+        overhead, else the nearest."""
+        below = [height_on(grounds[0], x, y)] if grounds else []
+        below += [height_on(ground, x, y, GUARDRAIL_ON_DECK_M) for ground in grounds[1:]]
+        below = [h for h in below if h is not None and np.isfinite(h)]
+        under = [h for h in below if h <= z + GUARDRAIL_OVERHEAD_M]
+        if under:
+            return max(under)
+        return min(below, key=lambda h: abs(z - h)) if below else None
+
     def measured(points, sign):
         """Which points the object has, and each one's height against the ground."""
         have, heights = [], []
         for x, y, z in np.asarray(points, dtype=np.float64).reshape(-1, 3).tolist():
             _, _, distance = lookup.find((x, y, z))
             have.append(distance is not None and distance <= GUARDRAIL_POINT_REACH_M)
-            below = height_on(ground, x, y)
-            if below is not None and np.isfinite(below):
+            below = ground_under(x, y, z)
+            if below is not None:
                 heights.append(sign * (z - below))
         return np.array(have, dtype=bool), heights
 

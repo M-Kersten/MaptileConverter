@@ -122,23 +122,41 @@ def check_built_terrain(report: CheckReport, work_dir: Path, terrain) -> None:
     quads = int(built.get("quads", 0))
     others = int(built.get("faces", 0)) - quads
     mesh = terrain.mesh
-    want_vertices = len(mesh.vertices)
     want_quads = int((mesh.face_sizes == 4).sum())
     want_others = len(mesh.face_sizes) - want_quads
+
+    def places(points):
+        return {tuple(p) for p in np.rint(np.asarray(points)[:, :2] * 1000.0).astype(np.int64).tolist()}
+
+    # Blender builds the ground from its faces and counts a vertex once per
+    # place on the map, to the millimetre (`ground_summary._terrain_summary`),
+    # so the plan is counted the same way. A vertex no face uses is not in the
+    # model: Utrecht centre had four, the tops of quay walls whose faces had
+    # gone, and read 72770 vertices against 72774. Two a hair apart are one
+    # place: the corner of the wall band at the viaduct at Hazeldonk (RD
+    # 110018.879, 389388.894), 71092 against 71093.
+    on_face = np.zeros(len(mesh.vertices), dtype=bool)
+    on_face[np.asarray(mesh.face_loops, dtype=np.int64)] = True
+    planned, loose = set(), 0
     # The streets on the bridge decks are the ground's too: triangles over the
-    # sheet, on vertices of their own where they are not the street's.
-    # Blender counts a vertex once per place on the map, so one of theirs
-    # straight over one of the sheet's is the same vertex to it.
+    # sheet, on vertices of their own where they are not the street's. One of
+    # theirs straight over one of the sheet's is the same vertex to Blender.
     storey = getattr(getattr(terrain, "layers", terrain), "storey", None)
     if storey is not None and len(storey.vertices):
-        def places(xy):
-            return {tuple(p) for p in np.rint(np.asarray(xy)[:, :2] * 1000.0).astype(np.int64).tolist()}
-
-        want_vertices += len(places(storey.vertices) - places(mesh.vertices))
+        corners = np.asarray(storey.faces, dtype=np.int64).ravel()
+        on_face[corners[corners >= 0]] = True
+        own = np.zeros(len(storey.vertices), dtype=bool)
+        own[-1 - corners[corners < 0]] = True
+        planned |= places(storey.vertices[own])
+        loose += int((~own).sum())
         want_others += len(storey.faces)
+    planned |= places(mesh.vertices[on_face])
+    loose += int((~on_face).sum())
+    want_vertices = len(planned)
     plan = (
         f"a mesh of {want_vertices} vertices, {want_quads} quads and "
         f"{want_others} triangles"
+        + (f" ({loose} more vertices are on no face)" if loose else "")
     )
     report.add(
         "terrain_built_as_planned",

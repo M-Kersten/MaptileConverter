@@ -447,6 +447,129 @@ open(out, "w").write(json.dumps({"tops": tops, "error": error}))
 """
 
 
+_GUARDRAIL_RUN = r"""
+import json
+import sys
+
+import bpy
+import numpy as np
+
+blender, out = sys.argv[-2:]
+sys.path.insert(0, blender)
+from scene import ground_summary, structures
+
+# The sheet, 20 m by 10 m at 0, and over its east half a bridge's street 5 m up.
+vertices = np.array([
+    [0, 0, 0], [20, 0, 0], [20, 10, 0], [0, 10, 0],
+    [10, 0, 5], [20, 0, 5], [20, 10, 5], [10, 10, 5],
+], dtype=float)
+ground_summary._GROUND.clear()
+ground_summary._GROUND.update(
+    vertices=vertices, loops=np.arange(8), starts=np.array([0, 4]), sizes=np.array([4, 4]),
+    deck=np.array([False, True]),
+)
+# A post on the sheet beside the bridge, one on the sheet under it, one on its street.
+posts = json.loads(sys.argv[-3])
+corners, tops = [], []
+for x, ground in posts:
+    corners += [[x + dx, 5.0 + dy, ground - 0.10] for dx in (-0.05, 0.05) for dy in (-0.05, 0.05)]
+    tops.append([x, 5.0, ground + 0.75])
+mesh = bpy.data.meshes.new("rail")
+mesh.from_pydata(corners + tops, [], [])
+obj = bpy.data.objects.new("rail", mesh)
+bpy.context.scene.collection.objects.link(obj)
+structures._GUARDRAIL_POINTS.clear()
+structures._GUARDRAIL_POINTS.update(corners=np.array(corners), tops=np.array(tops))
+found = ground_summary._layered_summary({"objects": [], "guardrail_object": obj.name})
+open(out, "w").write(json.dumps(found.get("guardrail")))
+"""
+
+
+_TERRAIN_RUN = r"""
+import json
+import sys
+
+import bpy
+
+blender, out = sys.argv[-2:]
+sys.path.insert(0, blender)
+from scene import ground_summary
+
+# Ground that drops 2 m at a wall: the wall's top and its foot are one place.
+points = [(0, 0, 2), (1, 0, 2), (1, 1, 2), (0, 1, 2), (1, 0, 0), (1, 1, 0), (2, 0, 0), (2, 1, 0)]
+faces = [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 7, 5)]
+names = []
+for name, mine in (("one", faces), ("high", faces[:1]), ("low", faces[1:])):
+    used = sorted({i for face in mine for i in face})
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([points[i] for i in used], [], [tuple(used.index(i) for i in face) for face in mine])
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+found = {
+    "whole": ground_summary._terrain_summary(["one"]),
+    "cut": ground_summary._terrain_summary(["high", "low"]),
+}
+open(out, "w").write(json.dumps(found))
+"""
+
+
+@unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
+class TestTerrainSummaryInBlender(unittest.TestCase):
+    def test_the_ground_counts_the_same_however_it_is_cut_into_objects(self):
+        """A vertex counts once per place on the map: the top and the foot of
+        a wall the ground drops at are one, in one object as in two."""
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "run.py").write_text(_TERRAIN_RUN, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(folder / "run.py"), str(REPO_ROOT / "blender"),
+                 str(folder / "out.json")],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            found = json.loads((folder / "out.json").read_text(encoding="utf-8"))
+        self.assertEqual(found["whole"]["vertices"], 6)
+        self.assertEqual(found["cut"]["vertices"], 6)
+        self.assertEqual(found["whole"]["faces"], found["cut"]["faces"])
+
+
+@unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
+class TestGuardrailsInBlender(unittest.TestCase):
+    """How the summary measures the guardrails against the ground as built."""
+
+    def _measured(self, posts):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "run.py").write_text(_GUARDRAIL_RUN, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(folder / "run.py"), json.dumps(posts),
+                 str(REPO_ROOT / "blender"), str(folder / "out.json")],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            return json.loads((folder / "out.json").read_text(encoding="utf-8"))
+
+    def test_a_post_on_a_bridge_is_measured_against_its_street(self):
+        """The posts at the ends of the viaduct at Hazeldonk (RD 109880,
+        389430) stand on the street on its deck. Measured against the sheet
+        under it they read 0.19 m out of the ground; and a post on the ground
+        under a bridge does not stand on the street overhead."""
+        found = self._measured([[5.0, 0.0], [15.0, 0.0], [15.0, 5.0]])
+        self.assertEqual(found["posts_found"], 3)
+        self.assertAlmostEqual(found["foot_depth_min_m"], 0.10, places=3)
+        self.assertAlmostEqual(found["foot_depth_max_m"], 0.10, places=3)
+        self.assertAlmostEqual(found["rail_top_min_m"], 0.75, places=3)
+        self.assertAlmostEqual(found["rail_top_max_m"], 0.75, places=3)
+
+    def test_a_post_out_of_the_ground_still_reads_so(self):
+        found = self._measured([[5.0, 0.0], [15.0, 5.3]])
+        self.assertAlmostEqual(found["foot_depth_min_m"], -0.20, places=3)
+
+
 @unittest.skipUnless(HAVE_BPY, "needs the pip bpy module")
 class TestKerbsInBlender(unittest.TestCase):
     """The curb generator on walkways the layered ground hands it."""

@@ -60,11 +60,13 @@ def _layered_summary(layered: dict) -> dict:
             grounds.append((BVHTree.FromPolygons(flat, tris), flat, standing, tris))
         tree, flat, standing, tris = grounds[0]
 
-    def height_on(surface, x, y):
-        """The height of a (tree, flat, standing, triangles) surface straight below."""
+    def height_on(surface, x, y, reach=None):
+        """The height of a (tree, flat, standing, triangles) surface straight
+        below, or past its edge of its nearest point; with `reach`, None
+        further than that past its edge."""
         on_tree, on_flat, on_standing, on_tris = surface
-        point, _, index, _ = on_tree.find_nearest(Vector((x, y, 0.0)))
-        if index is None:
+        point, _, index, distance = on_tree.find_nearest(Vector((x, y, 0.0)))
+        if index is None or (reach is not None and distance > reach):
             return None
         a, b, c = on_tris[index]
         return barycentric_transform(
@@ -146,7 +148,7 @@ def _layered_summary(layered: dict) -> dict:
     guardrail = {}
     rail = bpy.data.objects.get(str(layered.get("guardrail_object") or ""))
     if rail is not None and tree is not None:
-        guardrail = _guardrail_summary(rail, (tree, flat, standing, tris), height_on)
+        guardrail = _guardrail_summary(rail, grounds, height_on)
     above = {
         role: {
             "min_m": round(float(np.min(values)), 4),
@@ -173,8 +175,11 @@ def _terrain_summary(names: list[str]) -> dict:
     """Vertex and face counts of the ground as built, for the checks to read.
 
     `names` is every object the ground is made of: their faces are added up
-    and their vertices counted once per place, since two objects meeting
-    along an edge each carry its vertices.
+    and their vertices counted once per place on the map, to the millimetre.
+    Two objects meeting along an edge each carry its vertices, and the top
+    and the foot of a wall the ground drops at are one place; counted so, the
+    number does not depend on how the ground is cut into objects
+    (`src/checks/terrain.py` counts the plan the same way).
     """
     objects = [bpy.context.scene.objects.get(n) for n in names]
     objects = [o for o in objects if o is not None and o.type == "MESH"]
@@ -193,10 +198,7 @@ def _terrain_summary(names: list[str]) -> dict:
         matrix = np.asarray(obj.matrix_world)
         places.append(co.reshape(-1, 3)[:, :2] @ matrix[:2, :2].T + matrix[:2, 3])
     places = np.concatenate(places)
-    vertices = (
-        len(places) if len(objects) == 1
-        else len(np.unique(np.rint(places * 1000.0).astype(np.int64), axis=0))
-    )
+    vertices = len(np.unique(np.rint(places * 1000.0).astype(np.int64), axis=0))
     return {
         "vertices": int(vertices),
         "faces": int(faces),

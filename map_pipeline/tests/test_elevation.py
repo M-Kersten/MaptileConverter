@@ -11,6 +11,17 @@ from src.elevation import _bilinear_on_grid, _fill_holes, _resample_to_grid
 from tests.helpers import REPO_ROOT, types_namespace
 
 
+def _grid_mesh():
+    """A terrain of 4 by 4 quads on 25 vertices, a metre apart."""
+    x, y = np.meshgrid(np.arange(5.0), np.arange(5.0))
+    first = (np.arange(4)[:, None] * 5 + np.arange(4)[None, :]).ravel()
+    return types_namespace(
+        vertices=np.column_stack([x.ravel(), y.ravel(), np.zeros(25)]),
+        face_sizes=np.full(16, 4),
+        face_loops=np.column_stack([first, first + 1, first + 6, first + 5]).ravel(),
+    )
+
+
 class TestElevation(unittest.TestCase):
     def test_nodata_is_masked_not_averaged(self):
         """AHN nodata is ~3.4e38; averaging it in would ruin the whole tile."""
@@ -370,8 +381,7 @@ class TestTerrainGrid(unittest.TestCase):
     def test_the_built_terrain_is_checked_against_the_grid(self):
         from src.checks import CheckReport, check_built_terrain
 
-        ground = types_namespace(mesh=types_namespace(
-            vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
+        ground = types_namespace(mesh=_grid_mesh())
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -389,13 +399,41 @@ class TestTerrainGrid(unittest.TestCase):
                     "terrain_exported_as_triangles", {c.name for c in report.checks}
                 )
 
+    def test_the_plan_is_counted_as_blender_counts_the_model(self):
+        """Blender builds the ground from its faces and counts a vertex once
+        per place on the map. Utrecht centre's plan had four vertices no face
+        used, the tops of quay walls whose faces had gone, and read 72770
+        vertices against 72774; the wall band at the viaduct at Hazeldonk has
+        two a hair apart, and the foot of a wall is straight under its top."""
+        from src.checks import CheckReport, check_built_terrain
+
+        mesh = _grid_mesh()
+        mesh.vertices = np.vstack([
+            mesh.vertices,
+            [[9.0, 9.0, 3.0]],              # on no face
+            mesh.vertices[6] + [0, 0, -2],   # the foot of a wall, under its top
+            mesh.vertices[7] + [2e-5, 0, 0],  # a hair from another
+        ])
+        # The last quad stands on the two new ones.
+        mesh.face_loops = mesh.face_loops.copy()
+        mesh.face_loops[-4:-2] = [26, 27]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "blender_summary.json").write_text(json.dumps(
+                {"terrain": {"faces": 16, "quads": 16, "vertices": 25}}
+            ))
+            report = CheckReport()
+            check_built_terrain(report, work, types_namespace(mesh=mesh))
+            verdict = {c.name: c for c in report.checks}["terrain_built_as_planned"]
+        self.assertTrue(verdict.passed, verdict.detail)
+        self.assertIn("1 more vertices are on no face", verdict.detail)
+
     def test_the_exported_terrain_is_checked_for_whole_quads(self):
         """A quad the FBX leaves whole is cut by Unity, not along the
         diagonal everything was placed on."""
         from src.checks import CheckReport, check_built_terrain
 
-        ground = types_namespace(mesh=types_namespace(
-            vertices=np.zeros((25, 3)), face_sizes=np.full(16, 4)))
+        ground = types_namespace(mesh=_grid_mesh())
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

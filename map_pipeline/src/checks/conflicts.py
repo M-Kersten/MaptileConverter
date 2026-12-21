@@ -22,6 +22,10 @@ from .report import CheckReport
 # metre over it, the olive patches in the yard and the street over the tram.
 COVER_SLACK_M = 0.02
 COVER_SHARE = 0.01
+# A street on a deck this far over the ballast is a bridge the train passes
+# under, not ground on the track: the street of the viaduct at Hazeldonk
+# (RD 109840, 389430), 8.2 m over the track, read as 140 m2 of asphalt on it.
+TRACK_HEADROOM_M = 4.0
 # What stands where nothing may (`sign_poles.KEEP_OFF`): this far inside a
 # lane, a cycle path, a parking bay or track; not what lies flat
 # (`sign_poles.LIES_FLAT`).
@@ -61,9 +65,10 @@ def ground_triangles(ground) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(ground["vertices"])[corners], face
 
 
-def top_at(tris: np.ndarray, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def top_at(tris: np.ndarray, xy: np.ndarray, under=None) -> tuple[np.ndarray, np.ndarray]:
     """The highest of `tris` at each point of `xy`, and which triangle that is
-    (-inf and -1 where none is)."""
+    (-inf and -1 where none is); with `under`, a height per point, the
+    highest that is no higher than that."""
     import shapely
 
     top, which = np.full(len(xy), -np.inf), np.full(len(xy), -1)
@@ -80,6 +85,11 @@ def top_at(tris: np.ndarray, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     u = (e2[:, 0] * e1[:, 1] - e1[:, 0] * e2[:, 1]) / det
     v = (e0[:, 0] * e2[:, 1] - e2[:, 0] * e0[:, 1]) / det
     z = a[:, 2] + u * (b[:, 2] - a[:, 2]) + v * (c[:, 2] - a[:, 2])
+    if under is not None:
+        low = z <= np.asarray(under, dtype=float)[point]
+        point, tri, z = point[low], tri[low], z[low]
+        if not len(point):
+            return top, which
     order = np.lexsort((z, point))
     point, tri, z = point[order], tri[order], z[order]
     last = np.r_[point[1:] != point[:-1], True]
@@ -89,15 +99,24 @@ def top_at(tris: np.ndarray, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def ground_over_track(ground, rails) -> dict:
     """How much of the ballast the ground lies over (`COVER_SLACK_M`), in
-    m2, of how much, and by the ground's material."""
+    m2, of how much, and by the ground's material.
+
+    The streets on the bridge decks are ground too: one laid on the track it
+    shares a deck with counts, one `TRACK_HEADROOM_M` over the track is the
+    bridge the train passes under."""
     import shapely
 
     bed = np.asarray(rails["ballast_tris"])
     if not len(bed):
         return {"covered_m2": 0.0, "ballast_m2": 0.0, "by_material": {}}
     tris, face = ground_triangles(ground)
+    on_deck = np.asarray(ground["face_deck"])[face] >= 0
     middle = bed.mean(axis=1)
-    top, which = top_at(tris, middle[:, :2])
+    top, which = np.full(len(middle), -np.inf), np.full(len(middle), -1)
+    for part, under in ((~on_deck, None), (on_deck, middle[:, 2] + TRACK_HEADROOM_M)):
+        z, tri = top_at(tris[part], middle[:, :2], under)
+        higher = z > top
+        top[higher], which[higher] = z[higher], np.flatnonzero(part)[tri[higher]]
     covered = top > middle[:, 2] + COVER_SLACK_M
     area = shapely.area(shapely.polygons(bed[:, :, :2]))
     names = np.asarray(ground["material_names"])[np.asarray(ground["face_material"])]

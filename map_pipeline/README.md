@@ -3723,7 +3723,9 @@ rather than the distances the rails were laid out by) and
 `guardrails_stand_on_the_ground` (read back from Blender: the object has every
 post foot and rail top the layout placed, no corner of any foot is less than
 8 cm into the ground as built, so none is in the air, and the top of the
-rail's face is within 2 cm of 0.75 m above that ground at every post).
+rail's face is within 2 cm of 0.75 m above that ground at every post; where a
+post stands on a bridge that ground is the street on its deck, and never the
+street of a bridge overhead).
 
 `web_view_written` says whether the 3D view was written. It only ever warns:
 the model is whole without it, and the page writes the view from the `.blend`
