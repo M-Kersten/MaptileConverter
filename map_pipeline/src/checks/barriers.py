@@ -19,6 +19,8 @@ REACHING_DOWN = tuple(
     name for name, row in WALL_CLASSES.items()
     if row.foot_on in ("lower side", "water") or row.top_over == "water"
 )
+# And those that hold a fall back, as tall as the fall is.
+HOLDING_BACK = tuple(name for name, row in WALL_CLASSES.items() if row.foot_on == "lower side")
 
 
 def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mouths=None) -> None:
@@ -117,8 +119,9 @@ def check_barriers(report: CheckReport, barriers, sampler=None, deck_at=None, mo
         # mistake. The awnings used to be measured too, and one 8 m up over a
         # station forecourt sat exactly on the limit. A retaining wall stands
         # as tall as the fall it holds back: 9 m beside the Maasdeltatunnel's
-        # north cutting.
-        standing = all_but(("awning", "canopy", "retaining_wall"))
+        # north cutting, and 10 m where the wing walls of the viaduct at
+        # Hazeldonk hold its ramp over the A16.
+        standing = all_but(("awning", "canopy", *HOLDING_BACK))
         tallest = float(above[standing].max()) if standing.any() else 0.0
         where_tall = vertices[np.flatnonzero(standing)[np.argmax(above[standing])]] if standing.any() else None
         report.add(

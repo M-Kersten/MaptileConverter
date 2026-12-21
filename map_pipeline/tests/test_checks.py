@@ -94,6 +94,11 @@ class TestBarrierHeightCheck(unittest.TestCase):
     def test_nor_a_retaining_wall_as_tall_as_its_cutting_is_deep(self):
         self.assertTrue(self._verdict(self._barriers("retaining_wall", 9.0)).passed)
 
+    def test_nor_a_wall_the_ground_drops_at_as_tall_as_the_drop(self):
+        """The wing walls of the viaduct at Hazeldonk hold its ramp 8.4 m over
+        the A16: stood on their lower side they are 10 m of wall."""
+        self.assertTrue(self._verdict(self._barriers("holding_wall", 10.0)).passed)
+
     def test_a_parapet_is_measured_from_its_deck_and_a_wall_under_it_from_the_bed(self):
         """Over a canal the ground is the bed. A parapet stands on the deck
         four metres up; a wall the BGT puts under the bridge stands in the
