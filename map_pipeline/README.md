@@ -360,6 +360,33 @@ The view needs WebGL2, which every current browser has. A texture larger than
 8192 px, an aerial over two kilometres at High detail, is scaled down to fit
 the graphics card.
 
+#### Controleplekken and the board
+
+**A place that went wrong once is looked at after every build.** The tests
+check each rule alone; the faults that came back (a bridge end left out, a
+platform cut off at an underpass, a tunnel mouth in the street) came from rules
+meeting in one scene, and were found by flying round the 3D view. A
+*controleplek* keeps such a place: the pin in the toolbar saves where the
+camera looks, a name, what is wrong there and which layers are off, into
+`golden/hotspots/<plaats>.json` (`src/hotspots.py`).
+
+The spots are in RD and NAP, not in a model's own metres, so every build whose
+square holds one shows it, whatever it is called and wherever its origin is:
+`utrecht-fix-test`, `re-check` and `uuuuu` share the spots of
+`golden/hotspots/utrecht.json`. The file is meant to be edited by hand as well:
+`hide` lists layers by their collection name (`"Buildings"`) to switch off for
+the picture.
+
+**Controlebord** (or `#3d/<area>/bord` as the address) takes a picture from
+each spot on the square, in the browser from the view itself, once the photos
+and facades are in, and sets it beside the picture of the build before. The
+pictures are a cache in `work/_hotspots/<spot>/`, named after the time of the
+`model.blend` they show, so "the build before" is the newest picture of an
+older model of the same place, under any name. A spot without a picture of
+this build gets one when the board opens; *Alles vastleggen* takes them all
+again, after a spot's camera or `hide` was changed, for instance. A picture of
+the build before that was taken with another camera stays as it was.
+
 ### The command line
 
 ```bash

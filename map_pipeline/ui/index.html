@@ -642,6 +642,35 @@
                  padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
   #measureCard .ihead { display: flex; align-items: center; justify-content: space-between; }
   #measureCard .kv { white-space: pre-wrap; margin: 0; }
+  #viewSpot[aria-pressed="true"], #viewBoard[aria-pressed="true"] { background: var(--bg-200); color: var(--signal-bright); }
+  #spotCard { left: 16px; bottom: 52px; width: 400px; max-width: calc(100% - 32px); max-height: calc(100% - 160px);
+             overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; z-index: 2; }
+  #spotCard .ihead { display: flex; align-items: center; justify-content: space-between; }
+  #spotCard textarea.field { height: auto; padding: 8px 12px; resize: vertical; font: inherit; font-size: 15px; }
+  #spotError { color: var(--signal-bright); }
+  /* The board: over the model, which still draws behind it so each picture
+     is taken from the view itself. Two pictures a spot: this build, the one
+     before. */
+  #boardPanel { top: 88px; left: 16px; right: 16px; bottom: 16px; padding: 16px; display: flex;
+                flex-direction: column; gap: 12px; z-index: 3; }
+  #boardPanel .ihead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  #boardPanel .buttons { display: flex; gap: 8px; flex: none; }
+  #boardGrid { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; gap: 12px;
+               grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr)); align-content: start; }
+  .spot { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line);
+          border-radius: var(--radius-md); background: var(--glass-deep); }
+  .spot.busy { border-color: var(--signal-bright); }
+  .spot .shead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .spot h3 { font-size: 15px; line-height: 20px; overflow-wrap: anywhere; }
+  .spot .note { font-size: 13px; line-height: 18px; color: var(--text-secondary); }
+  .spot .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .spot figure { margin: 0; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .spot figure button { padding: 0; border: 0; background: var(--bg-000); border-radius: var(--radius-sm);
+                        aspect-ratio: 16 / 10; overflow: hidden; cursor: pointer; display: grid; place-items: center;
+                        color: var(--text-subtle); font-size: 12px; }
+  .spot figure img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .spot figcaption { font-size: 11px; line-height: 14px; color: var(--text-muted);
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #viewerLayers { top: 88px; right: 16px; width: 320px; max-width: calc(100% - 32px); max-height: calc(100% - 180px);
                   overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 4px; }
   .lrow { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; }
@@ -682,18 +711,20 @@
     #viewerLayers { top: auto; left: auto; right: 12px; bottom: 80px; max-height: 50%; display: none; }
     #viewerLayers.shown:not([hidden]) { display: flex; }
     #viewerInfo { left: 12px; bottom: 80px; max-width: calc(100% - 24px); }
+    #spotCard { left: 12px; bottom: 80px; max-width: calc(100% - 24px); }
+    #boardPanel { top: 72px; left: 12px; right: 12px; bottom: 80px; }
     #viewerCoords { left: 12px; bottom: 80px; }
     #viewerHint { display: none; }
   }
   @media (max-width: 1100px) {
     #viewerTools .label { display: none; }
-    #viewOverview, #viewTop, #viewWire, #viewMeasure { width: 40px; padding: 0; }
+    #viewOverview, #viewTop, #viewWire, #viewMeasure, #viewBoard { width: 40px; padding: 0; }
   }
   @media (max-width: 640px) {
     #viewerMeta { display: none; }
     #viewerTools { padding: 6px; gap: 0; }
     #viewerTools .btn { padding: 0 8px; }
-    #viewerTools .btn.icon, #viewOverview, #viewTop, #viewWire, #viewMeasure { width: 38px; padding: 0; }
+    #viewerTools .btn.icon, #viewOverview, #viewTop, #viewWire, #viewMeasure, #viewBoard { width: 38px; padding: 0; }
     #viewerTools .help { margin: 0 6px; }
     #measureCard { bottom: 80px; }
     #measureCard .kv { font-size: 11px; }
@@ -1133,6 +1164,15 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17 17 3l4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></svg>
       <span class="label">Meten</span>
     </button>
+    <button class="btn ghost icon" id="viewSpot" aria-pressed="false" aria-label="Plek bewaren"
+      title="Bewaar deze weergave als controleplek: na elke bouw wordt hij hier weer bekeken">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
+    </button>
+    <button class="btn ghost" id="viewBoard" aria-pressed="false" aria-label="Controlebord"
+      title="Controlebord: elke controleplek in dit gebied, deze bouw naast de vorige">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></svg>
+      <span class="label">Controlebord</span>
+    </button>
     <button class="btn ghost icon" id="viewShare" aria-label="Link naar deze weergave kopiëren"
       title="Link naar dit model, met deze camera, kopiëren">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
@@ -1142,7 +1182,7 @@
     </button>
     <button class="btn ghost" id="toggleViewerLayers" aria-controls="viewerLayers">Lagen</button>
     <span class="help" tabindex="0" role="button" aria-label="Over de bediening"
-      data-tip="<b>Muis:</b> slepen verschuift, rechts slepen of Shift + slepen draait en kantelt, scrollen zoomt naar de cursor, dubbelklik vliegt erheen. Klik op iets om te zien wat het is en waar het ligt. <b>Wireframe</b> (of Z) toont de edges op een model zonder textures: quads zoals Blender ze toont, of met Shift + Z de triangles zoals Unity ze krijgt; die van het aangeklikte object in oranje. <b>Meten</b> (of M): klik twee punten voor de afstand en het hoogteverschil. Zoek een object of BAG-id boven de lagen. De knop met de schakels kopieert een link naar precies deze weergave. <b>Touch:</b> één vinger verschuift, twee vingers zoomen, draaien en kantelen. <b>Toetsen:</b> pijltjes verschuiven, Shift + pijltjes draaien en kantelen, + en − zoomen, Home toont het hele gebied.">?</span>
+      data-tip="<b>Muis:</b> slepen verschuift, rechts slepen of Shift + slepen draait en kantelt, scrollen zoomt naar de cursor, dubbelklik vliegt erheen. Klik op iets om te zien wat het is en waar het ligt. <b>Wireframe</b> (of Z) toont de edges op een model zonder textures: quads zoals Blender ze toont, of met Shift + Z de triangles zoals Unity ze krijgt; die van het aangeklikte object in oranje. <b>Meten</b> (of M): klik twee punten voor de afstand en het hoogteverschil. Zoek een object of BAG-id boven de lagen. De knop met de schakels kopieert een link naar precies deze weergave. <b>Speld:</b> bewaar deze weergave als controleplek. <b>Controlebord</b> legt elke controleplek in dit gebied vast en zet de foto naast die van de vorige bouw. <b>Touch:</b> één vinger verschuift, twee vingers zoomen, draaien en kantelen. <b>Toetsen:</b> pijltjes verschuiven, Shift + pijltjes draaien en kantelen, + en − zoomen, Home toont het hele gebied.">?</span>
   </nav>
 
   <aside class="float" id="viewerLayers" aria-label="Lagen in het model">
@@ -1193,6 +1233,48 @@
       </button>
     </div>
     <div class="kv" id="measureText"></div>
+  </section>
+
+  <section class="float" id="spotCard" aria-label="Controleplek bewaren" hidden>
+    <div class="ihead">
+      <span class="overline">Controleplek bewaren</span>
+      <button class="btn ghost icon" id="spotClose" aria-label="Niet bewaren">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p class="muted caption">Deze camera wordt bewaard in RD en NAP, dus elke bouw van dit stuk Nederland toont hem op het controlebord, ook onder een andere naam.</p>
+    <div>
+      <label class="flabel" for="spotTitle">Naam</label>
+      <input class="field" id="spotTitle" maxlength="80" placeholder="Bijvoorbeeld: Brug Oudegracht, borstwering">
+    </div>
+    <div>
+      <label class="flabel" for="spotNote">Wat is hier mis</label>
+      <textarea class="field" id="spotNote" rows="3" maxlength="600" placeholder="Wat je ziet, en wat je zou verwachten"></textarea>
+    </div>
+    <div>
+      <label class="flabel" for="spotPlace">Plaats (bestand in golden/hotspots)</label>
+      <input class="field" id="spotPlace" list="spotPlaces" maxlength="48" placeholder="utrecht">
+      <datalist id="spotPlaces"></datalist>
+    </div>
+    <p class="muted caption" id="spotLayers"></p>
+    <p class="caption" id="spotError" role="alert" hidden></p>
+    <div class="buttons"><button class="btn" id="spotSave">Bewaren</button></div>
+  </section>
+
+  <section class="float" id="boardPanel" aria-label="Controlebord" hidden>
+    <div class="ihead">
+      <div>
+        <span class="overline">Controlebord</span>
+        <p class="small muted" id="boardStatus" aria-live="polite"></p>
+      </div>
+      <div class="buttons">
+        <button class="btn" id="boardCapture">Alles vastleggen</button>
+        <button class="btn ghost icon" id="boardClose" aria-label="Controlebord sluiten">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="boardGrid"></div>
   </section>
 
   <div id="viewerCoords" aria-live="off"></div>
@@ -3877,13 +3959,13 @@ const hashFor = (name, camera) => `#3d/${encodeURIComponent(name)}` + (camera
 /* #3d/<name>, and after it the camera as the address last had it:
    /c=x,y,z,distance,yaw,pitch in the model's own metres and radians. */
 function parseHash(hash) {
-  const match = /^#3d\/([^/]+)(?:\/c=([-\d.,]+))?$/.exec(hash);
+  const match = /^#3d\/([^/]+)(?:\/c=([-\d.,]+)|\/(bord))?$/.exec(hash);
   if (!match) return null;
   const numbers = (match[2] || "").split(",").map(Number);
   const camera = numbers.length === 6 && numbers.every(Number.isFinite)
     ? { target: numbers.slice(0, 3), distance: numbers[3], yaw: numbers[4], pitch: numbers[5] }
     : null;
-  return { name: decodeURIComponent(match[1]), camera };
+  return { name: decodeURIComponent(match[1]), camera, board: !!match[3] };
 }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -3917,6 +3999,7 @@ function disposeViewer() {
 
 function hide3d() {
   viewerRun++;
+  resetSpotPanels();
   setMeasure(false);
   disposeViewer();
   viewerArea = null;
@@ -3924,9 +4007,10 @@ function hide3d() {
   clearTimeout(hintTimer);
 }
 
-async function open3d(area, { push = true, retry = false, camera = null } = {}) {
+async function open3d(area, { push = true, retry = false, camera = null, board = false } = {}) {
   if (!area) return;
   const run = ++viewerRun;
+  resetSpotPanels();
   disposeViewer();
   viewerArea = area;
   hideTip();
@@ -4006,6 +4090,7 @@ async function open3d(area, { push = true, retry = false, camera = null } = {}) 
     for (const kind of ["pointerdown", "wheel"]) {
       $("viewerCanvas").addEventListener(kind, () => $("viewerHint").classList.add("gone"), { once: true });
     }
+    if (board) setBoard(true);
   } catch (err) {
     if (run !== viewerRun || (err && err.name === "AbortError")) return;
     fail3d(`Het model kon niet worden geladen: ${err && err.message ? err.message : err}`);
@@ -4234,7 +4319,7 @@ let cameraTimer = null;
 function rememberCamera() {
   clearTimeout(cameraTimer);
   cameraTimer = setTimeout(() => {
-    if (!viewer || !viewerArea || $("view3d").hidden) return;
+    if (!viewer || !viewerArea || $("view3d").hidden || boardOpen) return;
     const here = parseHash(location.hash);
     if (!here || here.name !== viewerArea.name) return;
     history.replaceState(history.state, "", hashFor(viewerArea.name, viewer.getCamera()));
@@ -4253,13 +4338,252 @@ $("viewShare").onclick = async () => {
     prompt("Kopieer deze link naar het model, met deze camera:", url);
     return;
   }
+  flashHint("Link naar deze weergave gekopieerd");
+};
+
+function flashHint(text, ms = 2500) {
   const hint = $("viewerHint");
-  hint.textContent = "Link naar deze weergave gekopieerd";
+  hint.textContent = text;
   hint.hidden = false;
   hint.classList.remove("gone");
   clearTimeout(hintTimer);
-  hintTimer = setTimeout(() => hint.classList.add("gone"), 2500);
+  hintTimer = setTimeout(() => hint.classList.add("gone"), ms);
+}
+
+/* ---------- controleplekken: the places to look at after every build ----------
+   Kept in RD and NAP in golden/hotspots/<plaats>.json, so every build of the
+   same square shows them. The board takes a picture from each, from the
+   view itself, and sets it beside the picture of the build before. */
+let spotCardOpen = false, boardOpen = false, boardRun = 0, boardSpots = [];
+
+async function fetchSpots(name) {
+  const r = await fetch(`/api/hotspots?name=${encodeURIComponent(name)}`);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+
+/* Both closed and any capture stopped, without touching the address: for a
+   model that opens or closes. */
+function resetSpotPanels() {
+  boardRun++;
+  boardOpen = spotCardOpen = false;
+  $("boardPanel").hidden = $("spotCard").hidden = true;
+  $("viewBoard").setAttribute("aria-pressed", "false");
+  $("viewSpot").setAttribute("aria-pressed", "false");
+}
+
+const hiddenLayers = () => viewer ? viewer.layers.filter(l => !l.visible).map(l => l.name) : [];
+
+function setSpotCard(on) {
+  spotCardOpen = !!(on && viewer && viewerArea);
+  $("spotCard").hidden = !spotCardOpen;
+  $("viewSpot").setAttribute("aria-pressed", String(spotCardOpen));
+  if (!spotCardOpen) return;
+  if (boardOpen) setBoard(false);
+  $("spotError").hidden = true;
+  const off = hiddenLayers();
+  $("spotLayers").textContent = off.length
+    ? `Uit in de foto, zoals nu: ${off.map(layerLabel).join(", ")}.`
+    : "Alle lagen staan aan; zet er een uit om eronder te kijken.";
+  const name = viewerArea.name;
+  fetchSpots(name).then(data => {
+    $("spotPlaces").innerHTML = data.places.map(p => `<option value="${escapeHtml(p)}">`).join("");
+    // The place file the spots here are already in, or one named after the area.
+    if (!$("spotPlace").value) {
+      $("spotPlace").value = (data.spots[0] && data.spots[0].place) || name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+    }
+  }).catch(() => {});
+  $("spotTitle").focus();
+}
+
+function spotError(text) {
+  $("spotError").textContent = text;
+  $("spotError").hidden = false;
+}
+
+$("viewSpot").onclick = () => setSpotCard(!spotCardOpen);
+$("spotClose").onclick = () => setSpotCard(false);
+$("spotSave").onclick = async () => {
+  if (!viewer || !viewerArea) return;
+  const title = $("spotTitle").value.trim();
+  if (!title) { spotError("Geef de plek een naam."); $("spotTitle").focus(); return; }
+  $("spotSave").disabled = true;
+  try {
+    const r = await fetch("/api/hotspots/add", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: viewerArea.name, title, note: $("spotNote").value,
+                             place: $("spotPlace").value, camera: viewer.getCamera(), hide: hiddenLayers() })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || r.status);
+    $("spotTitle").value = "";
+    $("spotNote").value = "";
+    setSpotCard(false);
+    flashHint(`Bewaard in golden/hotspots/${data.place}.json`, 4000);
+  } catch (err) {
+    spotError(`Niet bewaard: ${err && err.message ? err.message : err}`);
+  } finally {
+    $("spotSave").disabled = false;
+  }
 };
+
+/* The board's address is the model's, with /bord after it. */
+function setBoard(on) {
+  boardOpen = !!(on && viewer && viewerArea);
+  boardRun++;
+  $("boardPanel").hidden = !boardOpen;
+  $("viewBoard").setAttribute("aria-pressed", String(boardOpen));
+  if (viewerArea && parseHash(location.hash)) {
+    history.replaceState(history.state, "", boardOpen
+      ? `${hashFor(viewerArea.name)}/bord` : hashFor(viewerArea.name, viewer && viewer.getCamera()));
+  }
+  if (boardOpen) {
+    if (spotCardOpen) setSpotCard(false);
+    loadBoard({ capture: "missing" });
+  }
+}
+
+$("viewBoard").onclick = () => setBoard(!boardOpen);
+$("boardClose").onclick = () => setBoard(false);
+$("boardCapture").onclick = () => loadBoard({ capture: "all" });
+
+/* The spots on this square, then a picture of each that has none of this
+   build yet (or of all of them, when asked again). */
+async function loadBoard({ capture = "missing" } = {}) {
+  const run = ++boardRun;
+  const name = viewerArea.name;
+  $("boardStatus").textContent = "Controleplekken laden";
+  $("boardCapture").disabled = true;
+  let data;
+  try {
+    data = await fetchSpots(name);
+  } catch {
+    $("boardStatus").textContent = "De lokale server is niet bereikbaar.";
+    return;
+  }
+  if (run !== boardRun) return;
+  boardSpots = data.spots;
+  renderBoard();
+  if (!boardSpots.length) {
+    $("boardStatus").textContent = "Nog geen controleplekken in dit gebied. Bewaar er een met de speld in de werkbalk.";
+    $("boardCapture").disabled = false;
+    return;
+  }
+  const todo = boardSpots.filter(s => capture === "all" || !s.shot);
+  if (todo.length) await captureSpots(todo, run);
+  if (run !== boardRun) return;
+  $("boardCapture").disabled = false;
+  const failed = boardSpots.filter(s => s.error).length;
+  $("boardStatus").textContent = `${boardSpots.length} ${boardSpots.length === 1 ? "plek" : "plekken"}, `
+    + `deze bouw (links) naast de vorige (rechts).`
+    + (failed ? ` ${failed} niet vastgelegd.` : "");
+}
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
+
+/* Each spot from its camera, with its layers off and all others on; then
+   the view goes back to where it was, with the layers as they were. */
+let captureRestore = null;
+async function captureSpots(spots, run) {
+  // What to put back after; dropped by a spot chosen meanwhile, which then
+  // keeps the view.
+  const restore = captureRestore = { camera: viewer.getCamera(), layers: viewer.layers.map(l => l.visible) };
+  $("boardStatus").textContent = "Wachten tot de foto's en gevels er zijn";
+  await Promise.resolve(viewer.texturesReady).catch(() => {});
+  try {
+    for (const [i, spot] of spots.entries()) {
+      if (run !== boardRun || !viewer) return;
+      $("boardStatus").textContent = `Vastleggen: ${i + 1} van ${spots.length}, ${spot.title}`;
+      const card = document.querySelector(`.spot[data-id="${CSS.escape(spot.id)}"]`);
+      if (card) card.classList.add("busy");
+      const hide = new Set(spot.hide || []);
+      viewer.layers.forEach(l => viewer.setLayerVisible(l.index, !hide.has(l.name)));
+      viewer.flyTo(spot.camera, false);
+      // A frame or two for what the view does on its own after a move.
+      await nextFrame();
+      await nextFrame();
+      if (run !== boardRun || !viewer) return;
+      const image = viewer.snapshot(960).toDataURL("image/jpeg", 0.86);
+      try {
+        const r = await fetch("/api/hotspots/shot", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: viewerArea.name, id: spot.id, image })
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || r.status);
+        spot.shot = data.shot;
+        spot.error = null;
+      } catch (err) {
+        spot.error = String(err && err.message ? err.message : err);
+      }
+      if (run === boardRun) renderSpot(spot);
+    }
+  } finally {
+    if (viewer && captureRestore === restore) {
+      viewer.layers.forEach((l, k) => viewer.setLayerVisible(l.index, restore.layers[k]));
+      viewer.flyTo(restore.camera, false);
+    }
+    if (captureRestore === restore) captureRestore = null;
+  }
+}
+
+function renderBoard() {
+  const grid = $("boardGrid");
+  grid.innerHTML = "";
+  for (const spot of boardSpots) {
+    const card = document.createElement("article");
+    card.className = "spot";
+    card.dataset.id = spot.id;
+    grid.appendChild(card);
+    renderSpot(spot);
+  }
+}
+
+function shotFigure(shot, label, empty) {
+  if (!shot) {
+    return `<figure><button type="button" disabled>${escapeHtml(empty)}</button>`
+      + `<figcaption>${escapeHtml(label)}</figcaption></figure>`;
+  }
+  const when = whenText(shot.built);
+  return `<figure><a href="${escapeHtml(shot.url)}" target="_blank" rel="noopener" title="Op ware grootte">`
+    + `<img src="${escapeHtml(shot.url)}?t=${Date.now()}" alt="${escapeHtml(label)}" loading="lazy"></a>`
+    + `<figcaption>${escapeHtml(label)}: ${escapeHtml(shot.area)}, ${escapeHtml(when)}</figcaption></figure>`;
+}
+
+function renderSpot(spot) {
+  const card = document.querySelector(`.spot[data-id="${CSS.escape(spot.id)}"]`);
+  if (!card) return;
+  card.classList.remove("busy");
+  card.innerHTML = `
+    <div class="shead">
+      <h3>${escapeHtml(spot.title)}</h3>
+      <button class="btn ghost" type="button" data-go>Ga erheen</button>
+    </div>
+    ${spot.note ? `<p class="note">${escapeHtml(spot.note)}</p>` : ""}
+    <div class="pair">
+      ${shotFigure(spot.shot, "Deze bouw", spot.error ? `Mislukt: ${spot.error}` : "Nog niet vastgelegd")}
+      ${shotFigure(spot.before, "Vorige", "Geen eerdere bouw")}
+    </div>`;
+  card.querySelector("[data-go]").onclick = () => goToSpot(spot);
+}
+
+/* Close the board and fly to the spot, with its layers as in its picture. */
+function goToSpot(spot) {
+  captureRestore = null;
+  setBoard(false);
+  const hide = new Set(spot.hide || []);
+  for (const l of viewer.layers) {
+    viewer.setLayerVisible(l.index, !hide.has(l.name));
+    const row = document.querySelector(`.lrow[data-layer="${l.index}"]`);
+    if (row) {
+      row.classList.toggle("off", hide.has(l.name));
+      row.querySelector("input").checked = !hide.has(l.name);
+    }
+  }
+  viewer.flyTo(spot.camera);
+  flashHint(spot.title, 4000);
+}
 
 /* Search: by object name or anything an object carries, a BAG id above all. */
 let findTimer = null;
@@ -4372,7 +4696,9 @@ function route() {
     const area = areas.find(a => a.name === here.name);
     if (area && (!viewerArea || viewerArea.name !== area.name)) {
       viewerPushed = true;
-      open3d(area, { push: false, camera: here.camera });
+      open3d(area, { push: false, camera: here.camera, board: here.board });
+    } else if (area && viewer && here.board !== boardOpen) {
+      setBoard(here.board);
     }
     return;
   }
@@ -4410,6 +4736,10 @@ document.addEventListener("keydown", e => {
     e.preventDefault();
     return;
   }
+  if (e.key === "Escape" && !$("view3d").hidden && !tipOwner && (boardOpen || spotCardOpen)) {
+    if (boardOpen) setBoard(false); else setSpotCard(false);
+    return;
+  }
   if (e.key === "Escape" && !$("view3d").hidden && !tipOwner && measuring) {
     setMeasure(false);
     return;
@@ -4426,7 +4756,7 @@ function openFromAddress() {
   const here = parseHash(location.hash);
   if (here) {
     const area = areas.find(a => a.name === here.name);
-    if (area && can3d(area)) open3d(area, { push: false, camera: here.camera });
+    if (area && can3d(area)) open3d(area, { push: false, camera: here.camera, board: here.board });
     else navigate("", { replace: true });
     return;
   }

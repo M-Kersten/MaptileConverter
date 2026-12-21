@@ -611,9 +611,26 @@ export class Viewer {
     progress("build", 1, 1);
     this.redraw();
     // Geometry first, so the model is there to look at while the photos
-    // come in; they replace a grey placeholder one by one.
-    this.loadTextures(json, textureBase, progress);
+    // come in; they replace a grey placeholder one by one. `texturesReady`
+    // settles when the last is in, for a picture that should have them all.
+    this.texturesReady = this.loadTextures(json, textureBase, progress);
     return this.summary;
+  }
+
+  /* The view as it is now, `width` pixels across and `aspect` wide to high:
+     drawn at once and copied in the same task, while the drawing buffer
+     still holds it (the context does not keep it for later). The middle of
+     the view, so pictures from windows of other shapes line up. */
+  snapshot(width = 960, aspect = 1.6) {
+    if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
+    this.draw(performance.now());
+    const { width: cw, height: ch } = this.canvas;
+    const sw = Math.min(cw, ch * aspect), sh = sw / aspect;
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(Math.min(width, sw)));
+    out.height = Math.max(1, Math.round(out.width / aspect));
+    out.getContext("2d").drawImage(this.canvas, (cw - sw) / 2, (ch - sh) / 2, sw, sh, 0, 0, out.width, out.height);
+    return out;
   }
 
   build(gltf, bin) {
