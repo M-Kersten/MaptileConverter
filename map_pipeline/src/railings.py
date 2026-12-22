@@ -108,18 +108,14 @@ def _box_rail(a, b, size):
     return tris
 
 
-def guarded_area(bbox, fetch_current, fetch_kwargs: dict):
+def guarded_area(plan):
     """Within `GUARDED_M` of any BGT wall, fence or parapet, as one shape."""
     import shapely
     from shapely.geometry import shape
 
     lines = []
     for collection in ("scheiding_lijn", "scheiding_vlak"):
-        try:
-            features, _ = fetch_current(collection, bbox, class_field="plus_type", **fetch_kwargs)
-        except Exception:  # noqa: BLE001 - unguarded is the safe side
-            continue
-        for feature in features:
+        for feature in plan.features(collection):
             try:
                 geometry = shapely.force_2d(shape(feature.get("geometry")))
             except Exception:  # noqa: BLE001 - one broken outline

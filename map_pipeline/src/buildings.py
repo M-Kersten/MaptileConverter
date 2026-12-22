@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterator, Sequence
 import numpy as np
 import requests
 
-from .facade_uv import fit_wall_u, tile_widths
+from .building_shape import footprint_area, footprint_shape, is_slender
 from .geo import BBox
 from .http_util import (
     ServiceError,
@@ -70,8 +70,36 @@ class Building:
     storeys_known: bool = True
     footprint_m2: float = 0.0
     archetype: int = 0
+    # What TOP10NL or the monument register says the building is: "kerk",
+    # "toren", "parkeerdak, parkeerdek, parkeergarage". Empty for most.
+    landmark: str = ""
+    # What it is called: OpenStreetMap's name on its BAG id, or TOP10NL's.
+    landmark_name: str = ""
+    # The names of the shops, cafes and offices OpenStreetMap places in it.
+    occupants: list = field(default_factory=list)
+    # Its address from the BAG (src/addresses.py) and how many units have one.
+    address: str = ""
+    address_count: int = 0
+    # The rijksmonument number, when the building is one.
+    monument: int | None = None
+    monument_category: str = ""
+    monument_subcategory: str = ""
+    # Every BAG function group in the building, and how many units it holds:
+    # None when the BAG was not read, 0 for a building with nothing in it.
+    functions: frozenset = frozenset()
+    units: int | None = None
+    # What the building is, from OpenStreetMap, TOP10NL, the monument
+    # register, the BAG and its shape (src/kinds.py): "church", "barn".
+    kind: str = ""
+    # What its ground floor is, from the points inside it: "horeca", "hotel".
+    ground_kind: str = ""
     # Filled in when the ground storey is split off; carries its own material.
     ground_wall_tris: np.ndarray = field(
+        default_factory=lambda: np.zeros((0, 3, 3), dtype=np.float64)
+    )
+    # The lining of a tunnel through the building where a road or water runs
+    # under it: side walls and a ceiling, in concrete (`passages`).
+    passage_tris: np.ndarray = field(
         default_factory=lambda: np.zeros((0, 3, 3), dtype=np.float64)
     )
 
@@ -117,10 +145,10 @@ class BuildingSet:
     # model built during an outage can differ from one built the week before.
     source: str = "api"
     source_version: str = ""
-    # Looks allocated to each era, filled in once the buildings are known.
-    # The facade stage has to generate exactly these textures, in this order,
-    # or a building wears the wrong wall. See facade.LookPlan.
-    facade_looks: tuple[int, ...] = ()
+    # How many buildings TOP10NL typed and how many rijksmonumenten were placed.
+    landmark_stats: dict = field(default_factory=dict)
+    # Where roads and water run under buildings (`passages.PassageStats`).
+    passages: object | None = None
 
     def __len__(self) -> int:
         return len(self.buildings)
@@ -137,6 +165,7 @@ class BuildingSet:
             "pages_fetched": self.pages_fetched,
             "source": self.source,
             **({"source_version": self.source_version} if self.source_version else {}),
+            **({"passages": self.passages.summary()} if self.passages is not None else {}),
             "skipped_no_geometry": self.skipped_no_geometry,
             "skipped_degenerate": self.skipped_degenerate,
             "degenerate_source_surfaces": self.degenerate_surfaces,
@@ -562,11 +591,10 @@ def _extract_feature(
     if floors == 0:
         floors = max(1, int(round(wall_height / DEFAULT_FLOOR_HEIGHT_M)))
 
-    footprint = attributes.get("b3_opp_grond")
     try:
-        footprint = float(footprint) if footprint is not None else 0.0
+        registered = float(attributes.get("b3_opp_grond") or 0.0)
     except (TypeError, ValueError):
-        footprint = 0.0
+        registered = 0.0
 
     build_year = attributes.get("oorspronkelijkbouwjaar")
     try:
@@ -584,7 +612,7 @@ def _extract_feature(
         wall_top_nap=wall_top,
         build_year=build_year,
         storeys_known=storeys_known,
-        footprint_m2=footprint,
+        footprint_m2=footprint_area(registered, roofs),
     )
 
 
@@ -733,6 +761,17 @@ ARCH_OFFICE = 2
 ARCH_RETAIL = 3
 ARCH_INDUSTRIAL = 4
 ARCH_MONUMENTAL = 5
+ARCH_CHURCH = 6
+ARCH_MOSQUE = 7
+ARCH_SCHOOL = 8
+ARCH_HALL = 9
+ARCH_GLASSHOUSE = 10
+ARCH_PARKING = 11
+ARCH_CLOSED = 12
+ARCH_TECHNICAL = 13
+ARCH_BARN = 14
+ARCH_OUTBUILDING = 15
+ARCH_GARAGES = 16
 
 ARCHETYPE_NAMES = {
     ARCH_HOUSE: "house",
@@ -741,10 +780,71 @@ ARCHETYPE_NAMES = {
     ARCH_RETAIL: "retail",
     ARCH_INDUSTRIAL: "industrial",
     ARCH_MONUMENTAL: "monumental",
+    ARCH_CHURCH: "church",
+    ARCH_MOSQUE: "mosque",
+    ARCH_SCHOOL: "school",
+    ARCH_HALL: "hall",
+    ARCH_GLASSHOUSE: "glasshouse",
+    ARCH_PARKING: "parking",
+    ARCH_CLOSED: "closed",
+    ARCH_TECHNICAL: "technical",
+    ARCH_BARN: "barn",
+    ARCH_OUTBUILDING: "outbuilding",
+    ARCH_GARAGES: "garages",
 }
 
 # BAG function groups, matching src/usage.py.
 _FN_HOME, _FN_RETAIL, _FN_OFFICE, _FN_INDUSTRY, _FN_PUBLIC = 0, 1, 2, 3, 4
+_FN_EDUCATION, _FN_HEALTH, _FN_SPORT, _FN_LODGING, _FN_CELL, _FN_NONE = 6, 7, 8, 9, 10, 11
+
+# What each kind (src/kinds.py) is built as.
+KIND_ARCHETYPE = {
+    "church": ARCH_CHURCH,
+    "mosque": ARCH_MOSQUE,
+    "synagogue": ARCH_MONUMENTAL,
+    "school": ARCH_SCHOOL,
+    "hospital": ARCH_SCHOOL,
+    "hall": ARCH_HALL,
+    "greenhouse": ARCH_GLASSHOUSE,
+    "parking": ARCH_PARKING,
+    "water_tower": ARCH_CLOSED,
+    "lighthouse": ARCH_CLOSED,
+    "chimney": ARCH_CLOSED,
+    "windmill": ARCH_CLOSED,
+    "fort": ARCH_CLOSED,
+    "prison": ARCH_CLOSED,
+    "silo": ARCH_TECHNICAL,
+    "tank": ARCH_TECHNICAL,
+    "bunker": ARCH_TECHNICAL,
+    "technical": ARCH_TECHNICAL,
+    "fuel_canopy": ARCH_TECHNICAL,
+    "canopy": ARCH_TECHNICAL,
+    "barn": ARCH_BARN,
+    "shed": ARCH_OUTBUILDING,
+    "garages": ARCH_GARAGES,
+    "industrial": ARCH_INDUSTRIAL,
+}
+# Kinds that are monumental when old and ordinary when new: a 1900 station
+# is a monument, a 1990 one an office block.
+OLD_KINDS = frozenset({"tower", "castle", "town_hall", "museum", "station"})
+# Kinds whose wall is a modern building type: a school of bands of glass, a
+# hall of cladding, a shed of concrete. An old building the registers call a
+# school or a warehouse is a canal house used as one: OpenStreetMap tags
+# forty medieval houses round the Neude in Utrecht building=industrial and the
+# university's seventeenth-century houses on the Drift building=university.
+# Those keep the wall of their era.
+MODERN_KINDS = frozenset({"school", "hospital", "hall", "parking", "industrial"})
+MODERN_FROM_YEAR = 1940
+
+# A building with no units that is smaller than this is a shed or a garage.
+SHED_MAX_M2 = 120.0
+SHED_MAX_WALL_M = 5.0
+# A row of garages: long and low.
+GARAGES_MIN_ASPECT = 2.8
+# Bigger than a shed, lower than this, and still with nothing in it: a barn,
+# a stable, a storage hall.
+BARN_MAX_M2 = 2500.0
+BARN_MAX_HEIGHT_M = 14.0
 
 
 def classify_archetype(building: Building) -> int:
@@ -762,6 +862,34 @@ def classify_archetype(building: Building) -> int:
     height = building.height_m
     footprint = building.footprint_m2
     function = building.function
+
+    # What the registers say outranks every guess below: a church that is
+    # low, has a storey count and is registered as a meeting place is still
+    # a church. See src/kinds.py.
+    kind = getattr(building, "kind", "")
+    old = not building.build_year or building.build_year < 1940
+    historic = is_historic(building)
+    if kind in KIND_ARCHETYPE and not (kind in MODERN_KINDS and historic):
+        return KIND_ARCHETYPE[kind]
+    if kind in OLD_KINDS and old and height >= 8.0:
+        return ARCH_MONUMENTAL
+    # A mast, a chimney, a wind turbine: nobody lives in it, whatever height
+    # with no storey count makes of it. An old one is a church's or a town's
+    # tower, and stays one.
+    if is_slender(building) and not historic:
+        return ARCH_CLOSED
+
+    # The BAG's purposes, kept apart now: a school is not a restaurant. Not
+    # for an old building, which is a house the school moved into.
+    if not historic:
+        if function == _FN_EDUCATION:
+            return ARCH_SCHOOL
+        if function == _FN_HEALTH and footprint >= 1000.0:
+            return ARCH_SCHOOL
+        if function == _FN_SPORT and footprint >= 600.0 and building.floors <= 3:
+            return ARCH_HALL
+    if function == _FN_CELL:
+        return ARCH_CLOSED
 
     # No recorded storeys and real height means a building a storey grid does
     # not describe: a tower, spire, church or hall. That catches modern
@@ -782,8 +910,18 @@ def classify_archetype(building: Building) -> int:
     ):
         return ARCH_MONUMENTAL
 
-    if function == _FN_INDUSTRY:
+    if function == _FN_INDUSTRY and not historic:
         return ARCH_INDUSTRIAL
+
+    # Registered, and with nothing in it: no one lives, works or shops here.
+    # Housing windows on these were the commonest wrong facade in a model. A
+    # listed building with no units is a gate, a tower or a chapel, not a shed.
+    if (function == _FN_NONE or getattr(building, "units", None) == 0) and not getattr(
+        building, "monument", None
+    ):
+        unitless = unitless_archetype(building)
+        if unitless is not None:
+            return unitless
 
     # Big and low is a shed, whatever it is registered as: sports halls,
     # depots and supermarkets all read the same way from outside.
@@ -804,6 +942,108 @@ def classify_archetype(building: Building) -> int:
     if tower_like or height >= 25.0 or building.floors >= 8:
         return ARCH_APARTMENT
     return ARCH_HOUSE
+
+
+def is_historic(building: Building) -> bool:
+    """Built before the modern building types, or listed: a building whose
+    wall comes from its era whatever it is used for now."""
+    if getattr(building, "monument", None):
+        return True
+    return bool(building.build_year) and building.build_year < MODERN_FROM_YEAR
+
+
+def unitless_archetype(building: Building) -> int | None:
+    """A shed, a row of garages or a barn, for a building with no units; None
+    when it is too big or too tall to be any of them."""
+    footprint = building.footprint_m2
+    wall = building.wall_height_m or building.height_m
+    if footprint <= SHED_MAX_M2 and wall <= SHED_MAX_WALL_M:
+        dims = footprint_shape(building)
+        if dims is not None and footprint >= 30.0:
+            length, width = dims
+            if width > 0 and length / width >= GARAGES_MIN_ASPECT and wall <= 3.5:
+                return ARCH_GARAGES
+        return ARCH_OUTBUILDING
+    if footprint <= BARN_MAX_M2 and building.height_m <= BARN_MAX_HEIGHT_M:
+        return ARCH_BARN
+    return None
+
+
+# A canopy's roof edge, the only wall it has.
+CANOPY_FASCIA_M = 0.9
+CANOPY_POST_M = 0.4
+CANOPY_POST_EVERY_M = 9.0
+
+
+def _post(x: float, y: float, z0: float, z1: float, side: float) -> np.ndarray:
+    h = side / 2.0
+    corners = np.array([[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]])
+    triangles = []
+    for k in range(4):
+        a, b = corners[k], corners[(k + 1) % 4]
+        triangles.append([[*a, z0], [*b, z0], [*b, z1]])
+        triangles.append([[*a, z0], [*b, z1], [*a, z1]])
+    return np.asarray(triangles, dtype=np.float64)
+
+
+def open_canopy(building: Building) -> bool:
+    """Turn a canopy 3DBAG modelled as a closed box into a roof on posts.
+
+    The BAG registers a petrol station's canopy as a building, and 3DBAG
+    extrudes it from the ground to its roof: a closed box over the pumps. The
+    walls are cut back to the fascia, a soffit closes it underneath, and posts
+    hold it up.
+    """
+    import shapely
+
+    from .landmarks import footprint as _footprint
+
+    if not len(building.wall_tris) or not len(building.roof_tris):
+        return False
+    top = float(building.wall_top_nap or building.roof_max_nap)
+    cut = top - CANOPY_FASCIA_M
+    if cut - building.ground_z_nap < 2.2:
+        return False
+    _below, fascia = split_walls_at_height(building.wall_tris, np.full(len(building.wall_tris), cut))
+    shape = _footprint(building)
+    if shape is None:
+        return False
+    # The soffit: the outline at the fascia's foot, facing down.
+    soffit = []
+    for polygon in shapely.get_parts(shape):
+        if polygon.geom_type != "Polygon":
+            continue
+        triangles = shapely.get_parts(shapely.delaunay_triangles(polygon))
+        for triangle in triangles:
+            if not polygon.contains(triangle.representative_point()):
+                continue
+            ring = np.asarray(triangle.exterior.coords)[:3]
+            area = (ring[1, 0] - ring[0, 0]) * (ring[2, 1] - ring[0, 1]) - (
+                ring[1, 1] - ring[0, 1]) * (ring[2, 0] - ring[0, 0])
+            if area > 0:
+                ring = ring[::-1]
+            soffit.append(np.column_stack([ring, np.full(3, cut)]))
+    # Posts along the long axis, set in from the edges.
+    box = np.asarray(shapely.minimum_rotated_rectangle(shape).exterior.coords)[:4]
+    edges = [box[1] - box[0], box[2] - box[1]]
+    long_index = 0 if np.linalg.norm(edges[0]) >= np.linalg.norm(edges[1]) else 1
+    along = edges[long_index] / max(np.linalg.norm(edges[long_index]), 1e-6)
+    across = edges[1 - long_index] / max(np.linalg.norm(edges[1 - long_index]), 1e-6)
+    centre = box.mean(axis=0)
+    length = float(np.linalg.norm(edges[long_index]))
+    width = float(np.linalg.norm(edges[1 - long_index]))
+    count = max(2, int(np.ceil(max(length - 2.0, 1.0) / CANOPY_POST_EVERY_M)) + 1)
+    rows = (-1.0, 1.0) if width > 6.0 else (0.0,)
+    posts = []
+    for t in np.linspace(-(length / 2.0 - 1.0), length / 2.0 - 1.0, count):
+        for row in rows:
+            p = centre + along * t + across * row * (width / 2.0 - 1.0)
+            if shape.contains(shapely.Point(*p)):
+                posts.append(_post(float(p[0]), float(p[1]), building.ground_z_nap, cut, CANOPY_POST_M))
+    pieces = [fascia] + ([np.asarray(soffit)] if soffit else []) + posts
+    building.wall_tris = np.concatenate([p for p in pieces if len(p)])
+    building.ground_wall_tris = np.zeros((0, 3, 3), dtype=np.float64)
+    return True
 
 
 def assign_archetypes(buildings: BuildingSet) -> dict[str, int]:
@@ -913,8 +1153,10 @@ def apply_ground_skirt(
         base_z = float(points[:, 2].min())
 
         # Sample terrain on a small grid over the footprint and take the lowest.
-        xs = np.linspace(points[:, 0].min(), points[:, 0].max(), 4)
-        ys = np.linspace(points[:, 1].min(), points[:, 1].max(), 4)
+        # Five a side, so the middle lines are sampled too: on a building by a
+        # canal they cross the bank, and four a side stepped over it.
+        xs = np.linspace(points[:, 0].min(), points[:, 0].max(), 5)
+        ys = np.linspace(points[:, 1].min(), points[:, 1].max(), 5)
         grid_x, grid_y = np.meshgrid(xs, ys)
         terrain_min = float(np.min(terrain_sampler(grid_x, grid_y)))
 
@@ -1002,213 +1244,162 @@ def split_walls_at_height(
     return stack(lower), stack(upper)
 
 
-def apply_ground_floor_split(
-    buildings: BuildingSet, ground_floor_height_m: float
-) -> int:
-    """Separate each building's ground storey from the storeys above it."""
-    split_count = 0
-    kept_whole = 0
+# A building no register names, by the archetype its shape gave it.
+_ARCHETYPE_LABELS = {
+    ARCH_BARN: "schuur of stal", ARCH_OUTBUILDING: "bijgebouw", ARCH_GARAGES: "garageboxen",
+}
 
-    for building in buildings.buildings:
-        if len(building.wall_tris) == 0:
-            continue
-        # A church does not have a shopfront and a warehouse does not have a
-        # front door with a bay window beside it. Both are one tall volume, so
-        # they keep their wall in one piece and get their own composition.
-        if building.archetype in (ARCH_MONUMENTAL, ARCH_INDUSTRIAL):
-            kept_whole += 1
-            continue
-        # Nothing to split on a single-storey building: it is all ground floor.
-        if building.wall_height_m <= ground_floor_height_m * 1.2:
-            building.ground_wall_tris = building.wall_tris
-            building.wall_tris = np.zeros((0, 3, 3), dtype=np.float64)
-            split_count += 1
-            continue
 
-        cut = np.full(
-            len(building.wall_tris), building.ground_z_nap + ground_floor_height_m
-        )
-        lower, upper = split_walls_at_height(building.wall_tris, cut)
-        building.ground_wall_tris = lower
-        building.wall_tris = upper
-        split_count += 1
+def kind_label(building: Building) -> str:
+    from .kinds import KIND_LABELS
 
-    LOG.info(
-        "split the ground storey off %d buildings, left %d whole "
-        "(churches, halls and sheds)",
-        split_count,
-        kept_whole,
-    )
-    return split_count
+    kind = getattr(building, "kind", "")
+    if kind:
+        return KIND_LABELS.get(kind, kind)
+    return _ARCHETYPE_LABELS.get(getattr(building, "archetype", None), "")
+
+
+# The names one label lists before it says how many more there are.
+MAX_OCCUPANTS = 3
+
+
+def occupants_label(building: Building) -> str:
+    """What is in a building, for whoever clicks on it: "Albert Heijn,
+    Kruidvat, HEMA +2"."""
+    names = list(getattr(building, "occupants", None) or [])
+    label = ", ".join(names[:MAX_OCCUPANTS])
+    if len(names) > MAX_OCCUPANTS:
+        label += f" +{len(names) - MAX_OCCUPANTS}"
+    return label
 
 
 def save_buildings(
     buildings: BuildingSet,
     path: Path,
-    style_index: np.ndarray | None = None,
-    facade_cfg: dict | None = None,
+    *,
+    walls=None,
+    parts=None,
+    roofs=None,
+    photo_textures=None,
 ) -> Path:
     """Write the building set to a compact npz for the Blender stage.
 
     Triangles are stored as one soup per surface class with a per-triangle
-    building index. That keeps the Blender side to array slicing instead of
-    CityJSON parsing.
+    building index, which keeps the Blender side to array slicing.
 
-    Facade U is fitted here too, for the same reason: it is numpy the Blender
-    stage would otherwise have to carry, and the answer does not depend on
-    which origin the geometry is later shifted to.
+    `walls` (`facades.walls.WallMesh`) are the walls cut along their
+    openings, each triangle with its material and UVs; without it the walls
+    are written as 3DBAG gave them, all on the first wall material. The
+    walls as 3DBAG gave them are written in any case (`shell_tris`): with
+    the roofs and the passages, the plain shell the collider is made of.
+    `parts` (`facades.parts.PartMesh`): what stands on the walls and roofs,
+    its materials numbered as the walls'.
+    `roofs` is ``(material, uv)`` per roof triangle (`facades.roofs`):
+    the pitched roofs' row and UVs, -1 for a roof on its photo.
+    `photo_textures` (a photo_textures.PhotoTextureSet) gives the walls that
+    wear a photo; their triangles get the atlas page they are on and their
+    own texture coordinates.
     """
-    wall_chunks, roof_chunks, ground_chunks = [], [], []
-    wall_owner, roof_owner, ground_owner = [], [], []
+    owners = buildings.buildings
 
-    for index, building in enumerate(buildings.buildings):
-        if len(building.wall_tris):
-            wall_chunks.append(building.wall_tris)
-            wall_owner.append(np.full(len(building.wall_tris), index, dtype=np.int32))
-        if len(building.roof_tris):
-            roof_chunks.append(building.roof_tris)
-            roof_owner.append(np.full(len(building.roof_tris), index, dtype=np.int32))
-        if len(building.ground_wall_tris):
-            ground_chunks.append(building.ground_wall_tris)
-            ground_owner.append(
-                np.full(len(building.ground_wall_tris), index, dtype=np.int32)
-            )
+    def soup(attr: str) -> tuple[np.ndarray, np.ndarray]:
+        chunks = [(i, getattr(b, attr)) for i, b in enumerate(owners) if len(getattr(b, attr))]
+        if not chunks:
+            return np.zeros((0, 3, 3), dtype=np.float64), np.zeros((0,), dtype=np.int32)
+        return (np.concatenate([c for _i, c in chunks]).astype(np.float64),
+                np.concatenate([np.full(len(c), i, dtype=np.int32) for i, c in chunks]))
 
-    def stack(chunks: list[np.ndarray]) -> np.ndarray:
-        if chunks:
-            return np.concatenate(chunks, axis=0).astype(np.float64)
-        return np.zeros((0, 3, 3), dtype=np.float64)
+    shell_tris, shell_ids = soup("all_wall_tris")
+    roof_tris, roof_ids = soup("roof_tris")
+    passage_tris, passage_ids = soup("passage_tris")
+    if walls is None:
+        wall_tris, wall_ids = shell_tris, shell_ids
+        wall_material = np.zeros(len(wall_tris), dtype=np.int16)
+        wall_uv = np.zeros((len(wall_tris), 3, 2), dtype=np.float32)
+    else:
+        wall_tris, wall_ids = walls.tris, walls.building.astype(np.int32)
+        wall_material, wall_uv = walls.material.astype(np.int16), walls.uv
+    if roofs is None:
+        roof_material = np.full(len(roof_tris), -1, dtype=np.int16)
+        roof_uv = np.zeros((len(roof_tris), 3, 2), dtype=np.float32)
+    else:
+        roof_material, roof_uv = roofs
+    part_arrays = {} if parts is None else {
+        "part_tris": parts.tris, "part_building": parts.building.astype(np.int32),
+        "part_material": parts.material.astype(np.int16), "part_uv": parts.uv.astype(np.float32),
+    }
 
-    def stack_ids(chunks: list[np.ndarray]) -> np.ndarray:
-        if chunks:
-            return np.concatenate(chunks, axis=0)
-        return np.zeros((0,), dtype=np.int32)
+    photo_arrays: dict = {}
+    if photo_textures is not None and len(photo_textures):
+        from .facade_uv import wall_face_keys
+        from .photo_textures import triangle_photo_uvs
 
-    if style_index is None:
-        style_index = np.zeros(len(buildings.buildings), dtype=np.int32)
+        face, keys = wall_face_keys(wall_tris, wall_ids)
+        page, uv = triangle_photo_uvs(wall_tris, keys[face], photo_textures)
+        photo_arrays = {
+            "wall_photo_page": page, "wall_photo_uv": uv,
+            "ground_wall_photo_page": np.zeros(0, np.int32),
+            "ground_wall_photo_uv": np.zeros((0, 3, 2), np.float32),
+        }
 
-    walls, wall_ids = stack(wall_chunks), stack_ids(wall_owner)
-    grounds, ground_ids = stack(ground_chunks), stack_ids(ground_owner)
-
-    # The ground storey and the wall above it are two halves of one facade, so
-    # they are fitted in a single pass. Fitting them apart would leave a
-    # shopfront whose divisions miss the windows directly above it.
-    archetypes = np.array([b.archetype for b in buildings.buildings], dtype=np.int32)
-    tile_width = tile_widths(archetypes, facade_cfg or {"tile_width_m": 4.0})
-    fitted_u = fit_wall_u(
-        np.concatenate([walls, grounds], axis=0),
-        np.concatenate([wall_ids, ground_ids]),
-        tile_width,
-    )
+    def per_building(get, dtype) -> np.ndarray:
+        return np.array([get(b) for b in owners], dtype=dtype)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         path,
-        style_index=np.asarray(style_index, dtype=np.int32),
-        wall_tris=walls,
+        **photo_arrays,
+        **part_arrays,
+        wall_tris=wall_tris,
         wall_building=wall_ids,
-        wall_u=fitted_u[: len(walls) * 3],
-        roof_tris=stack(roof_chunks),
-        roof_building=stack_ids(roof_owner),
-        ground_wall_tris=grounds,
-        ground_wall_building=ground_ids,
-        ground_wall_u=fitted_u[len(walls) * 3 :],
-        build_year=np.array(
-            [b.build_year or 0 for b in buildings.buildings], dtype=np.int32
-        ),
-        archetype=np.array(
-            [b.archetype for b in buildings.buildings], dtype=np.int32
-        ),
-        # Monumental buildings have no storeys to divide, so the Blender stage
-        # maps their walls in one piece instead of stacking window rows.
-        storeys_known=np.array(
-            [1 if b.storeys_known else 0 for b in buildings.buildings], dtype=np.int32
-        ),
-        # 1 selects the shopfront ground storey, 0 the residential one. Only
-        # retail and public buildings get a shopfront; everything else, and
-        # anything the BAG does not cover, gets doors and windows.
-        ground_style=np.array(
-            [
-                1 if b.function in (1, 4) else 0
-                for b in buildings.buildings
-            ],
-            dtype=np.int32,
-        ),
-        function=np.array(
-            [-1 if b.function is None else b.function for b in buildings.buildings],
-            dtype=np.int32,
-        ),
+        # Per wall triangle: its material, an index into scene.json's facade
+        # walls; and its UVs.
+        wall_material=wall_material,
+        wall_uv=np.asarray(wall_uv, dtype=np.float32),
+        shell_tris=shell_tris,
+        shell_building=shell_ids,
+        roof_tris=roof_tris,
+        roof_building=roof_ids,
+        # Per roof triangle: its tiles, an index into scene.json's facade
+        # roof_tiles, or -1 for the photo; and the tiles' UVs.
+        roof_material=np.asarray(roof_material, dtype=np.int16),
+        roof_tile_uv=np.asarray(roof_uv, dtype=np.float32),
+        # The lining of the passages under buildings, in a material of its own.
+        passage_tris=passage_tris,
+        passage_building=passage_ids,
+        build_year=per_building(lambda b: b.build_year or 0, np.int32),
+        archetype=per_building(lambda b: b.archetype, np.int32),
+        kind=per_building(lambda b: getattr(b, "kind", ""), "U32"),
+        # The same in words, for whoever clicks on it; a shed the BAG gives
+        # no unit is a shed even when no register says so.
+        kind_label=per_building(kind_label, "U32"),
+        function=per_building(lambda b: -1 if b.function is None else b.function, np.int32),
         # Fixed-width unicode rather than object dtype, so loading the archive
         # never needs allow_pickle.
-        building_ids=np.array(
-            [b.identifier for b in buildings.buildings], dtype="U64"
-        ),
-        ground_z_nap=np.array(
-            [b.ground_z_nap for b in buildings.buildings], dtype=np.float64
-        ),
-        roof_max_nap=np.array(
-            [b.roof_max_nap for b in buildings.buildings], dtype=np.float64
-        ),
-        height_m=np.array(
-            [b.height_m for b in buildings.buildings], dtype=np.float64
-        ),
-        wall_height_m=np.array(
-            [b.wall_height_m for b in buildings.buildings], dtype=np.float64
-        ),
-        floors=np.array([b.floors for b in buildings.buildings], dtype=np.int32),
+        building_ids=per_building(lambda b: b.identifier, "U64"),
+        ground_z_nap=per_building(lambda b: b.ground_z_nap, np.float64),
+        roof_max_nap=per_building(lambda b: b.roof_max_nap, np.float64),
+        height_m=per_building(lambda b: b.height_m, np.float64),
+        wall_height_m=per_building(lambda b: b.wall_height_m, np.float64),
+        floors=per_building(lambda b: b.floors, np.int32),
+        # What the registers say it is and call it, what is in it, its address
+        # and its rijksmonument number (0: none), for the Blender stage to
+        # carry onto the building's object.
+        landmark=per_building(lambda b: getattr(b, "landmark", ""), "U64"),
+        name=per_building(lambda b: getattr(b, "landmark_name", ""), "U64"),
+        occupants=per_building(occupants_label, "U128"),
+        address=per_building(lambda b: getattr(b, "address", ""), "U200"),
+        address_count=per_building(lambda b: getattr(b, "address_count", 0), np.int32),
+        monument=per_building(lambda b: getattr(b, "monument", None) or 0, np.int64),
         lod=np.array(buildings.lod),
     )
     LOG.info("wrote %s (%d buildings)", path, len(buildings))
     return path
 
 
-def assign_facade_slots(buildings: BuildingSet, facade_variants: int, facade_cfg: dict):
-    """Which wall texture each building wears, as ``(style_index, plan)``.
-
-    Two decisions in one pass, because the second depends on the first. Era
-    decides the character of a wall -- build year predicts a facade far better
-    than height does -- and the building's own identifier decides which of
-    that era's looks it wears, so a terrace is not one house repeated.
-
-    The looks are allocated *after* counting, not before, because buildings
-    are not spread evenly across the eras. Over the Bronbeek square kilometre
-    73% of 1,322 buildings are interbellum; a flat allocation there spends a
-    dozen textures on sixteen pre-1920 houses and still leaves the interbellum
-    era repeating. See `facade.LookPlan`.
-
-    A named function rather than a closure inside `build_buildings` so a test
-    can reach the real rule. Testing a local copy of it is how an earlier
-    version of this went wrong twice.
-    """
-    from .facade import LookPlan, looks_per_era, style_for_building
-
-    # Which era each building belongs to, before any look is chosen, so the
-    # looks go where the buildings are. An archetype with its own composition
-    # takes none: there is rarely more than one church in an area.
-    probe = LookPlan.uniform(facade_variants)
-    era_of = [
-        None
-        if probe.archetype_slot(b.archetype) is not None
-        else style_for_building(b.height_m, b.build_year, facade_variants)
-        for b in buildings.buildings
-    ]
-    counts = [sum(1 for e in era_of if e == era) for era in range(facade_variants)]
-    plan = LookPlan.from_counts(
-        counts,
-        cap=looks_per_era(facade_cfg),
-        target=int(facade_cfg.get("buildings_per_look", 80)),
-    )
-
-    style_index = np.array(
-        [
-            plan.archetype_slot(b.archetype)
-            if era is None
-            else plan.slot_for(era, b.identifier, fallback=index)
-            for index, (b, era) in enumerate(zip(buildings.buildings, era_of))
-        ],
-        dtype=np.int32,
-    )
-    return style_index, plan
+def _bag_number(identifier: str) -> str:
+    """The BAG pand number in a 3DBAG id: ``NL.IMBAG.Pand.0344100000149167``."""
+    return str(identifier).rsplit(".", 1)[-1].split("-", 1)[0]
 
 
 def build_buildings(
@@ -1217,12 +1408,25 @@ def build_buildings(
     *,
     buildings_cfg: dict,
     terrain_sampler: Callable[[Any, Any], Any] | None = None,
-    facade_variants: int = 1,
-    ground_floor_height_m: float | None = None,
     usage=None,
-    facade_cfg: dict | None = None,
+    passage_areas=None,
+    landmarks=None,
+    osm=None,
+    not_buildings: set[str] | frozenset[str] = frozenset(),
 ) -> BuildingSet:
-    """Fetch, clean, ground, and cache the buildings for `bbox`."""
+    """Fetch, clean and ground the buildings for `bbox`, and say what each is.
+
+    `passage_areas`, the roads and water at ground level
+    (`passages.fetch_passage_areas`), get a tunnel through every building
+    they run under.
+
+    `not_buildings`, BAG pand numbers, are left out: what the BAG registers
+    as a pand but the plan says is something else (`plan.RULES`).
+
+    `landmarks` (`landmarks.fetch_landmarks`) marks the churches, towers and
+    rijksmonumenten before the facades are chosen; `osm` (`osm_ways`) gives
+    the kinds OpenStreetMap tags on the BAG id.
+    """
     result = fetch_buildings(
         bbox, buildings_cfg=buildings_cfg, work_dir=work_dir
     )
@@ -1239,6 +1443,10 @@ def build_buildings(
     )
     for note in notes:
         LOG.warning("%s", note)
+    if not_buildings:
+        kept = [b for b in result.buildings if _bag_number(b.identifier) not in not_buildings]
+        LOG.info("%d BAG pands left out as no building (stairs)", len(result.buildings) - len(kept))
+        result.buildings = kept
 
     if not result.buildings:
         raise ServiceError(
@@ -1253,43 +1461,60 @@ def build_buildings(
             skirt_m=float(buildings_cfg["ground_skirt_m"]),
         )
 
+    # After the skirt, which sets how far down a passage's side walls go, and
+    # before the ground storey is split off, so a wall is only cut once.
+    if passage_areas and terrain_sampler is not None:
+        from .passages import cut_passages
+
+        result.passages = cut_passages(
+            result, passage_areas, terrain_sampler, buildings_cfg.get("passages")
+        )
+
     if usage is not None and len(usage):
         matched = 0
         for building in result.buildings:
-            group = usage.group_for(building.identifier)
+            use = usage.use_for(building.identifier) if hasattr(usage, "use_for") else None
+            group = use.group if use is not None else usage.group_for(building.identifier)
             if group is not None:
                 building.function = group
                 matched += 1
+            if use is not None:
+                building.functions = use.groups
+                building.units = use.units
+            units = usage.addresses_for(building.identifier) if hasattr(usage, "addresses_for") else []
+            if units:
+                from .addresses import format_address
+
+                building.address = format_address(units)
+                building.address_count = len(units)
         LOG.info(
-            "matched BAG function to %d of %d buildings", matched, len(result.buildings)
+            "matched BAG function to %d of %d buildings, %d of them with no units; "
+            "%d with an address",
+            matched, len(result.buildings),
+            sum(1 for b in result.buildings if b.units == 0),
+            sum(1 for b in result.buildings if b.address),
         )
 
-    # Archetypes are needed before the split, because they decide which
-    # buildings get one at all.
+    if landmarks or osm:
+        from .kinds import kind_under_use
+        from .landmarks import apply_landmarks
+
+        result.landmark_stats = apply_landmarks(result, landmarks, osm=osm)
+        # A hall's look gives way to the people the BAG has inside.
+        given = 0
+        for building in result.buildings:
+            kind = kind_under_use(building.kind, building.function)
+            given += kind != building.kind
+            building.kind = kind
+        result.landmark_stats["kinds_under_bag_use"] = given
+
     assign_archetypes(result)
-
-    # Split before saving: the ground storey has to be its own geometry to
-    # carry its own material.
-    if ground_floor_height_m:
-        apply_ground_floor_split(result, ground_floor_height_m)
-
-    style_index, plan = assign_facade_slots(
-        result, facade_variants, facade_cfg or {}
+    opened = sum(
+        open_canopy(b) for b in result.buildings
+        if getattr(b, "kind", "") in ("fuel_canopy", "canopy")
     )
-    result.facade_looks = plan.per_era
-    if plan.wall_slots > facade_variants:
-        busiest = max(
-            (int((style_index == s).sum()) for s in np.unique(style_index)),
-            default=0,
-        )
-        LOG.info(
-            "facade looks by era: %s -- %d wall textures, busiest worn by %d "
-            "of %d buildings",
-            plan.summary(),
-            plan.total_slots,
-            busiest,
-            len(result.buildings),
-        )
+    if opened:
+        LOG.info("opened %d canopies onto their posts", opened)
     years = [b.build_year for b in result.buildings if b.build_year]
     if years:
         LOG.info(
@@ -1299,21 +1524,12 @@ def build_buildings(
             min(years),
             max(years),
         )
-
-    save_buildings(
-        result,
-        work_dir / "buildings.npz",
-        style_index=style_index,
-        facade_cfg=facade_cfg,
-    )
     return result
 
 
 __all__ = [
     "Building",
     "BuildingSet",
-    "assign_facade_slots",
-    "apply_ground_floor_split",
     "apply_ground_skirt",
     "split_walls_at_height",
     "build_buildings",
@@ -1322,6 +1538,7 @@ __all__ = [
     "filter_implausible",
     "filter_to_bbox",
     "is_degenerate_surface",
+    "is_slender",
     "iter_api_pages",
     "save_buildings",
     "triangulate_surface",

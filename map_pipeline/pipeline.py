@@ -6,7 +6,7 @@
 The Python stages fetch and prepare everything into ``work/<area>/``, then the
 Blender stage builds the scene and exports:
 
-    blender --background --python blender/process.py -- --work work/<area> --out output/<area>
+    blender --background --python blender/scene/main.py -- --work work/<area> --out output/<area>
 
 Blender is found in this order: an explicit ``--blender`` path, then a
 ``blender`` executable on PATH, then the pip ``bpy`` module driven through this
@@ -18,13 +18,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -39,104 +39,42 @@ if __name__ == "__main__":
         raise SystemExit(2)
 
 from src.bgt import use_cache as bgt_cache  # noqa: E402
-from src.harbour import HarbourSet, build_harbour  # noqa: E402
-from src.buildings import build_buildings  # noqa: E402
 from src.config import PipelineConfig, load_config  # noqa: E402
-from src.elevation import (  # noqa: E402
-    build_terrain,
-    ensure_dsm,
-    lower_under,
-    mesh_survey_error,
-    raster_sampler,
-)
-from src.terrain_mesh import build_terrain_mesh  # noqa: E402
-from src.layered import build_layered_ground  # noqa: E402
+from src.elevation import build_terrain, ensure_dsm, raster_sampler  # noqa: E402
 from src.nwb import NWB_URL, fetch_centrelines  # noqa: E402
-from src.roads import (  # noqa: E402
-    TERRAIN_CLEARANCE_M,
-    road_top,
-    road_underside,
-)
 from src.export import (  # noqa: E402
     build_metadata,
     write_attribution,
     write_metadata,
     write_scene_description,
 )
-from src.http_util import host_of, probe_targets  # noqa: E402
+from src.http_util import host_of, keep_downloads, probe_targets  # noqa: E402
 from src.sources import (  # noqa: E402
     BY_ID,
     down_sources,
     enabled_sources,
     health_targets,
 )
-from src.facade import (  # noqa: E402
-    CAR_PAINT,
-    LookPlan,
-    generate_facade_textures,
-    generate_fence_texture,
-    generate_furniture_texture,
-    generate_rail_texture,
-    generate_structure_texture,
-    generate_tree_texture,
-    generate_vehicle_texture,
-    generate_water_texture,
+from src.atlases import generate_furniture_texture, generate_tree_texture  # noqa: E402
+from src.kit_materials import build_kit_materials  # noqa: E402
+from src.furniture import KIND_NAMES as FURNITURE_KINDS  # noqa: E402
+from src.furniture import KIND_SIGN, FurnitureSet, build_furniture, save_furniture  # noqa: E402
+from src.sign_poles import site_of, stand_free  # noqa: E402
+from src.signs import build_signs, drop_covered_posts, save_signs, write_sign_list  # noqa: E402
+from src.furniture import KIND_CHARGER, fetch_chargers  # noqa: E402
+from src.osm_ways import fetch_osm_ways  # noqa: E402
+from src.traffic import (  # noqa: E402
+    build_traffic,
+    generate_traffic_texture,
+    road_index,
+    write_traffic_list,
 )
-from src.barriers import BarrierSet, build_barriers  # noqa: E402
-from src.furniture import FurnitureSet, build_furniture  # noqa: E402
 from src.imagery import build_aerial  # noqa: E402
-from src.rails import KIND_NAMES as RAIL_KIND_NAMES  # noqa: E402
-from src.rails import RailSet, build_rails, save_rails  # noqa: E402
-from src.structures import KIND_NAMES as STRUCTURE_KIND_NAMES  # noqa: E402
-from src.structures import (  # noqa: E402
-    StructureSet,
-    build_structures,
-    deck_surface,
-    save_structures,
-)
-from src.surfaces import (  # noqa: E402
-    CLASS_NAMES,
-    SurfaceSet,
-    blend_surface_detail,
-    build_surfaces,
-    write_land_cover,
-)
-from src.relight import remove_cast_shadows  # noqa: E402
-from src.trees import (  # noqa: E402
-    TreeSet,
-    bake_canopy_shade,
-    build_trees,
-    write_tree_list,
-)
-from src.usage import UsageSet, fetch_usage  # noqa: E402
-from src.vehicles import (  # noqa: E402
-    VehicleSet,
-    build_vehicles,
-    save_vehicles,
-    write_spawn_list,
-)
-from src.validate import (  # noqa: E402
-    CheckReport,
-    check_aerial,
-    check_bbox,
-    check_buildings,
-    check_buildings_on_terrain,
-    check_built_terrain,
-    check_export,
-    check_fbx_reimport,
-    check_barriers,
-    check_layered,
-    check_furniture,
-    check_rails,
-    check_structures,
-    check_vehicles,
-    check_harbour,
-    check_surfaces,
-    check_terrain,
-    check_terrain_mesh,
-    check_trees,
-    write_report,
-)
+from src.roofs import roof_settings  # noqa: E402
+from src.stages import Run, buildings, ground, structures  # noqa: E402
+from src.trees import build_trees, write_tree_list  # noqa: E402
+from src.street_photos import build_street_photos  # noqa: E402
+from src.checks import CheckReport, run_checks, write_report  # noqa: E402
 
 LOG = logging.getLogger("pipeline")
 
@@ -203,12 +141,18 @@ def write_timings(
             "trees": bool(config.trees["enabled"]),
             "surfaces": bool(config.surfaces["water"] or config.surfaces["land_cover"]),
             "furniture": bool(config.furniture["enabled"]),
+            "signs": bool(config.signs["enabled"]),
+            "traffic": any(
+                bool(config.traffic.get(key))
+                for key in ("signals", "markings", "covers")
+            ),
             "barriers": bool(config.barriers["enabled"]),
             "usage": bool(config.usage["enabled"]),
-            # Rendering previews costs more than every data stage put together,
-            # and it happens outside the timed stages, so calibration needs to
-            # know whether it ran.
-            "preview": bool(args.preview) if args is not None else False,
+            # Read back from disk, so no guide to how long a build takes.
+            "offline": bool(args.offline) if args is not None else False,
+            # The photo and model side by side render after the timed stages,
+            # so calibration needs to know whether they ran.
+            "photo_checks": bool(args.photo_checks) if args is not None else False,
             "skip_blender": bool(args.skip_blender) if args is not None else False,
         },
         # A run that stopped at the preflight took seconds and did no work.
@@ -446,7 +390,7 @@ def run_blender_stage(
             stale.unlink()
 
     result = run_blender_script(
-        "process.py",
+        "scene/main.py",
         ["--work", str(work_dir), "--out", str(out_dir)],
         blender,
     )
@@ -475,13 +419,14 @@ def run_blender_stage(
     )
 
 
-def _collision_metadata(work_dir: Path) -> dict:
-    """The collision block for metadata.json, read back from Blender's summary.
+def _blender_metadata(work_dir: Path) -> dict:
+    """The blocks of metadata.json read back from Blender's summary: what to
+    collide with, and the review spots (contract 4.3).
 
     Read back rather than rebuilt from the config, so it reports what the FBX
     actually holds. A run with `--skip-blender`, or one where the proxies were
-    off, contributes nothing and the key stays out of the metadata entirely
-    rather than appearing empty.
+    off or no spot was found, contributes nothing and the key stays out of
+    the metadata entirely rather than appearing empty.
     """
     path = work_dir / "blender_summary.json"
     if not path.is_file():
@@ -491,45 +436,74 @@ def _collision_metadata(work_dir: Path) -> dict:
     except (OSError, ValueError):
         return {}
     collision = summary.get("collision") or {}
-    return {"collision": collision} if collision.get("objects") else {}
-
-
-def layered_scene(config: PipelineConfig, ground, harbour=None) -> dict:
-    """What the Blender stage needs to build the modellers' ground."""
-    settings = config.layered
-    curb = settings["curb"]
+    spots = summary.get("review_spots") or []
     return {
-        "file": "layered_ground.npz",
-        "prefix": str(settings["prefix"]),
-        "kerbs": bool(settings.get("kerbs", True)),
-        # The curb generator's own inputs, by the names its interface uses.
-        "curb": {
-            "Width": float(curb["width_m"]),
-            "Height": float(curb["height_m"]),
-            "Height Offset Curb": float(curb["height_offset_curb_m"]),
-            "Curb Slant": float(curb["slant"]),
-            "Bevel": float(curb["bevel_m"]),
-            "Bevel Inner": float(curb["bevel_inner_m"]),
-            "Walkway Height Offset": float(curb["walkway_height_offset_m"]),
-            "Bevel Curb Outer": bool(curb["bevel_curb_outer"]),
-            "Bevel Curb Inner": bool(curb["bevel_curb_inner"]),
-            "Smooth by Angle": math.radians(float(curb["smooth_angle_deg"])),
-        },
-        "water_surface": bool(settings.get("water_surface", True)),
-        "harbour": "harbour.npz" if harbour is not None and len(harbour) else "",
-        "water_level_offset_m": float(settings.get("water_level_offset_m", 0.0)),
-        "walkway_material": str(curb.get("walkway_material") or ""),
-        "curb_material": str(curb.get("curb_material") or "Beton"),
-        "stats": {
-            k: v for k, v in ground.stats.items()
-            if k in ("faces", "vertices", "quad_share", "grid_error_max_m")
-        },
+        **({"collision": collision} if collision.get("objects") else {}),
+        **({"review_spots": spots} if spots else {}),
     }
+
+
+def street_details(config, work_dir, furniture, *, buildings, surfaces, terrain, surface_at,
+                   street_photos):
+    """OpenStreetMap and Mapillary's objects on top of the BGT's furniture.
+
+    Returns ``(osm, furniture)``: the OpenStreetMap features, for the steps
+    the barriers stage builds, and the merged furniture, or None when there
+    was nothing to add. Either source failing costs only what it adds.
+    """
+    from src.elevation import raster_sampler
+    from src.street_objects import add_street_objects
+
+    cfg = config.furniture
+    osm = None
+    if cfg.get("osm"):
+        from src.osm import fetch_osm
+
+        try:
+            osm = fetch_osm(config.bbox, cache_dir=work_dir / "_osm", api_url=str(cfg["osm_url"]))
+            LOG.info("OpenStreetMap: %s", osm.stats())
+        except Exception as exc:  # noqa: BLE001 - a soft source
+            LOG.warning("OpenStreetMap could not be read (%s); its details are left out", exc)
+            osm = None
+    features = None
+    if cfg.get("mapillary_objects") and config.photos.get("mapillary") and street_photos.uses_mapillary:
+        from src.mapillary import fetch_map_features, find_token, session_for
+
+        try:
+            token = find_token()
+            if token:
+                features = fetch_map_features(
+                    config.bbox, session=session_for(token),
+                    cache_dir=work_dir / "_mapillary" / "features",
+                    api_url=str(config.photos.get("mapillary_url") or "https://graph.mapillary.com"),
+                )
+        except Exception as exc:  # noqa: BLE001 - a soft source
+            LOG.warning("Mapillary's map features could not be read (%s)", exc)
+            features = None
+    if osm is None and not features:
+        return osm, None
+    dtm_tif = work_dir / "ahn_dtm.tif"
+    found, _ = add_street_objects(
+        furniture,
+        osm=osm,
+        mapillary_features=features,
+        buildings=buildings,
+        areas=getattr(surfaces, "areas", None),
+        water=getattr(surfaces, "water", None),
+        surface_at=terrain.surface,
+        survey_top=surface_at,
+        survey_ground=raster_sampler(dtm_tif) if dtm_tif.is_file() else terrain.sample,
+        terraces=bool(cfg.get("terraces", True)),
+        bbox=config.bbox,
+    )
+    return osm, found
 
 
 def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     work_dir = config.work_dir(REPO_ROOT)
-    out_dir = config.out_dir(REPO_ROOT)
+    # The page builds into a folder of its own and moves it into output/ only
+    # when the run succeeds, so a failed run never leaves half a model there.
+    out_dir = Path(args.out) if getattr(args, "out", None) else config.out_dir(REPO_ROOT)
     work_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -544,7 +518,17 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
     active = enabled_sources(config.as_dict())
     LOG.info("sources: %s", ", ".join(source.label for source in active))
 
-    if not args.skip_preflight:
+    # Keep every download, so a later --offline run can build from them.
+    keep_downloads(work_dir, offline=args.offline)
+    if args.offline:
+        LOG.info("offline: every download is read back from %s", work_dir / "_downloads")
+    # The surface model is fetched once per run by whoever needs it first,
+    # and the trees stage fetches it again over the terrain's wider window.
+    # Left from an earlier run, that wider one would reach the water levels
+    # first, and a rebuild would not repeat the build it rebuilds.
+    (work_dir / "ahn_dsm.tif").unlink(missing_ok=True)
+
+    if not args.skip_preflight and not args.offline:
         # Cheaper to ask now than to find out at stage five. Only the sources
         # this run actually uses are checked, and only once per host.
         LOG.info("checking the services this run needs")
@@ -566,6 +550,11 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         # Aborting on the first would stop runs that the fallback would have
         # finished, which is most of what 3DBAG's API outages used to cost.
         blocked = down_sources(settings, reachable, active)
+        for source in [s for s in blocked if s.soft]:
+            LOG.warning(
+                "%s is not answering; the run carries on without it", source.label
+            )
+        blocked = [s for s in blocked if not s.soft]
         for source in active:
             urls = source.probes(settings)
             if (
@@ -596,29 +585,35 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 "attempt it anyway."
             )
 
-    layered = config.style == "layered"
     want_trees = bool(config.trees["enabled"])
-    # The layered ground is made of the BGT surfaces, so it needs them even
-    # with water and land cover both off.
-    want_surfaces = bool(
-        config.surfaces["water"] or config.surfaces["land_cover"] or layered
+    want_furniture = bool(config.furniture["enabled"] or config.furniture.get("osm"))
+    want_signs = bool(config.signs["enabled"])
+    # Lights and road paint; the signs are the signs stage's.
+    want_traffic = any(
+        bool(config.traffic.get(key)) for key in ("signals", "markings", "covers")
     )
-    want_furniture = bool(config.furniture["enabled"])
     want_barriers = bool(config.barriers["enabled"])
     want_usage = bool(config.usage["enabled"])
-    want_vehicles = bool(config.vehicles["cars"] or config.vehicles["boats"])
     want_rails = bool(config.rails["enabled"])
+    want_platforms = want_rails and bool(config.rails.get("platforms", True))
+    want_solar = bool(config.structures.get("solar_panels", True))
     want_structures = bool(
         config.structures["bridges"] or config.structures["tunnels"]
     )
+    want_photos = bool(
+        config.photos.get("mapillary") or config.photos.get("folder")
+    )
+    # The roofs' own photo, finer than the ground's; off puts them on the
+    # aerial as before.
+    want_roofs = roof_settings(config.buildings)["metres_per_px"] > 0
 
-    # Five fixed stages, plus aerial relighting and the terrain mesh, plus
-    # the optional sources, plus Blender.
+    # Five fixed stages, plus the ground surfaces and the ground, plus the
+    # optional sources, plus Blender.
     total = 7 + sum(
         (
-            want_trees, want_surfaces, want_furniture, want_barriers,
-            want_usage,
-            want_vehicles, want_rails, want_structures,
+            want_trees, want_furniture, want_signs, want_barriers,
+            want_usage, want_roofs, want_traffic,
+            want_rails, want_platforms, want_structures, want_photos,
         )
     ) + (0 if args.skip_blender else 1)
     step = 0
@@ -628,434 +623,304 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
         step += 1
         return step
 
+    # What the stages share, set on it as they make it. The stages of the
+    # ground and its structures and of the buildings are calls into their
+    # packages' modules (`src/stages/`), which set what they make on it too.
+    run = Run(
+        config=config, args=args, work_dir=work_dir, out_dir=out_dir,
+        want=SimpleNamespace(
+            trees=want_trees, furniture=want_furniture, signs=want_signs,
+            traffic=want_traffic, barriers=want_barriers, usage=want_usage,
+            rails=want_rails, platforms=want_platforms, solar=want_solar,
+            structures=want_structures, photos=want_photos, roofs=want_roofs,
+        ),
+    )
+
     with Stage("terrain (AHN DTM)", next_step(), total):
         # Cache BGT responses under this run, so a re-run over the same area
         # starts without waiting on the slowest service it uses.
         bgt_cache(work_dir)
-        terrain = build_terrain(config.bbox, work_dir, terrain_cfg=config.terrain)
+        run.survey.terrain = build_terrain(config.bbox, work_dir, terrain_cfg=config.terrain)
 
     with Stage("aerial imagery (PDOK)", next_step(), total):
-        aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
+        run.survey.aerial = build_aerial(config.bbox, work_dir, aerial_cfg=config.aerial)
 
-    surfaces = SurfaceSet()
-    water_texture = None
-    level_dsm = None
-    if want_surfaces:
-        with Stage(
-            "ground surfaces (BGT roads, paving and green)"
-            if layered
-            else "ground surfaces (BGT water and land cover)",
-            next_step(),
-            total,
-        ):
-            # A road on a bridge takes its height from the surface model, so
-            # that has to be here before the road geometry is built.
-            deck_dsm = None
-            # The surface model also reads the water levels: the bare-earth
-            # model has next to nothing over water, and what it has is ships.
-            if bool(config.surfaces.get("road_geometry", True)) or bool(
-                config.surfaces.get("water", True)
-            ):
-                bridge_dsm = ensure_dsm(
-                    terrain.bbox,
-                    work_dir,
-                    wcs_url=str(config.terrain["wcs_url"]),
-                    resolution_m=float(config.terrain["resolution_m"]),
-                    timeout=float(config.terrain["timeout_s"]),
-                    max_retries=int(config.terrain["max_retries"]),
-                )
-                level_dsm = bridge_dsm
-                if bridge_dsm and bool(config.surfaces.get("road_geometry", True)):
-                    deck_dsm = raster_sampler(bridge_dsm)
+    with Stage("ground surfaces (BGT roads, paving and green)", next_step(), total):
+        ground.bgt_surfaces(run)
 
-            # The national road network, for where to cut across each street.
-            # A failed fetch is an empty network, not a failed run.
-            network = None
-            if bool(config.surfaces.get("road_geometry", True)):
-                network = fetch_centrelines(
-                    config.bbox,
-                    url=str(config.surfaces.get("nwb_url", NWB_URL)),
-                    timeout=float(config.surfaces["timeout_s"]),
-                    max_retries=int(config.surfaces["max_retries"]),
-                    cache_dir=work_dir / "_bgt",
-                )
-
-            surfaces = build_surfaces(
-                config.bbox,
-                work_dir,
-                surfaces_cfg=config.surfaces,
-                terrain=terrain,
-                deck_sampler=deck_dsm,
-                network=network,
-                # The modellers' style draws every road, verge and island
-                # polygon as a layer of its own.
-                keep_areas=layered,
-                level_raster=level_dsm,
-            )
-            if surfaces.class_grid is not None:
-                write_land_cover(surfaces, config.bbox, out_dir)
-            # The layered style draws its water in a flat colour of its own,
-            # not the photo texture.
-            if surfaces.water and not layered:
-                water_texture = generate_water_texture(work_dir)
-
-    usage = UsageSet()
     if want_usage:
         with Stage("building function (BAG)", next_step(), total):
-            usage = fetch_usage(config.bbox, usage_cfg=config.usage)
+            buildings.building_function(run)
 
     with Stage("buildings (3DBAG LoD2.2)", next_step(), total):
-        buildings = build_buildings(
-            config.bbox,
-            work_dir,
-            buildings_cfg=config.buildings,
-            terrain_sampler=terrain.sample,
-            facade_variants=int(config.facade["variants"]),
-            ground_floor_height_m=(
-                float(config.facade["ground_floor_height_m"])
-                if config.facade["ground_floor"]
-                else None
-            ),
-            usage=usage if len(usage) else None,
-            facade_cfg=config.facade,
-        )
+        # OpenStreetMap, read once for everything here that needs its roads,
+        # nodes and buildings: what the buildings are and what their ground
+        # floors are, and later the road paint and the lights. The same cached
+        # tiles the street objects read. A failed read is empty.
+        if bool(config.facade.get("landmarks", True)) or want_traffic or want_solar:
+            run.survey.street_osm = fetch_osm_ways(config.bbox.buffered(30.0), cache_dir=work_dir / "_osm")
+        buildings.from_3dbag(run)
 
-    ground_layers = None
-    harbour = HarbourSet()
-    if layered:
-        with Stage("terrain and ground layers", next_step(), total):
-            # The modellers' ground: a coarse terrain within tolerance of the
-            # survey, the roads, walkways and grass lying on it as objects of
-            # their own. Built before anything is placed, which then stands on
-            # whichever layer is under it.
-            settings = config.layered
-            curb = settings["curb"]
-            ground_layers = build_layered_ground(
-                terrain,
-                surfaces.areas,
-                prefix=str(settings["prefix"]),
-                tolerance_m=float(settings["tolerance_m"]),
-                outline_m=float(settings["outline_m"]),
-                walkway_raise_m=(
-                    float(curb["height_m"]) - float(curb["height_offset_curb_m"])
-                    if settings.get("kerbs", True)
-                    else 0.0
-                ),
-                # Carved in as ditches and canals; no water surface is drawn.
-                water=surfaces.water,
-                quays=surfaces.quays,
-                ditch_depth_m=float(settings["ditch_depth_m"]),
-                mesher=str(settings["mesher"]),
-                square_m=float(settings["square_m"]),
-            )
-            terrain.mesh = ground_layers.mesh
-            terrain.layers = ground_layers
-            ground_layers.save(work_dir)
-            error = mesh_survey_error(terrain, tolerance_m=float(settings["tolerance_m"]))
-            if error:
-                terrain.survey_error = error
-                LOG.info(
-                    "terrain within %.3f m of the survey on 95%% of the ground, "
-                    "%.3f m on 99%%",
-                    error["p95_m"],
-                    error["p99_m"],
-                )
-            terrain.save(work_dir)
-            if surfaces.water and bool(settings.get("harbour", True)):
-                # Quay faces, jetties, pontoons and mooring posts, at the
-                # water levels just read and the ground just built.
-                harbour = build_harbour(
-                    config.bbox,
-                    work_dir,
-                    water=surfaces.water,
-                    quays=surfaces.quays,
-                    surface_at=ground_layers.surface_at,
-                    dsm_path=level_dsm,
-                    fetch_kwargs={
-                        "page_limit": int(config.surfaces["page_limit"]),
-                        "timeout": float(config.surfaces["timeout_s"]),
-                        "max_retries": int(config.surfaces["max_retries"]),
-                        "max_pages": int(config.surfaces["max_pages"]),
-                    },
-                )
+    if want_roofs:
+        with Stage("roof textures (PDOK aerial)", next_step(), total):
+            buildings.roof_textures(run)
 
-    else:
-        with Stage("terrain mesh (outline edges)", next_step(), total):
-            # The ground's edges follow the outlines on it -- waterline, road
-            # edge, building -- so it is built once all three are known, and
-            # before anything is placed on it.
-            terrain.mesh = build_terrain_mesh(
-                terrain,
-                roads=surfaces.road_mesh,
-                water=surfaces.water,
-                buildings=buildings,
-                sources=config.terrain.get("feature_edges", ()),
-                water_depth_m=float(config.surfaces.get("water_depth_m", 1.2)),
-            )
-            if surfaces.road_mesh is not None and len(surfaces.road_mesh):
-                # The roads are a separate surface laid on top, so the ground
-                # gets out of their way rather than the other way round, and
-                # everything placed from here on stands on the road where there
-                # is one.
-                terrain.road_top = road_top(surfaces.road_mesh, config.bbox)
-                lower_under(
-                    terrain,
-                    road_underside(surfaces.road_mesh, config.bbox),
-                    clearance_m=TERRAIN_CLEARANCE_M,
-                )
-            error = mesh_survey_error(terrain)
-            if error:
-                terrain.survey_error = error
-                LOG.info(
-                    "terrain mesh within %.3f m of the survey on 95%% of the ground, "
-                    "%.3f m on 99%%",
-                    error["p95_m"],
-                    error["p99_m"],
-                )
-            terrain.save(work_dir)
+    with Stage("terrain and ground layers", next_step(), total):
+        ground.terrain_and_layers(run)
 
     # The top of every bridge deck, for the things that stand on one: a tree in
     # a planter on a station deck, a parapet along a canal bridge. Read once,
     # as the bridges stage will build the decks.
-    deck_at = None
-    surface_at = None
-    if want_trees or want_barriers:
+    # A sign post on a bridge stands on it too; and the bridges themselves are
+    # built at the heights planned here, so nothing stands beside its deck.
+    if want_trees or want_barriers or want_signs or want_structures:
         surface_dsm = ensure_dsm(
-            terrain.bbox,
+            run.survey.terrain.bbox,
             work_dir,
             wcs_url=str(config.terrain["wcs_url"]),
             resolution_m=float(config.terrain["resolution_m"]),
             timeout=float(config.terrain["timeout_s"]),
             max_retries=int(config.terrain["max_retries"]),
         )
-        surface_at = raster_sampler(surface_dsm) if surface_dsm else None
-        if want_structures:
-            deck_at = deck_surface(
-                config.bbox,
-                structures_cfg=config.structures,
-                terrain=terrain,
-                dsm_sampler=surface_at,
-            )
+        run.survey.surface_at = raster_sampler(surface_dsm) if surface_dsm else None
+        structures.decks(run)
 
-    trees = TreeSet()
     tree_texture = None
     if want_trees:
         with Stage("trees (BGT points, AHN heights)", next_step(), total):
-            trees = build_trees(
-                config.bbox,
+            run.objects.trees = build_trees(
+                run.layout.bgt,
                 work_dir,
                 trees_cfg=config.trees,
-                terrain=terrain,
-                buildings=buildings,
+                terrain=run.survey.terrain,
+                buildings=run.objects.buildings,
                 # For the water mask: lidar scatter over a canal is six metres
                 # of noise, which any height threshold reads as forest.
-                surfaces=surfaces if want_surfaces else None,
+                surfaces=run.ground.surfaces,
                 # Inside the outline: a tree beside a bridge is on the bank.
                 deck_at=(
-                    (lambda x, y: deck_at(x, y, reach=0.0)) if deck_at is not None else None
+                    (lambda x, y: run.works.deck_at(x, y, reach=0.0)) if run.works.deck_at is not None else None
                 ),
+                # A crane is not a clump of tall trees, nor a stack a hedge;
+                # nor the roof over a platform, or a mast between the rails.
+                keep_off=[
+                    *run.ground.harbour.no_trees,
+                    *(structures.tree_free_railway(run)
+                      if bool(config.trees.get("detect", True)) else []),
+                ],
             )
-            if len(trees):
-                write_tree_list(trees, config.geo, out_dir)
+            if len(run.objects.trees):
+                write_tree_list(
+                    run.objects.trees, config.geo, out_dir,
+                    # What each tree stands in -- street, park, water's
+                    # edge, wood, garden -- for Unity's species palette.
+                    class_grid=run.ground.surfaces.class_grid,
+                    bbox=config.bbox,
+                )
                 if bool(config.trees["geometry"]):
                     tree_texture = generate_tree_texture(
                         work_dir, size_px=int(config.trees["texture_px"])
                     )
 
-    # Everything that rewrites the aerial, in one place and in this order,
-    # because each pass reads what the one before it wrote.
-    #
-    #   1. The flown sun comes out first, while the photo still holds only
-    #      what the camera saw. It needs the buildings and the trees to cast
-    #      shadows from, which is why none of this can sit in the aerial
-    #      stage.
-    #   2. The per-class grain goes onto an evenly lit photo, so it is not
-    #      itself amplified where a shadow used to be.
-    #   3. The canopy occlusion goes on last. It is the one shading term that
-    #      belongs in a ground texture, because it is true at any hour.
-    with Stage("aerial relighting", next_step(), total):
-        shadow_info = remove_cast_shadows(
-            aerial.path,
-            config.bbox,
-            terrain=terrain,
-            buildings=buildings,
-            trees=trees if len(trees) else None,
-            class_grid=surfaces.class_grid,
-            strength=float(config.aerial.get("deshadow", 1.0)),
-        )
-        if surfaces.class_grid is not None:
-            blend_surface_detail(
-                aerial.path,
-                surfaces,
-                config.bbox,
-                strength=float(config.surfaces["detail_strength"]),
-            )
-        if len(trees):
-            bake_canopy_shade(
-                aerial.path,
-                trees,
-                config.bbox,
-                strength=float(config.trees.get("ground_shade", 0.35)),
-            )
-
-    furniture = FurnitureSet()
-    furniture_texture = None
-    if want_furniture:
-        with Stage("street furniture (BGT)", next_step(), total):
-            furniture = build_furniture(
+    # After the trees, whose crowns hide walls.
+    if want_photos:
+        with Stage("street photos (Mapillary and your own)", next_step(), total):
+            run.survey.street_photos = build_street_photos(
                 config.bbox,
                 work_dir,
-                furniture_cfg=config.furniture,
-                terrain=terrain,
+                out_dir,
+                photos_cfg=config.photos,
+                buildings=run.objects.buildings,
+                terrain=run.survey.terrain,
+                base_dir=REPO_ROOT,
+                aerial_path=run.survey.aerial.path,
+                trees=run.objects.trees if len(run.objects.trees) else None,
+                # A photo taken on a bridge stands on its deck.
+                deck_at=run.works.deck_at,
             )
-            if len(furniture):
-                furniture_texture = generate_furniture_texture(work_dir)
+            # The walls the photos reached, and the paving as they see it.
+            buildings.photo_walls(run)
+            ground.paving_from_photos(run)
 
-    barriers = BarrierSet()
-    fence_texture = None
+    sign_texture = None
+    if want_signs:
+        with Stage("traffic signs (NDW)", next_step(), total):
+            run.objects.signs = build_signs(
+                config.bbox,
+                work_dir,
+                signs_cfg=config.signs,
+                terrain=run.survey.terrain,
+                # Each sign is turned to its own road section. Cached by the
+                # surfaces stage when it read them; read here when it did not.
+                network=fetch_centrelines(
+                    config.bbox,
+                    url=str(config.surfaces.get("nwb_url", NWB_URL)),
+                    timeout=float(config.surfaces["timeout_s"]),
+                    max_retries=int(config.surfaces["max_retries"]),
+                    cache_dir=work_dir / "_bgt",
+                ),
+                # What a pole stands on or among: the BGT's walls and
+                # fences, the decks, the ground and its walls and water, the
+                # buildings.
+                plan=run.layout.bgt,
+                deck_plan=run.works.deck_plan,
+                surfaces=run.ground.surfaces,
+                buildings=run.objects.buildings,
+            )
+            if len(run.objects.signs):
+                save_signs(run.objects.signs, work_dir / "signs.npz")
+                write_sign_list(run.objects.signs, config.geo, out_dir)
+                sign_texture = run.objects.signs.atlas.path
+
+    # After the signs, whose give-way signs get their teeth painted here, and
+    # before the furniture: the signal poles this draws with their lights
+    # are BGT points the furniture stage would otherwise draw blank.
+    traffic_texture = None
+    if want_traffic:
+        with Stage("traffic lights and road markings (OSM, BGT)", next_step(), total):
+            run.objects.traffic = build_traffic(
+                run.layout.bgt,
+                work_dir,
+                traffic_cfg=config.traffic,
+                terrain=run.survey.terrain,
+                # A zebra on a bridge lies on the deck, not on the canal bed.
+                deck_at=(
+                    (lambda x, y: run.works.deck_at(x, y, reach=0.0)) if run.works.deck_at is not None else None
+                ),
+                # Cached by the ground stage when it read it; an empty network
+                # on failure, and the signs then find their road without it.
+                network=fetch_centrelines(
+                    config.bbox,
+                    url=str(config.surfaces.get("nwb_url", NWB_URL)),
+                    timeout=float(config.surfaces["timeout_s"]),
+                    max_retries=int(config.surfaces["max_retries"]),
+                    cache_dir=work_dir / "_bgt",
+                ),
+                osm=run.survey.street_osm,
+                signs=run.objects.signs,
+            )
+            if len(run.objects.traffic):
+                traffic_texture = generate_traffic_texture(work_dir)
+                write_traffic_list(run.objects.traffic, config.geo, out_dir)
+
+    if want_furniture:
+        with Stage("street furniture (BGT, NDW, OpenStreetMap, Mapillary)", next_step(), total):
+            roads = run.objects.traffic.roads
+            if roads is None:
+                roads = road_index(
+                    fetch_centrelines(
+                        config.bbox,
+                        url=str(config.surfaces.get("nwb_url", NWB_URL)),
+                        timeout=float(config.surfaces["timeout_s"]),
+                        max_retries=int(config.surfaces["max_retries"]),
+                        cache_dir=work_dir / "_bgt",
+                    ),
+                    run.survey.street_osm,
+                )
+            run.objects.furniture = (
+                build_furniture(
+                    run.layout.bgt,
+                    work_dir,
+                    furniture_cfg=config.furniture,
+                    terrain=run.survey.terrain,
+                    # The signal poles the traffic stage drew with their lights.
+                    skip_types=run.objects.traffic.replaces,
+                    # Each piece turned to its road.
+                    roads=roads,
+                    buildings=run.objects.buildings,
+                    # OpenStreetMap's objects come in below, with Mapillary's,
+                    # by `street_details`: one merge for both.
+                    osm=None,
+                    chargers=(
+                        fetch_chargers(config.bbox, cache_dir=work_dir / "_bgt")
+                        if bool(config.furniture.get("chargers", True))
+                        else None
+                    ),
+                )
+                if config.furniture["enabled"]
+                else FurnitureSet()
+            )
+            run.survey.osm, found = street_details(
+                config, work_dir, run.objects.furniture,
+                buildings=run.objects.buildings, surfaces=run.ground.surfaces, terrain=run.survey.terrain,
+                surface_at=run.survey.surface_at, street_photos=run.survey.street_photos,
+            )
+            if found is not None:
+                run.objects.furniture = found
+                save_furniture(run.objects.furniture, work_dir / "furniture.npz")
+            if len(run.objects.furniture):
+                run.objects.furniture_texture = generate_furniture_texture(work_dir)
+
+    if len(run.objects.signs) and len(run.objects.furniture):
+        # The BGT's bare post where NDW has the pole with its signs.
+        dropped = drop_covered_posts(run.objects.furniture, run.objects.signs, sign_kind=KIND_SIGN)
+        if dropped:
+            run.objects.furniture.counts[FURNITURE_KINDS[KIND_SIGN]] = int(
+                (run.objects.furniture.kind == KIND_SIGN).sum()
+            )
+            LOG.info("dropped %d BGT sign posts and Mapillary poles that an NDW pole stands on", dropped)
+    if len(run.objects.furniture):
+        # Everything that stands, where a pole may: one rule for the signs'
+        # poles and every report of a lamppost, bin or post alike.
+        site = run.objects.signs.site or site_of(
+            run.layout.bgt, terrain=run.survey.terrain, deck_plan=run.works.deck_plan,
+            surfaces=run.ground.surfaces, buildings=run.objects.buildings,
+        )
+        stood = stand_free(run.objects.furniture, site)
+        run.objects.furniture.counts.update({f"stood_{key}": value for key, value in stood.items()})
+        LOG.info("street furniture where a pole may stand: %d moved, %d fixed to a wall, %d left out",
+                 stood["moved"], stood["mounted"], stood["dropped"])
+        save_furniture(run.objects.furniture, work_dir / "furniture.npz")
+
     if want_barriers:
         with Stage("walls, fences and hedges (BGT)", next_step(), total):
-            # A parapet on a bridge stands on its deck, not on the ground (or
-            # canal bed) under it: `deck_at`, read above.
-            barriers = build_barriers(
-                config.bbox,
-                work_dir,
-                barriers_cfg=config.barriers,
-                terrain=terrain,
-                # Sweeping every thin run a second time, and carrying the
-                # result in barriers.npz, is pure waste on a run that is not
-                # going to export it.
-                collision=bool(config.export.get("collision", False)),
-                # The layered style builds quay walls as the face of the quay.
-                skip_styles=("quay_wall",) if len(harbour) else (),
-                deck_at=deck_at,
-                # A canopy's roof, where the survey can see it and no
-                # building's roof is.
-                surface_at=surface_at,
-                buildings=buildings,
-            )
-            # Shares the furniture atlas: the same eight flat patches cover a
-            # brick wall and a wooden bench, and one texture is one material.
-            if len(barriers):
-                if furniture_texture is None:
-                    furniture_texture = generate_furniture_texture(work_dir)
-                # Its own texture, with real holes in it: a fence drawn on the
-                # opaque atlas is a hoarding.
-                fence_texture = generate_fence_texture(work_dir)
+            structures.walls_and_fences(run)
 
-    vehicles = VehicleSet()
-    vehicle_texture = None
-    if want_vehicles:
-        with Stage("cars and boats (BGT)", next_step(), total):
-            vehicles = build_vehicles(
-                config.bbox,
-                work_dir,
-                vehicles_cfg=config.vehicles,
-                # On the road where there is one: a parked car stands on the
-                # bay, not on the ground under it.
-                terrain_sampler=terrain.surface,
-                surfaces=surfaces if want_surfaces else None,
-            )
-            if len(vehicles):
-                save_vehicles(vehicles, work_dir / "vehicles.npz")
-                write_spawn_list(vehicles, config.geo, out_dir)
-                vehicle_texture = generate_vehicle_texture(work_dir)
-
-    rails = RailSet()
-    rail_texture = None
-    if want_rails:
-        with Stage("railways (BGT)", next_step(), total):
-            rails = build_rails(
-                config.bbox, work_dir, rails_cfg=config.rails, terrain=terrain
-            )
-            if len(rails.ballast_tris) or len(rails.rail_tris):
-                save_rails(rails, work_dir / "rails.npz")
-                rail_texture = generate_rail_texture(work_dir)
-
-    structures = StructureSet()
-    structure_texture = None
     if want_structures:
         with Stage("bridges and tunnels (BGT)", next_step(), total):
-            # A bridge deck is a hard surface the surface model sees, so its
-            # height is measured rather than guessed. Fetched here only if the
-            # trees stage has not already brought it in.
-            dsm_path = ensure_dsm(
-                terrain.bbox,
-                work_dir,
-                wcs_url=str(config.terrain["wcs_url"]),
-                resolution_m=float(config.terrain["resolution_m"]),
-                timeout=float(config.terrain["timeout_s"]),
-                max_retries=int(config.terrain["max_retries"]),
-            )
-            structures = build_structures(
-                config.bbox,
-                work_dir,
-                structures_cfg=config.structures,
-                terrain=terrain,
-                dsm_sampler=raster_sampler(dsm_path) if dsm_path else None,
-                # The layered style cuts canal beds below the water; a pier
-                # stands on the bed, not on the surveyed ground above it.
-                ground_at=ground_layers.surface_at if ground_layers is not None else None,
-                # Railings along the sides of decks over water.
-                water=surfaces.water if want_surfaces else None,
-            )
-            if len(structures.tris):
-                save_structures(structures, work_dir / "structures.npz")
-                structure_texture = generate_structure_texture(work_dir)
+            structures.bridges_and_tunnels(run)
+
+    if want_rails:
+        with Stage("railways (BGT)", next_step(), total):
+            structures.railways(run)
+
+    if want_platforms:
+        with Stage("station platforms (BGT)", next_step(), total):
+            structures.station_platforms(run)
+
+    buildings.passage_lining(run)
 
     with Stage("facade textures", next_step(), total):
-        facade_cfg = dict(config.facade)
-        facade_cfg["ground_by_function"] = bool(len(usage))
-        # The look allocation the buildings were numbered against. Generating
-        # a different set here would put the wrong wall on every building
-        # after the first era whose count changed.
-        plan = (
-            LookPlan(buildings.facade_looks) if buildings.facade_looks else None
-        )
-        facade_paths = generate_facade_textures(
-            work_dir, facade_cfg=facade_cfg, plan=plan
-        )
-        ground_variants = (
-            (2 if len(usage) else 1) if config.facade["ground_floor"] else 0
-        )
+        buildings.facade_textures(run)
+        ground.paving_textures(run)
 
     with Stage("scene description", next_step(), total):
+        # Steel, paint, wood and glass for what the furniture atlas
+        # flattened to one colour each (src/kit_materials.py).
+        kit = None
+        if run.objects.furniture_texture is not None and bool(
+            config.export.get("pbr_materials", True)
+        ):
+            kit = build_kit_materials(
+                work_dir,
+                size_px=int(config.export.get("pbr_texture_px", 1024)),
+                photo=bool(config.export.get("pbr_photo_textures", True)),
+            )
         write_scene_description(
             name=config.name,
             geo=config.geo,
-            terrain=terrain,
-            aerial=aerial,
-            facade_paths=facade_paths,
-            facade_cfg=config.facade,
-            buildings_cfg=config.buildings,
+            terrain=run.survey.terrain,
+            aerial=run.survey.aerial,
             export_cfg=config.export,
             work_dir=work_dir,
             tree_texture=tree_texture,
-            water_texture=water_texture,
-            furniture_texture=furniture_texture,
-            surfaces_cfg=config.surfaces,
-            surface_class_names={
-                int(k): v for k, v in CLASS_NAMES.items()
-            },
-            road_class_names={str(k): v for k, v in CLASS_NAMES.items()},
+            furniture_texture=run.objects.furniture_texture,
+            sign_texture=sign_texture,
+            traffic_texture=traffic_texture,
             furniture_cfg=config.furniture,
-            fence_texture=fence_texture,
-            barriers_cfg=config.barriers,
-            vehicle_texture=vehicle_texture,
-            vehicles_cfg=config.vehicles,
-            car_colours=len(CAR_PAINT),
-            rail_texture=rail_texture,
-            rail_kind_names={str(k): v for k, v in RAIL_KIND_NAMES.items()},
-            structure_texture=structure_texture,
-            structure_kind_names={
-                str(k): v for k, v in STRUCTURE_KIND_NAMES.items()
-            },
-            ground_variants=ground_variants,
-            layered=(
-                layered_scene(config, ground_layers, harbour)
-                if ground_layers is not None
-                else None
-            ),
+            kit=kit,
+            buildings=buildings.scene(run),
+            ground=ground.scene(run),
         )
 
     if not args.skip_blender:
@@ -1064,126 +929,97 @@ def run(config: PipelineConfig, args: argparse.Namespace) -> int:
                 work_dir, out_dir, args.blender, str(config.export["fbx_name"])
             )
 
+    furniture, photo_textures = run.objects.furniture, run.objects.photo_textures
     with Stage("metadata and validation", total, total):
+        ground_blocks = ground.metadata(run)
+        building_blocks = buildings.metadata(run)
         metadata = build_metadata(
             name=config.name,
             geo=config.geo,
-            terrain=terrain,
-            aerial=aerial,
-            buildings=buildings,
-            facade_cfg=config.facade,
+            terrain=run.survey.terrain,
+            aerial=run.survey.aerial,
+            buildings=building_blocks.pop("buildings"),
+            materials=building_blocks.pop("materials"),
             lod=str(config.buildings["lod"]),
             ahn_model=str(config.terrain["ahn_model"]),
-            trees=trees,
+            trees=run.objects.trees,
             extra={
-                "surfaces": surfaces.stats(),
+                "surfaces": ground_blocks.pop("surfaces"),
                 "street_furniture": furniture.stats(),
-                "barriers": barriers.stats(),
-                "vehicles": vehicles.stats(),
-                "railways": rails.stats(),
-                "structures": {
-                    **structures.stats(),
-                    "deck_heights_from": "AHN DSM, median over each deck",
-                    "tunnel_depth": (
-                        "constructed, not surveyed: no open dataset carries "
-                        "Dutch tunnel depths"
-                    ),
-                },
-                "building_function": usage.stats(),
-                # What was taken out of the aerial and what was left in it.
-                # Anyone lighting this model needs to know the photo is no
-                # longer carrying its own sun -- and, when it still is, at
-                # what angle, so they can match it.
-                **({"aerial_relighting": shadow_info} if shadow_info else {}),
-                # What to collide with, which is a question about the FBX and
-                # so belongs next to it rather than in work/. Read back from
-                # the Blender stage's own summary: this says what was drawn,
-                # not what was asked for.
-                **_collision_metadata(work_dir),
+                "traffic_signs": run.objects.signs.stats(),
+                "landmarks": building_blocks.pop("landmarks"),
+                "traffic": run.objects.traffic.stats(),
+                # The walls, fences and hedges, the guardrails, the railways,
+                # the platforms and the structures.
+                **ground_blocks,
+                "building_function": building_blocks.pop("building_function"),
+                **(
+                    {"street_photos": {
+                        **run.survey.street_photos.stats(),
+                        **({"photo_textures": photo_textures.stats()}
+                           if photo_textures is not None and len(photo_textures) else {}),
+                    }} if want_photos else {}
+                ),
+                # Every wall drawn for itself, and the roofs' own photo.
+                **building_blocks,
+                # What to collide with and where to stand, which are
+                # questions about the FBX and so belong next to it rather
+                # than in work/. Read back from the Blender stage's own
+                # summary: this says what was drawn, not what was asked for.
+                **_blender_metadata(work_dir),
             },
         )
         write_metadata(metadata, out_dir, str(config.export["metadata_name"]))
-        write_attribution(out_dir)
+        from src.street_objects import SOURCE_MAPILLARY, SOURCE_OSM
 
-        report = CheckReport()
-        check_bbox(report, config.bbox)
-        check_terrain(report, terrain, config.bbox)
-        check_buildings(
-            report, buildings, max_height_m=float(config.buildings["max_height_m"])
+        drawn_from = (
+            {int(v) for v in furniture.source} if furniture.source is not None else set()
         )
-        check_buildings_on_terrain(report, buildings, terrain)
-        check_built_terrain(report, work_dir, terrain)
-        check_terrain_mesh(
-            report, terrain,
-            expect_outlines=bool(config.terrain.get("feature_edges")),
-        )
-        if not args.skip_blender:
-            curb = config.layered["curb"]
-            check_layered(
-                report, work_dir, ground_layers,
-                kerbs=bool(config.layered.get("kerbs", True)),
-                # The kerb's top, or the walkway's where the generator lifts
-                # it by its own offset at a tight corner, whichever is higher.
-                kerb_top_m=max(
-                    float(curb["height_m"]),
-                    float(curb["height_m"]) - float(curb["height_offset_curb_m"])
-                    + float(curb["walkway_height_offset_m"]),
-                ),
-                kerb_width_m=float(curb["width_m"]),
-                water_expected=bool(surfaces.water)
-                and bool(config.layered.get("water_surface", True)),
-            )
-        check_trees(report, trees if want_trees else None, config.bbox)
-        check_surfaces(report, surfaces if want_surfaces else None, terrain)
-        check_harbour(report, harbour)
-        check_furniture(report, furniture if want_furniture else None, config.bbox)
-        # Against what they were placed on: the model's own surface, which
-        # is the road where there is one and the terrain as drawn elsewhere.
-        check_barriers(
-            report, barriers if want_barriers else None, terrain.surface,
-            deck_at=deck_at,
-        )
-        check_vehicles(
-            report, vehicles if want_vehicles else None, config.bbox, surfaces
-        )
-        check_rails(report, rails if want_rails else None, terrain)
-        check_structures(
-            report, structures if want_structures else None, terrain
-        )
-        check_aerial(report, aerial, config.bbox)
-
-        if not args.skip_blender:
-            check_export(
-                report,
-                out_dir,
-                work_dir=work_dir,
-                bbox=config.bbox,
-                fbx_name=str(config.export["fbx_name"]),
-                aerial_name=str(config.export["aerial_name"]),
-                metadata_name=str(config.export["metadata_name"]),
-                blend_name=str(config.export.get("blend_name", "model.blend")),
-            )
-            if not args.skip_reimport_check:
-                check_fbx_reimport(
-                    report, out_dir / str(config.export["fbx_name"]), config.bbox
+        # What the ground's and the buildings' stages drew from: OpenStreetMap
+        # for flights of steps and for the buildings' kinds and ground floors,
+        # the water boards, TOP10NL, the monuments and the turbines.
+        credited = ground.credits(run) | buildings.credits(run)
+        write_attribution(
+            out_dir,
+            mapillary=run.survey.street_photos.uses_mapillary,
+            # The road paint and lights read OpenStreetMap too.
+            osm=SOURCE_OSM in drawn_from or run.objects.traffic.used_osm or "osm" in credited,
+            mapillary_objects=SOURCE_MAPILLARY in drawn_from,
+            mapillary_textures=bool(
+                photo_textures is not None
+                and any(
+                    pid.startswith("mly_")
+                    for ids in photo_textures.sources.values() for pid in ids
                 )
+            ),
+            chargers=bool(len(furniture) and (furniture.kind == KIND_CHARGER).any()),
+            extra=tuple(sorted(credited - {"osm"})),
+        )
 
+        # Every check of every module in src/checks/, in its place.
+        report = run_checks(CheckReport(), run)
         write_report(report, work_dir / "validation.json")
 
-    if args.preview and not args.skip_blender:
-        # The numbers cannot judge whether the facades and the aerial drape look
-        # right, so render the views that can.
-        preview_dir = out_dir / "preview"
-        run_blender_script(
-            "preview.py",
-            [
-                "--fbx",
-                str(out_dir / str(config.export["fbx_name"])),
-                "--out",
-                str(preview_dir),
-            ],
-            args.blender,
-        )
+    if args.photo_checks and not args.skip_blender and want_photos and run.survey.street_photos.coverage is not None:
+        # The comparison that started all this: a street photo next to the
+        # model seen from the same spot.
+        from src.photo_match import write_photo_matches
+
+        try:
+            written = write_photo_matches(
+                run.survey.street_photos,
+                photo_textures,
+                out_dir / str(config.export.get("blend_name", "model.blend")),
+                out_dir,
+                origin_rd=config.geo.origin,
+                z_offset=float(json.loads((work_dir / "scene.json").read_text())["ground_z_offset_nap"]),
+                blender_command=lambda script, extra: run_blender_script(
+                    script.name, extra, args.blender
+                ),
+            )
+            LOG.info("photo and model side by side: %d views in photo_checks/", len(written))
+        except Exception as exc:  # noqa: BLE001 - a check never fails a build
+            LOG.warning("photo and model side by side not rendered: %s", exc)
 
     LOG.info("=" * 72)
     LOG.info("%s", report.summary())
@@ -1222,14 +1058,27 @@ def main(argv: list[str] | None = None) -> int:
         help="skip re-importing the exported FBX to re-measure it",
     )
     parser.add_argument(
-        "--preview",
+        "--photo-checks",
         action="store_true",
-        help="also render top-down, oblique and street views of the result",
+        help="with street photos, also render the model beside a few of them, "
+        "from where each was taken (photo_checks/match_*.jpg)",
     )
     parser.add_argument(
         "--skip-preflight",
         action="store_true",
         help="do not check the data services are reachable before starting",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="build from what an earlier run downloaded into work/<area>/, "
+        "without the network; a missing download stops the run. "
+        "Implies --skip-preflight",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="write the model here instead of output/<name>/",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)

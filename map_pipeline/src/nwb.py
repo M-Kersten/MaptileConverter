@@ -1,20 +1,16 @@
 """Road centrelines from the Nationaal Wegenbestand (NWB-Wegen).
 
 The BGT draws every road as a mosaic of surfaces -- carriageway, footway,
-cycle path, parking bay -- with no line down the middle of any of them. A road
-mesh that an editor can work with needs that line: it is what decides where
-the edge loops go across a street. NWB is Rijkswaterstaat's national road
-network, published monthly under CC-0, and for municipal roads its geometry is
-itself drawn from the BGT, which is why it lines up. Measured over Bronbeek,
-inside the area the centreline sits on the carriageway at 92% of 2 m samples,
-12 cm from the middle of it at the median.
+cycle path, parking bay -- with no line down the middle of any of them. NWB is
+Rijkswaterstaat's national road network, published monthly under CC-0, and for
+municipal roads its geometry is itself drawn from the BGT, which is why it
+lines up. Measured over Bronbeek, inside the area the centreline sits on the
+carriageway at 92% of 2 m samples, 12 cm from the middle of it at the median.
 
 Each road section (``wegvak``) runs from one junction to the next and carries
-both junction ids, so the network's topology arrives explicit rather than
-having to be inferred from coincident endpoints.
-
-NWB has no widths. The kerbs come from the BGT; the centreline only decides
-where the cross-sections are cut.
+both junction ids. The traffic signs register names the section each sign
+stands on, and the signs, lights and street furniture are turned to their
+road by it.
 """
 
 from __future__ import annotations
@@ -49,11 +45,8 @@ class Centreline:
     end_junction: int
     name: str
     # BST code: RB carriageway, FP cycle path, PAR parallel road, HR main
-    # carriageway of a dual road, and a handful more. "skeleton" for one the
-    # road module drew itself where NWB has nothing.
+    # carriageway of a dual road, and a handful more.
     kind: str
-    # Which connected network a drawn centreline belongs to; 0 for NWB.
-    group: int = 0
 
     @property
     def length(self) -> float:
@@ -67,14 +60,6 @@ class Network:
 
     def __len__(self) -> int:
         return len(self.lines)
-
-    def degree(self) -> dict[int, int]:
-        """How many sections meet at each junction."""
-        out: dict[int, int] = {}
-        for line in self.lines:
-            for junction in (line.start_junction, line.end_junction):
-                out[junction] = out.get(junction, 0) + 1
-        return out
 
 
 def parse_features(features: list[dict]) -> Network:

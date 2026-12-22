@@ -15,12 +15,12 @@ standing in a field -- which is exactly what the model looked like. The quay
 walls matter more still: an Utrecht canal without its wall is a trench.
 
 None of it carries a height. The BGT surveys the footprint of a wall and the
-line of a fence, and stops there. So the heights come from a table by type,
-which is honest about being an assumption and puts it somewhere a level
-designer can change it, rather than from AHN -- a fence is thinner than the
-half-metre height grid can see, and a wall against a building takes the
-building's height, which is the same trap the tree heights had to be dug out
-of.
+line of a fence, and stops there. A fence's height comes from a table by
+type, which is honest about being an assumption and puts it somewhere a
+level designer can change it: a fence is thinner than the half-metre height
+grid can see. A wall on the ground is wide enough to measure, and is
+(`walls`): the table's two metres of brick stood a garden wall round every
+tree bed and in every pond.
 
 Two families of geometry, and they need different treatment:
 
@@ -44,10 +44,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current, polygon_rings
+from .bgt import polygon_rings
 from .geo import BBox
+from .plan import ident_of
 from .rails import clip_line_to_bbox, densify, offset_normals
 from .surfaces import clip_ring_to_bbox
+from .walls import PARAPET_M, WALL_CLASSES, WallSurvey, is_post, outline, summary
 
 LOG = logging.getLogger(__name__)
 
@@ -60,6 +62,8 @@ DEFAULT_STEP_M = 2.0
 # fragment is a survey artefact -- the end of a run clipped by a bbox, or a
 # gate post recorded as its own object.
 MIN_LENGTH_M = 0.8
+# A railing this near a bridge's parapet runs along it: the parapet's.
+ALONG_PARAPET_M = 0.3
 
 # A barrier sinks this far into the ground, so a prism whose base was sampled at
 # one point does not float at the other end of a slope. Only for the ones that
@@ -150,6 +154,95 @@ ROOF_MAX_M = 30.0
 # guess.
 ROOF_SHARE = 0.3
 ROOF_SAMPLE_M = 1.0
+# A slot down a roof -- a glass strip, a gap between its two halves -- is
+# where the survey sees down to the platform. A dip in a roof's readings up
+# to this wide, with roof either side of it, is taken for one and bridged
+# (`_bridge_slots`). Two platform roofs at Utrecht Centraal have one about
+# 4 m wide down their middle, read 4 m under the roof, and draped on that
+# they came out crumpled foil.
+ROOF_GAP_M = 8.0
+
+
+def _shifted(z: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """`z[i + dy, j + dx]` at every cell `(i, j)`, NaN off the grid."""
+    out = np.full_like(z, np.nan)
+    h, w = z.shape
+    if abs(dy) >= h or abs(dx) >= w:
+        return out
+    out[max(0, -dy): h - max(0, dy), max(0, -dx): w - max(0, dx)] = (
+        z[max(0, dy): h - max(0, -dy), max(0, dx): w - max(0, -dx)]
+    )
+    return out
+
+
+def _bridge_slots(z: np.ndarray, reach_m: float, step: float) -> np.ndarray:
+    """A grid of roof readings with its slots bridged.
+
+    Each cell is looked past both ways along four lines -- across, down and
+    the two diagonals -- for `reach_m`. Where the highest reading on one side
+    and the highest on the other are both above the cell, it lies in a slot,
+    and is lifted to the lower of the two. A dip open on one side is no slot:
+    a reading the survey has nowhere on a side (NaN, or off the outline)
+    leaves the cell as it is. A plain closing fills that too, and lifted an
+    awning three metres deep to the roof of the building it hangs off, which
+    the survey reads along its back edge.
+    """
+    bridged = np.full_like(z, np.nan)
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        cells = max(1, int(round(reach_m / (step * np.hypot(dy, dx)))))
+        ahead = np.full_like(z, np.nan)
+        behind = np.full_like(z, np.nan)
+        for s in range(1, cells + 1):
+            ahead = np.fmax(ahead, _shifted(z, s * dy, s * dx))
+            behind = np.fmax(behind, _shifted(z, -s * dy, -s * dx))
+        bridged = np.fmax(bridged, np.minimum(ahead, behind))
+    return np.fmax(z, bridged)
+
+
+def _read_roof(polygon, ground, surface_at):
+    """The survey's roof over a polygon, on a `ROOF_SAMPLE_M` grid.
+
+    A namespace of the cells' centres (`x`, `y`), which of them are `inside`
+    the polygon and which are its `core`, at least `ROOF_SAMPLE_M` in from
+    the edge, where a reading is part roof and part whatever is beside it
+    (none, for a roof too thin to have one). Then their `raw` readings
+    (`_roof_heights`, NaN where there is none) and the `bridged` ones
+    (`_bridge_slots`): a slot the survey saw down through is filled to the
+    roof either side of it, and a step between two roofs stays where it is.
+    `at(x, y)` reads `bridged` at points, NaN off the polygon.
+    """
+    import shapely
+    from types import SimpleNamespace
+
+    step = ROOF_SAMPLE_M
+    x0, y0, x1, y1 = polygon.bounds
+    xs = np.arange(x0 + step / 2, x1, step)
+    ys = np.arange(y0 + step / 2, y1, step)
+    if not len(xs):
+        xs = np.array([(x0 + x1) / 2])
+    if not len(ys):
+        ys = np.array([(y0 + y1) / 2])
+    gx, gy = np.meshgrid(xs, ys)
+    inside = shapely.contains_xy(polygon, gx, gy)
+    inner = polygon.buffer(-step)
+    core = np.zeros_like(inside)
+    if not inner.is_empty:
+        core = inside & shapely.contains_xy(inner, gx, gy)
+    raw = np.full(gx.shape, np.nan)
+    if inside.any():
+        raw[inside], _ = _roof_heights(gx[inside], gy[inside], ground, surface_at)
+    # Off the outline is NaN in `raw`, so nothing outside fills a slot.
+    bridged = _bridge_slots(raw, ROOF_GAP_M, step)
+    bridged[~inside] = np.nan
+
+    def at(x, y):
+        col = np.clip(np.round((np.asarray(x) - xs[0]) / step).astype(int), 0, len(xs) - 1)
+        row = np.clip(np.round((np.asarray(y) - ys[0]) / step).astype(int), 0, len(ys) - 1)
+        return bridged[row, col]
+
+    return SimpleNamespace(
+        x=gx, y=gy, inside=inside, core=core, raw=raw, bridged=bridged, at=at
+    )
 
 
 def _measured_top(rings, ground, surface_at) -> float | None:
@@ -160,35 +253,24 @@ def _measured_top(rings, ground, surface_at) -> float | None:
     platform, under its own roof in the survey. The surface model sees the
     roof itself; the median of what it reads inside the outline, at least a
     metre in from the edge where the reading is part roof and part ground, is
-    the height of the top.
+    the height of the top -- with any slot it saw down through bridged first
+    (`_read_roof`), or a roof with a glass strip down it sits under its own
+    top.
     """
     import shapely
 
     polygon = shapely.Polygon(rings[0], rings[1:])
     if not polygon.is_valid:
         polygon = shapely.make_valid(polygon)
-    inner = polygon.buffer(-ROOF_SAMPLE_M)
-    if inner.is_empty or inner.area < 1.0:
-        inner = polygon
-    xmin, ymin, xmax, ymax = inner.bounds
-    xs, ys = np.meshgrid(
-        np.arange(xmin + ROOF_SAMPLE_M / 2, xmax, ROOF_SAMPLE_M),
-        np.arange(ymin + ROOF_SAMPLE_M / 2, ymax, ROOF_SAMPLE_M),
-    )
-    xs, ys = xs.ravel(), ys.ravel()
-    inside = shapely.contains_xy(inner, xs, ys)
-    if inside.sum() < 3:
-        centre = inner.representative_point()
-        xs, ys = np.array([centre.x]), np.array([centre.y])
-    else:
-        xs, ys = xs[inside], ys[inside]
-    roof = np.asarray(surface_at(xs, ys), dtype=np.float64).reshape(xs.shape)
-    under = np.asarray(ground(xs, ys), dtype=np.float64).reshape(xs.shape)
-    above = roof - under
-    seen = np.isfinite(above) & (above >= ROOF_MIN_M) & (above <= ROOF_MAX_M)
-    if seen.sum() < max(1, int(np.ceil(ROOF_SHARE * len(xs)))):
+    roof = _read_roof(polygon, ground, surface_at)
+    pick = roof.core if roof.core.any() else roof.inside
+    if pick.sum() < 3:
+        centre = polygon.representative_point()
+        top, _ = _roof_heights(np.array([centre.x]), np.array([centre.y]), ground, surface_at)
+        return float(top[0]) if np.isfinite(top[0]) else None
+    if np.isfinite(roof.raw[pick]).sum() < max(1, int(np.ceil(ROOF_SHARE * pick.sum()))):
         return None
-    return float(np.median(roof[seen]))
+    return float(np.nanmedian(roof.bridged[pick]))
 
 
 # A canopy whose roof the survey sees at heights this far apart (10th to 90th
@@ -231,6 +313,13 @@ def _draped_roof(rings, ground, surface_at, style):
     `ROOF_LATTICE_M` lattice -- the ground's own constrained fill, quads where
     they fit -- with each vertex at the survey's roof there, a slab the
     style's thickness under it, and its edge closed all round.
+
+    The readings are the bridged ones (`_read_roof`). A slot the survey saw
+    down through spreads them as far as two roofs do, and a roof draped on
+    that dips into it at every lattice point along it. And they are the
+    core's, a metre in from the edge: along an awning's back edge the survey
+    reads the building it hangs off, and on that alone a narrow awning at
+    Utrecht Centraal was draped up its facade.
     """
     import shapely
 
@@ -239,20 +328,20 @@ def _draped_roof(rings, ground, surface_at, style):
     polygon = shapely.Polygon(rings[0], rings[1:])
     if not polygon.is_valid or polygon.area < 4.0 * ROOF_LATTICE_M ** 2:
         return None
+    roof = _read_roof(polygon, ground, surface_at)
+    if roof.core.sum() < 4 or np.isfinite(roof.raw[roof.core]).mean() < ROOF_SHARE:
+        return None
+    seen = roof.bridged[roof.core]
+    seen = seen[np.isfinite(seen)]
+    if not len(seen) or np.percentile(seen, 90) - np.percentile(seen, 10) <= ROOF_SPREAD_M:
+        return None
     x0, y0, x1, y1 = polygon.bounds
     gx, gy = np.meshgrid(
         np.arange(x0 + ROOF_LATTICE_M / 2, x1, ROOF_LATTICE_M),
         np.arange(y0 + ROOF_LATTICE_M / 2, y1, ROOF_LATTICE_M),
     )
     inner = np.column_stack([gx.ravel(), gy.ravel()])
-    inside = shapely.contains_xy(polygon, inner[:, 0], inner[:, 1])
-    if inside.sum() < 4:
-        return None
-    probe, _ = _roof_heights(inner[inside, 0], inner[inside, 1], ground, surface_at)
-    seen = probe[np.isfinite(probe)]
-    if len(seen) < ROOF_SHARE * len(probe):
-        return None
-    if np.percentile(seen, 90) - np.percentile(seen, 10) <= ROOF_SPREAD_M:
+    if shapely.contains_xy(polygon, inner[:, 0], inner[:, 1]).sum() < 4:
         return None
 
     faces = _fill_pinned(polygon, inner, 0.45 * ROOF_LATTICE_M)
@@ -271,7 +360,7 @@ def _draped_roof(rings, ground, surface_at, style):
             corners.append(index[key])
         loops.append(corners)
     points = np.asarray(points, dtype=np.float64)
-    top, _ = _roof_heights(points[:, 0], points[:, 1], ground, surface_at)
+    top = np.array(roof.at(points[:, 0], points[:, 1]), dtype=np.float64)
     if not np.isfinite(top).any():
         return None
     # A vertex with no reading of its own takes its nearest neighbour's.
@@ -350,9 +439,22 @@ def _footprint_lookup(buildings):
     return under
 
 
+# A fence on a bridge deck is its railing, this tall: the same as the railings
+# drawn along a deck that has none (`railings.HEIGHT_M`). The BGT gives no
+# height here either, and a fence's 1.8 m caged every deck and stair at
+# Utrecht Centraal in bars a head taller than the people on them.
+RAILING_M = 1.0
+
 # A canopy left smaller than this once the buildings are cut out of it is a
 # sliver along a facade, not a roof.
 CANOPY_MIN_M2 = 4.0
+
+# An awning this large is no shop front's: it is a roof, and its height is
+# read off the survey like a canopy's (`_measured_top`). Most of the hall of
+# Utrecht Centraal is drawn as awnings, a hectare of them, and 2.4 m over
+# the concourse they were a ceiling a tall man could touch, thirteen metres
+# under the roof they are.
+HALL_AWNING_M2 = 40.0
 
 
 def _off_buildings(rings, footprints_under):
@@ -686,6 +788,14 @@ def _span(base_z, style: BarrierStyle):
     return base_z - EMBED_M, base_z + style.height_m
 
 
+def _base_under(base, xy: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """A barrier's bottom on the ground `base` gives under each of `xy`,
+    embedded, never above `low` nor within a hand of its top."""
+    ground = np.asarray(base(xy[:, 0], xy[:, 1]), dtype=np.float64).reshape(len(xy))
+    below = np.where(np.isfinite(ground), ground - EMBED_M, low)
+    return np.minimum(np.minimum(below, low), high - 0.05)
+
+
 @dataclass(frozen=True)
 class BarrierStyle:
     """What one BGT type is drawn as."""
@@ -718,7 +828,9 @@ LINE_STYLES: dict[tuple[str, str], BarrierStyle] = {
     ("scheiding_lijn", "hek"): BarrierStyle(
         "fence", 1.8, 0.06, "paint", see_through=True
     ),
-    ("scheiding_lijn", "muur"): BarrierStyle("wall", 2.0, 0.24, "brick"),
+    # A wall on the ground is measured, and its class says what it is made
+    # of (`walls`); this is a wall the survey cannot see, and a parapet.
+    ("scheiding_lijn", "muur"): BarrierStyle("wall", WALL_CLASSES["wall"].unmeasured_m, 0.24, "brick"),
     ("scheiding_lijn", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.40, "concrete"),
     ("scheiding_lijn", "walbescherming"): BarrierStyle(
         "bank_protection", 0.5, 0.30, "concrete"
@@ -733,7 +845,7 @@ LINE_STYLES: dict[tuple[str, str], BarrierStyle] = {
 # Areal types. A wall the BGT drew as a polygon is wider than half a metre, so
 # its own outline gives the thickness and only the height is assumed.
 AREA_STYLES: dict[tuple[str, str], BarrierStyle] = {
-    ("scheiding_vlak", "muur"): BarrierStyle("wall", 2.0, 0.0, "brick"),
+    ("scheiding_vlak", "muur"): BarrierStyle("wall", WALL_CLASSES["wall"].unmeasured_m, 0.0, "brick"),
     ("scheiding_vlak", "kademuur"): BarrierStyle("quay_wall", 1.1, 0.0, "concrete"),
     ("gebouwinstallatie", "toegangstrap"): BarrierStyle("steps", 0.9, 0.0, "stone"),
     ("gebouwinstallatie", "bordes"): BarrierStyle("stoop", 0.4, 0.0, "stone"),
@@ -844,6 +956,8 @@ class BarrierSet:
         default_factory=lambda: np.zeros((0, 3), np.int32)
     )
     collision_thickness_m: float = 0.0
+    # Each wall on the ground: its class, height and survey (`walls.WallRecord`).
+    walls: list = field(default_factory=list)
 
     def __len__(self) -> int:
         return int(len(self.triangles))
@@ -854,18 +968,22 @@ class BarrierSet:
             "vertices": int(len(self.vertices)),
             **self.counts,
         }
+        if self.walls:
+            out["walls_on_the_ground"] = summary(self.walls)
         if len(self.collision_triangles):
             out["collision_triangles"] = int(len(self.collision_triangles))
             out["collision_thickness_m"] = round(self.collision_thickness_m, 3)
         return out
 
 
-def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
+def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle, base=None):
     """One polyline into a closed prism, as ``(vertices, triangles)``.
 
     The base follows the terrain and the top follows the base, so a wall up a
     slope stays the same height all the way along rather than levelling off or
-    burying itself.
+    burying itself. With `base`, the base follows that instead and the top
+    stays `style.height_m` over `sampler`: a wing wall beside a bridge's ramp
+    keeps its top over the street while its foot goes down the bank.
 
     The ground is sampled at each rail, not once along the centreline. A wall
     has width, and the mitre at a corner widens it further -- up to two and a
@@ -892,6 +1010,9 @@ def _sweep_line(points: np.ndarray, sampler, style: BarrierStyle):
     low_left, _ = _span(ground_left, style)
     low_right, _ = _span(ground_right, style)
     _, high = _span(np.maximum(ground_left, ground_right), style)
+    if base is not None:
+        low_left = _base_under(base, left, low_left, high)
+        low_right = _base_under(base, right, low_right, high)
 
     n = len(points)
     # Four rails: left-low, left-high, right-high, right-low. Ordered around
@@ -957,8 +1078,14 @@ def _extrude_rings(
     *,
     tolerance_m: float = 0.05,
     top_z: float | None = None,
+    base_on_ground: bool = False,
+    base=None,
 ):
     """A polygon into a prism, as ``(vertices, triangles, uvs)``.
+
+    `base`, a second sampler, puts the bottom on the ground it gives while
+    the top stays `style.height_m` over `sampler` (`_sweep_line`); the ring
+    then follows the bends of `base`, the ground the foot has to meet.
 
     The outer ring and any holes all become vertical quads. The top of a
     strip -- most walls -- is a ladder of quads across it (`_strip_cap`);
@@ -967,6 +1094,9 @@ def _extrude_rings(
 
     `top_z` puts the top at a measured height -- a canopy read off the
     surface model -- rather than at the style's height above the ground.
+    With `base_on_ground` the bottom is then the ground under each vertex,
+    embedded, rather than the style's height below the top: a step of a
+    flight reaches down to the ground under it and no further.
 
     The base is sampled per vertex, not once for the whole outline. One height
     for the whole thing is the obvious shortcut and it fails exactly where
@@ -1002,7 +1132,7 @@ def _extrude_rings(
     # that is flat anyway: an awning cut every metre was a hundred triangles
     # holding a flat plate flat, 26,580 of them over Hoek van Holland.
     if step_m > 0 and not flat_piece:
-        rings = [_ring_drape(ring, sampler, step_m, tolerance_m) for ring in rings]
+        rings = [_ring_drape(ring, base or sampler, step_m, tolerance_m) for ring in rings]
 
     cap_faces = None
     if len(rings) == 1:
@@ -1015,6 +1145,9 @@ def _extrude_rings(
     if top_z is not None:
         low = np.full(len(flat), float(top_z) - style.height_m)
         high = np.full(len(flat), float(top_z))
+        if base_on_ground:
+            below = np.where(np.isfinite(ground), ground - EMBED_M, low)
+            low = np.minimum(below, high - 0.05)
     else:
         if style.lift_m > 0.0:
             # Flat, and clear of the ground at its worst corner. The median
@@ -1024,6 +1157,8 @@ def _extrude_rings(
             # notices; underground is not.
             ground = np.full(len(flat), float(ground.max()))
         low, high = _span(ground, style)
+        if base is not None and style.lift_m <= 0.0:
+            low = _base_under(base, flat, low, high)
 
     n = len(flat)
     vertices = np.vstack([
@@ -1088,8 +1223,117 @@ def _extrude_rings(
     return vertices, np.asarray(triangles, dtype=np.int64), uvs
 
 
+def _on_a_deck(geometry: dict, deck_at) -> bool:
+    """Whether a drawn deck lies under any corner of a GeoJSON barrier."""
+    if deck_at is None:
+        return False
+    import shapely
+
+    try:
+        points = shapely.get_coordinates(shapely.geometry.shape(geometry))[:, :2]
+    except Exception:  # noqa: BLE001 - a broken outline stands on nothing
+        return False
+    if not len(points):
+        return False
+    points = points[:: max(1, len(points) // 16)]
+    return bool(np.isfinite(np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64)).any())
+
+
+def _at_a_decks_end(geometry: dict, deck_at, ground, step_m: float = 0.5) -> bool:
+    """Whether a line on the ground meets a deck where the deck lies less
+    than a railing's height over the ground: a street running onto it, not
+    a viaduct overhead."""
+    if deck_at is None:
+        return False
+    import shapely
+
+    try:
+        line = shapely.segmentize(shapely.geometry.shape(geometry), step_m)
+    except Exception:  # noqa: BLE001 - a broken line meets nothing
+        return False
+    points = shapely.get_coordinates(line)[:, :2]
+    if not len(points):
+        return False
+    deck = np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64).reshape(-1)
+    below = np.asarray(ground(points[:, 0], points[:, 1]), dtype=np.float64).reshape(-1)
+    return bool((np.isfinite(deck) & (deck - below < RAILING_M)).any())
+
+
+def _parapet_band(plan, across, deck_at):
+    """The ground within `ALONG_PARAPET_M` of every parapet a deck carries
+    (a BGT wall up on one, drawn as a line or an area), as one shapely area;
+    None without any."""
+    if deck_at is None:
+        return None
+    import shapely
+
+    lines = []
+    for feature in (*plan.features("scheiding_lijn"), *plan.features("scheiding_vlak")):
+        properties = feature.get("properties") or {}
+        geometry = feature.get("geometry") or {}
+        if feature_type(properties) != "muur":
+            continue
+        try:
+            level = int(properties.get("relatieve_hoogteligging") or 0)
+        except (TypeError, ValueError):
+            level = 0
+        if not (level > 0 or ident_of(feature) in across and _on_a_deck(geometry, deck_at)):
+            continue
+        carried = _carried_part(geometry, deck_at)
+        if carried is not None:
+            lines.append(shapely.geometry.shape(carried))
+    return shapely.union_all(lines).buffer(ALONG_PARAPET_M) if lines else None
+
+
+def _outside(piece: np.ndarray, band, counts: dict) -> list[np.ndarray]:
+    """The runs of a line outside `band`, the line itself without one;
+    the metres left out counted as ``railing_along_parapets_m``."""
+    if band is None:
+        return [piece]
+    import shapely
+
+    line = shapely.LineString(piece)
+    rest = line.difference(band)
+    cut = line.length - rest.length
+    if cut > 0:
+        counts["railing_along_parapets_m"] = round(counts.get("railing_along_parapets_m", 0) + cut, 1)
+    return [np.asarray(part.coords)[:, :2] for part in shapely.get_parts(rest)
+            if part.geom_type == "LineString" and not part.is_empty]
+
+
+def _carried_part(geometry: dict, deck_at, step_m: float = 0.5) -> dict | None:
+    """The part of a GeoJSON barrier a drawn deck lies under, as GeoJSON;
+    None where none does.
+
+    A barrier over the ground stands on its deck, and only there: drawn whole
+    because one corner was on a deck, the rest stood on the ground, a fence
+    of the station's upper floor 156 m across thirteen tracks of the yard.
+    """
+    import shapely
+    from shapely.geometry import mapping
+
+    try:
+        shape = shapely.geometry.shape(geometry)
+    except Exception:  # noqa: BLE001 - a broken outline stands on nothing
+        return None
+    if deck_at is None or shape.is_empty:
+        return None
+    line = shape.boundary if shape.geom_type.endswith("Polygon") else shape
+    points = shapely.get_coordinates(shapely.segmentize(line, step_m))[:, :2]
+    on = np.isfinite(np.asarray(deck_at(points[:, 0], points[:, 1]), dtype=np.float64))
+    if on.all():
+        return geometry
+    if not on.any():
+        return None
+    cover = shapely.union_all(shapely.box(points[on, 0] - step_m, points[on, 1] - step_m,
+                                          points[on, 0] + step_m, points[on, 1] + step_m))
+    part = shape.intersection(cover)
+    part = shapely.union_all([p for p in shapely.get_parts(part) if p.geom_type == shape.geom_type.replace("Multi", "")])
+    return None if part.is_empty else mapping(part)
+
+
 def build_barriers(
-    bbox: BBox,
+    plan,
     work_dir: Path,
     *,
     barriers_cfg: dict,
@@ -1099,37 +1343,54 @@ def build_barriers(
     deck_at=None,
     surface_at=None,
     buildings=None,
+    stair_outlines=(),
+    osm=None,
+    survey_at=None,
+    blocked=None,
+    trees=None,
+    surfaces=None,
 ) -> BarrierSet:
-    """Fetch every barrier collection and turn it into draped geometry.
+    """Every barrier in the plan (`plan.Plan`) as draped geometry.
+
+    Steps are cut into treads (`stairs`): the BGT's stoops climb to their
+    building, and the flights in `stair_outlines` (the BGT's "voetpad op
+    trap", shapely polygons) and OpenStreetMap's ``highway=steps`` in `osm`
+    climb the way the bare earth `survey_at` rises.
 
     `surface_at(x, y)` is the surface model (AHN DSM), NaN where it has no
-    reading. A canopy's top is read from it (`_measured_top`).
+    reading. A canopy's top is read from it (`_measured_top`), and so is a
+    wall's on the ground, clear of the `trees`' crowns and told by its
+    `surfaces`' water and sunken roads what kind of wall it is (`walls`).
 
     `skip_styles` names styles left to someone else: the layered style builds
     quay walls as the face of the quay (`harbour`), not a wall standing on it.
 
     `deck_at(x, y)` is the top of a bridge deck there, NaN off one
-    (`structures.deck_surface`). A barrier the BGT puts above the ground
+    (`structures.DeckPlan.at`). A barrier the BGT puts above the ground
     (``relatieve_hoogteligging`` 1 or more) stands on it: the parapet of a
     canal bridge, stood on the ground under it, was a wall from the canal bed
     to above the deck, closing the canal under every bridge in Amsterdam.
+    So does one on the ground across a road or path (the plan's
+    ``across_way``) with a deck under it: the railway's fences west of
+    Utrecht Centraal stood across the cycle path under the tracks.
+    Only the part a drawn deck lies under is drawn (`_carried_part`), and
+    none where no deck is drawn (a deck inside a building, its floor): stood
+    on what lay below, the parapets of a deck under Hoog Catharijne ran
+    across the canal at the water's level, and the station's upper floors'
+    walls across the tracks of its yard.
 
     `collision` adds a second, fattened prism per thin run, for a simulation
     that needs a fence something cannot tunnel through. It costs another sweep
     and another copy in the npz, so it is off unless `export.collision` asked
     for it.
     """
-    result = BarrierSet()
+    import shapely
+
+    bbox, result = plan.bbox, BarrierSet()
     if not bool(barriers_cfg.get("enabled", True)):
         LOG.info("barriers disabled")
         return result
 
-    fetch_kwargs = {
-        "page_limit": int(barriers_cfg["page_limit"]),
-        "timeout": float(barriers_cfg["timeout_s"]),
-        "max_retries": int(barriers_cfg["max_retries"]),
-        "max_pages": int(barriers_cfg["max_pages"]),
-    }
     step_m = float(barriers_cfg.get("step_m", DEFAULT_STEP_M))
     drape_tolerance_m = float(barriers_cfg.get("drape_tolerance_m", 0.05))
     heights = barriers_cfg.get("heights") or {}
@@ -1146,6 +1407,7 @@ def build_barriers(
 
     skipped = set(skip_styles)
     footprints_under = _footprint_lookup(buildings)
+    across = plan.idents("across_way")
 
     def on_deck(x, y):
         """The deck where there is one, the ground elsewhere."""
@@ -1153,8 +1415,32 @@ def build_barriers(
         deck = np.asarray(deck_at(x, y), dtype=np.float64).reshape(below.shape)
         return np.where(np.isfinite(deck), np.fmax(deck, below), below)
 
-    def styled(table, collection, plus_type):
-        style = apply_height_override(table.get((collection, plus_type)), heights)
+    # What each wall stands on and how tall it is: beside a bridge, or on
+    # the ground measured off the survey (`walls`).
+    survey = WallSurvey(
+        terrain, surface_at=surface_at, survey_at=survey_at, deck_at=deck_at,
+        footprints_under=footprints_under, trees=trees, heights=heights,
+        water=getattr(surfaces, "water", None), areas=getattr(surfaces, "areas", None),
+    )
+
+    # The BGT draws many a bridge's parapet twice, a wall and a fence on one
+    # line. Drawn both, the railing stood inside the brick and ran out past
+    # its ends, over the Oudegracht. On a deck the wall is the edge.
+    parapets = _parapet_band(plan, across, deck_at)
+
+    def styled(table, collection, plus_type, raised=False):
+        style = table.get((collection, plus_type))
+        if style is not None and raised and style.name == "wall":
+            # A wall on a bridge is its parapet: chest height, not a garden
+            # wall's two metres, which closed every Utrecht bridge in. Its
+            # own name, so `heights.parapet` sets it apart from the walls.
+            style = replace(style, name="parapet", height_m=PARAPET_M)
+        elif style is not None and raised and style.name == "fence":
+            # And a fence on a bridge is its railing: hip height, where a
+            # fence round a yard is 1.8 m. Its own name as well
+            # (`heights.railing`), and its own object in the scene.
+            style = replace(style, name="railing", height_m=RAILING_M)
+        style = apply_height_override(style, heights)
         return None if style is not None and style.name in skipped else style
 
     chunks: list[tuple[np.ndarray, np.ndarray, np.ndarray, BarrierStyle]] = []
@@ -1162,29 +1448,59 @@ def build_barriers(
     counts: dict[str, int] = {}
 
     for collection in COLLECTIONS:
-        try:
-            features, _stats = fetch_current(
-                collection, bbox, class_field="plus_type", **fetch_kwargs
-            )
-        except Exception as exc:  # noqa: BLE001 - one empty collection is not fatal
-            LOG.warning("could not read BGT %s: %s", collection, exc)
-            continue
-
-        for feature in features:
+        for feature in plan.features(collection):
             properties = feature.get("properties") or {}
             plus_type = feature_type(properties)
             geometry = feature.get("geometry") or {}
             geometry_type = str(geometry.get("type") or "")
             try:
-                raised = int(properties.get("relatieve_hoogteligging") or 0) > 0
+                level = int(properties.get("relatieve_hoogteligging") or 0)
             except (TypeError, ValueError):
-                raised = False
-            ground = on_deck if raised and deck_at is not None else terrain.surface
+                level = 0
+            if level < 0:
+                # In a tunnel: the Maastunnel's dividing wall, stood on the
+                # ground, ran up over the headwall and across the park on top.
+                counts["below_ground_left_out"] = counts.get("below_ground_left_out", 0) + 1
+                continue
+            table = LINE_STYLES if geometry_type in ("LineString", "MultiLineString") else AREA_STYLES
+            plain = table.get((collection, plus_type))
+            raised = level > 0 or (ident_of(feature) in across and _on_a_deck(geometry, deck_at))
+            # A fence where a street runs onto a deck is the bridge's railing
+            # run on: a yard's 1.8 m fence, its foot down the bank, stood 2 to
+            # 5 m tall across the ends of the Catharijnesingel's bridges.
+            at_an_end = (not raised and plain is not None and plain.name == "fence"
+                         and _at_a_decks_end(geometry, deck_at, terrain.surface))
+            if at_an_end:
+                counts["fences_at_a_decks_end"] = counts.get("fences_at_a_decks_end", 0) + 1
+            if raised:
+                carried = _carried_part(geometry, deck_at)
+                if carried is not None and plain is not None and plain.lift_m > 0:
+                    # A roof hangs on its own posts (`lift_m`), not on the
+                    # deck: cut to it, the station's canopy was gone.
+                    carried = geometry
+                if carried is None:
+                    counts["raised_without_deck"] = counts.get("raised_without_deck", 0) + 1
+                    continue
+                if carried is not geometry:
+                    counts["raised_cut_to_their_deck"] = counts.get("raised_cut_to_their_deck", 0) + 1
+                geometry, geometry_type = carried, str(carried.get("type") or "")
+            ground = on_deck if (raised or at_an_end) and deck_at is not None else terrain.surface
+            base = None
+            wall = plain is not None and plain.name == "wall"
+            if not raised and wall and survey.is_wing(geometry):
+                # A wing wall: a parapet over the street the bridge comes
+                # down to, its foot down the bank to the ground under it;
+                # a post beside the bridge's end stands on the street.
+                small = is_post(shapely.geometry.shape(geometry))
+                raised, ground, base = True, survey.wing_top, None if small else terrain.surface
+                counts["wing_walls"] = counts.get("wing_walls", 0) + 1
+            on_the_ground = wall and not raised
 
             if geometry_type in ("LineString", "MultiLineString"):
-                style = styled(LINE_STYLES, collection, plus_type)
+                style = styled(LINE_STYLES, collection, plus_type, raised or at_an_end)
                 if style is None:
                     continue
+                band = parapets if style.name == "railing" else None
                 raw = (
                     [geometry.get("coordinates") or []]
                     if geometry_type == "LineString"
@@ -1194,36 +1510,52 @@ def build_barriers(
                     line = np.asarray(line, dtype=np.float64)
                     if line.ndim != 2 or len(line) < 2:
                         continue
-                    for piece in clip_line_to_bbox(line[:, :2], bbox):
+                    for piece in (run for clipped in clip_line_to_bbox(line[:, :2], bbox)
+                                  for run in _outside(clipped, band, counts)):
                         if _length(piece) < MIN_LENGTH_M:
                             continue
+                        drawn, top_on, foot_on = style, ground, base
+                        if on_the_ground:
+                            drawn, top_on, foot_on = survey.stand(shapely.LineString(piece), style)
                         dense, _profile = _drape_points(
-                            piece, ground, step_m, drape_tolerance_m
+                            piece, foot_on or top_on, step_m, drape_tolerance_m
                         )
                         verts, tris, uvs = _sweep_line(
-                            dense, ground, style
+                            dense, top_on, drawn, base=foot_on
                         )
                         if len(tris):
                             chunks.append(
-                                (verts, tris, uvs, style)
+                                (verts, tris, uvs, drawn)
                             )
-                            counts[style.name] = counts.get(style.name, 0) + 1
-                            fat = collider_for(style)
+                            counts[drawn.name] = counts.get(drawn.name, 0) + 1
+                            fat = collider_for(drawn)
                             if fat is not None:
                                 c_verts, c_tris, _ = _sweep_line(
-                                    dense, ground, fat
+                                    dense, top_on, fat, base=foot_on
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))
 
             elif geometry_type in ("Polygon", "MultiPolygon"):
-                style = styled(AREA_STYLES, collection, plus_type)
-                if style is None:
+                drawn_as = styled(AREA_STYLES, collection, plus_type, raised)
+                if drawn_as is None:
                     continue
                 for group in polygon_rings(geometry):
                     rings = _prepare_rings(group, bbox)
                     if not rings:
                         continue
+                    style, top_on, foot_on = drawn_as, ground, base
+                    if on_the_ground:
+                        shape = outline(rings)
+                        if shape is None:
+                            continue
+                        style, top_on, foot_on = survey.stand(shape, drawn_as)
+                    if (
+                        style.name == "awning" and not style.top_from_survey
+                        and abs(_signed_area(np.asarray(rings[0])[:, :2])) >= HALL_AWNING_M2
+                    ):
+                        style = replace(style, top_from_survey=True)
+                        counts["awnings_read_as_roofs"] = counts.get("awnings_read_as_roofs", 0) + 1
                     # A canopy over a building is the building's roof: cut the
                     # buildings out, or the two lie on one another at the same
                     # height and flicker (the hall at Utrecht Centraal).
@@ -1233,6 +1565,22 @@ def build_barriers(
                         else [rings]
                     )
                     for rings in pieces:
+                        if style.name == "steps" and footprints_under is not None:
+                            flight = _stoop(rings, footprints_under, ground, surface_at)
+                            if flight is not None:
+                                # Every tread down into the ground under it,
+                                # so none stands on air at the side.
+                                for tread_rings, top_z in flight.treads:
+                                    verts, tris, uvs = _extrude_rings(
+                                        tread_rings, ground, style, step_m,
+                                        tolerance_m=drape_tolerance_m, top_z=top_z,
+                                        base_on_ground=True,
+                                    )
+                                    if len(tris):
+                                        chunks.append((verts, tris, uvs, style))
+                                counts[style.name] = counts.get(style.name, 0) + 1
+                                counts["steps_cut_into_treads"] = counts.get("steps_cut_into_treads", 0) + 1
+                                continue
                         top = None
                         if style.top_from_survey and surface_at is not None:
                             open_rings = [
@@ -1261,8 +1609,8 @@ def build_barriers(
                                 key = f"{style.name}_measured"
                                 counts[key] = counts.get(key, 0) + 1
                         verts, tris, uvs = _extrude_rings(
-                            rings, ground, style, step_m,
-                            tolerance_m=drape_tolerance_m, top_z=top,
+                            rings, top_on, style, step_m,
+                            tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
                         )
                         if len(tris):
                             chunks.append((verts, tris, uvs, style))
@@ -1270,11 +1618,26 @@ def build_barriers(
                             fat = collider_for(style)
                             if fat is not None:
                                 c_verts, c_tris, _ = _extrude_rings(
-                                    rings, ground, fat, step_m,
-                                    tolerance_m=drape_tolerance_m, top_z=top,
+                                    rings, top_on, fat, step_m,
+                                    tolerance_m=drape_tolerance_m, top_z=top, base=foot_on,
                                 )
                                 if len(c_tris):
                                     collision_chunks.append((c_verts, c_tris))
+
+    flights = _public_flights(
+        stair_outlines, osm, terrain.surface, survey_at, styled(AREA_STYLES, "gebouwinstallatie", "toegangstrap"),
+        blocked=blocked,
+    )
+    for flight, style in flights:
+        for tread_rings, top_z in flight.treads:
+            verts, tris, uvs = _extrude_rings(
+                tread_rings, terrain.surface, style, step_m,
+                tolerance_m=drape_tolerance_m, top_z=top_z, base_on_ground=True,
+            )
+            if len(tris):
+                chunks.append((verts, tris, uvs, style))
+        key = "flights_from_osm" if flight.source == "osm" else "flights_from_bgt"
+        counts[key] = counts.get(key, 0) + 1
 
     if not chunks:
         LOG.info("no barriers found")
@@ -1326,6 +1689,7 @@ def build_barriers(
         {style.name for _, _, _, style in chunks if style.see_through}
     )
     result.counts = counts
+    result.walls = survey.records
 
     if collision_chunks:
         c_verts, c_tris, c_offset = [], [], 0
@@ -1351,6 +1715,77 @@ def build_barriers(
         )
     save_barriers(result, work_dir / "barriers.npz")
     return result
+
+
+def _stoop(rings, footprints_under, ground, surface_at):
+    """A stoop's treads, climbing to the building it stands against."""
+    import shapely
+
+    from .stairs import stoop_flight
+
+    try:
+        polygon = shapely.make_valid(shapely.Polygon(
+            np.asarray(rings[0])[:, :2], [np.asarray(r)[:, :2] for r in rings[1:]]
+        ))
+    except Exception:  # noqa: BLE001 - the block it was is the fallback
+        return None
+    if polygon.is_empty or polygon.geom_type != "Polygon":
+        return None
+    building = footprints_under(polygon.buffer(0.5))
+    if building is None:
+        return None
+    return stoop_flight(polygon, building=building, ground_at=ground, surface_at=surface_at)
+
+
+def _public_flights(stair_outlines, osm, ground, survey_at, style, blocked=None):
+    """Flights of public steps: the BGT's, and OpenStreetMap's it lacks.
+
+    `blocked` is ground no step may stand on: the walls between a canal
+    street and its wharf, which a flight down to the wharf runs along.
+    """
+    import shapely
+
+    from .stairs import osm_step_outlines, public_flight
+    from .terrain_mesh import _polygonal
+
+    if style is None:
+        return []
+
+    keep_off = blocked.buffer(0.15) if blocked is not None and not blocked.is_empty else None
+
+    def clear(polygon):
+        # A hand's breadth off the wall: right against it, a tread's corner
+        # stands on the wall's own steep strip of ground.
+        if keep_off is None:
+            return polygon
+        return _polygonal(polygon.difference(keep_off))
+
+    out = []
+    bgt = [clear(p) for p in stair_outlines or () if p is not None and not p.is_empty]
+    bgt = [p for p in bgt if not p.is_empty]
+    for polygon in bgt:
+        for part in getattr(polygon, "geoms", [polygon]):
+            flight = public_flight(part, ground_at=ground, survey_at=survey_at, source="bgt")
+            if flight is not None:
+                out.append((flight, style))
+    taken = shapely.union_all(np.array(bgt, dtype=object)).buffer(1.0) if bgt else None
+    for outline, count in osm_step_outlines(osm, taken):
+        outline = clear(outline)
+        for part in getattr(outline, "geoms", [outline]):
+            if part.is_empty or part.area < 0.5:
+                continue
+            flight = public_flight(
+                part, ground_at=ground, survey_at=survey_at, source="osm", step_count=count,
+            )
+            if flight is not None:
+                out.append((flight, style))
+    if out:
+        LOG.info(
+            "steps: %d flights cut into treads, %d from the BGT and %d from OpenStreetMap",
+            len(out), sum(1 for f, _ in out if f.source == "bgt"),
+            sum(1 for f, _ in out if f.source == "osm"),
+        )
+    return out
 
 
 def _length(points: np.ndarray) -> float:

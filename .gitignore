@@ -2,9 +2,22 @@
 # aerial rasters alone are tens of megabytes.
 map_pipeline/work/
 map_pipeline/output/
+# Older builds of each area, kept beside output/ (see ui/server.py).
+map_pipeline/versies/
 
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 .DS_Store
+
+# A personal Mapillary access token, read by src/mapillary.py. Never commit it.
+map_pipeline/mapillary_token.txt
+
+# Photos dropped on the page, one folder per area.
+map_pipeline/photos/
+# Local secrets, read by src/mapillary.py. Never commit.
+map_pipeline/.env
+
+# Other checkouts of this repository, made by Claude Code.
+.claude/worktrees/

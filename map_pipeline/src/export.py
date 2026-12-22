@@ -42,9 +42,53 @@ ATTRIBUTION = {
         "Road centrelines and street names from the NWB (Nationaal Wegenbestand) "
         "by Rijkswaterstaat, via PDOK (CC0)."
     ),
+    "chargers": (
+        "Public charging points from the NDW charging point register, CC0. "
+        "https://opendata.ndw.nu"
+    ),
+    "waterworks": (
+        "Bridge clearances and openings, locks and weirs from the water boards' "
+        "register (IMWA), Het Waterschapshuis via PDOK, CC BY-SA 4.0. "
+        "waterworks.json is shared under the same licence."
+    ),
+    "top10nl": (
+        "Building types (churches, towers, car parks) from BRT TOP10NL, "
+        "Kadaster via PDOK, CC BY 4.0."
+    ),
+    "monuments": (
+        "Rijksmonumenten from the national monument register, Rijksdienst "
+        "voor het Cultureel Erfgoed. https://monumentenregister.cultureelerfgoed.nl"
+    ),
+    "turbines": (
+        "Wind turbines, hub heights and rotor diameters from RIVM's Atlas "
+        "Leefomgeving. https://www.atlasleefomgeving.nl"
+    ),
     "textures": (
-        "Wall surfaces under the generated facades from Poly Haven (CC0, no "
-        "attribution required). https://polyhaven.com"
+        "Wall surfaces under the generated facades, the photographed paving, "
+        "and the steel, paint, timber and stone of the street furniture, from "
+        "Poly Haven (CC0, no attribution required). https://polyhaven.com"
+    ),
+    "mapillary": (
+        "Street-level imagery from Mapillary contributors (CC BY-SA 4.0), used "
+        "to read facades. https://www.mapillary.com"
+    ),
+    "mapillary_objects": (
+        "Positions of bins, bike racks, lamps and poles from "
+        "Mapillary's map features (CC BY-SA 4.0). https://www.mapillary.com"
+    ),
+    "osm": (
+        "Terraces, statues, steps, street furniture, lane counts, crossings, "
+        "speed humps, signalled junctions and building kinds from OpenStreetMap: "
+        "© OpenStreetMap contributors, available under the Open Database "
+        "Licence (ODbL). https://www.openstreetmap.org/copyright"
+    ),
+    "signs": (
+        "Traffic signs from the NDW traffic sign register (Nationaal Dataportaal "
+        "Wegverkeer), open data. https://docs.ndw.nu/producten/verkeersborden/"
+    ),
+    "sign_art": (
+        "Traffic sign artwork: the RVV 1990 signs from Wikimedia Commons, public "
+        "domain (Auteurswet article 11). https://commons.wikimedia.org"
     ),
 }
 
@@ -55,14 +99,19 @@ def build_metadata(
     geo: GeoContext,
     terrain,
     aerial,
-    buildings,
-    facade_cfg: dict,
+    buildings: dict,
+    materials: dict,
     lod: str,
     ahn_model: str,
     trees=None,
     extra: dict[str, Any] | None = None,
 ) -> dict:
-    """Assemble the metadata document."""
+    """Assemble the metadata document.
+
+    `buildings` and `materials` are the buildings' blocks
+    (`src.stages.buildings.metadata`): their numbers, and what the photo, the
+    roof pages and the facades are for.
+    """
     bbox = geo.bbox
     wgs = rd_bbox_to_wgs84(bbox)
     center_lon, center_lat = geo.to_wgs84(*bbox.center)
@@ -90,11 +139,7 @@ def build_metadata(
             **terrain.stats(),
         },
         "aerial": aerial.to_dict(),
-        "buildings": {
-            **buildings.stats(),
-            "lod": lod,
-            "ground_surfaces": "dropped (hidden under the terrain)",
-        },
+        "buildings": dict(buildings),
         "trees": (
             {
                 **trees.stats(),
@@ -106,24 +151,7 @@ def build_metadata(
             else {"count": 0}
         ),
         "materials": {
-            "M_aerial": (
-                "aerial ortho, top-down planar UV; used on terrain and roofs"
-            ),
-            "M_facade": (
-                "generated facade, UV in metres: "
-                f"{facade_cfg['tile_width_m']} m per tile across, "
-                f"one storey up (nominal {facade_cfg['floor_height_m']} m)"
-            ),
-            **(
-                {
-                    "M_facade_ground": (
-                        "ground storey, one tile over "
-                        f"{facade_cfg['ground_floor_height_m']} m"
-                    )
-                }
-                if facade_cfg.get("ground_floor")
-                else {}
-            ),
+            **materials,
             **({"M_tree": "bark and foliage atlas"} if trees and len(trees) else {}),
         },
         "unity_import": {
@@ -152,7 +180,7 @@ def write_metadata(metadata: dict, out_dir: Path, filename: str) -> Path:
 
 def _atlas_uv() -> dict[str, list[float]]:
     """The furniture atlas as a name to UV-centre map, for the scene file."""
-    from .facade import FURNITURE_PATCHES, furniture_uv
+    from .atlases import FURNITURE_PATCHES, furniture_uv
 
     return {name: list(furniture_uv(name)) for name, *_rest in FURNITURE_PATCHES}
 
@@ -163,49 +191,40 @@ def write_scene_description(
     geo: GeoContext,
     terrain,
     aerial,
-    facade_paths: list[tuple[Path, Path | None]],
-    facade_cfg: dict,
-    buildings_cfg: dict,
     export_cfg: dict,
     work_dir: Path,
     tree_texture: Path | None = None,
-    water_texture: Path | None = None,
     furniture_texture: Path | None = None,
-    surfaces_cfg: dict | None = None,
-    road_class_names: dict | None = None,
-    surface_class_names: dict | None = None,
+    sign_texture: Path | None = None,
+    traffic_texture: Path | None = None,
     furniture_cfg: dict | None = None,
-    fence_texture: Path | None = None,
-    barriers_cfg: dict | None = None,
-    vehicle_texture: Path | None = None,
-    vehicles_cfg: dict | None = None,
-    rail_texture: Path | None = None,
-    rail_kind_names: dict | None = None,
-    structure_texture: Path | None = None,
-    structure_kind_names: dict | None = None,
-    car_colours: int = 6,
-    ground_variants: int = 0,
-    layered: dict | None = None,
+    kit: dict | None = None,
+    buildings: dict | None = None,
+    ground: dict | None = None,
 ) -> Path:
     """Write scene.json: everything the Blender stage needs, and nothing else.
 
-    Keeping the heavy parsing on this side is what lets ``process.py`` stay a
+    Keeping the heavy parsing on this side is what lets ``blender/scene/`` stay a
     thin reader instead of depending on a CityJSON add-on inside Blender.
+
+    `buildings` and `ground` are the blocks of the buildings' stages and of
+    the ground's (`scene` in `src/stages/`). The buildings' `buildings`,
+    `roofs` and `facade` go where Blender has always found them, the rest of
+    theirs and the ground's after the street detail, and the ground itself
+    (`layered`) last.
     """
     local = geo.local_bbox()
-    surfaces_cfg = surfaces_cfg or {}
     furniture_cfg = furniture_cfg or {}
+    buildings, ground = dict(buildings or {}), dict(ground or {})
+    layered = ground.pop("layered", None)
     scene = {
         "name": name,
         "origin_rd": [geo.origin_x, geo.origin_y],
         "ground_z_offset_nap": float(terrain.center_z_nap),
         "bbox_rd": geo.bbox.as_list(),
         "bbox_local": local.as_list(),
-        "terrain": {
-            "file": "terrain_mesh.npz" if getattr(terrain, "mesh", None) is not None
-            else "terrain_grid.npz",
-        },
-        "buildings": {"file": "buildings.npz"},
+        "buildings": buildings.pop("buildings", {}),
+        "roofs": buildings.pop("roofs", {}),
         "aerial": {
             "file": aerial.path.name,
             "bbox_rd": aerial.bbox.as_list(),
@@ -214,43 +233,10 @@ def write_scene_description(
             "bbox_local": local.as_list(),
             "size_px": aerial.size_px,
         },
-        "facade": {
-            "files": [colour.name for colour, _ in facade_paths],
-            "normal_files": [
-                normal.name if normal else None for _, normal in facade_paths
-            ],
-            "tile_width_m": float(facade_cfg["tile_width_m"]),
-            "floor_height_m": float(facade_cfg["floor_height_m"]),
-            "variants": len(facade_paths),
-            "ground_floor": bool(facade_cfg.get("ground_floor", False)),
-            "ground_variants": int(ground_variants),
-            "ground_floor_height_m": float(
-                facade_cfg.get("ground_floor_height_m", 3.6)
-            ),
-            "monumental_tile_m": float(facade_cfg.get("monumental_tile_m", 7.0)),
-            "monumental_bay_m": float(facade_cfg.get("monumental_bay_m", 9.0)),
-            "industrial_tile_m": float(facade_cfg.get("industrial_tile_m", 9.0)),
-            "industrial_bay_m": float(facade_cfg.get("industrial_bay_m", 6.0)),
-        },
+        "facade": buildings.pop("facade", {}),
         "trees": (
             {"file": "trees.npz", "texture": tree_texture.name}
             if tree_texture is not None
-            else {}
-        ),
-        "surfaces": (
-            {
-                "file": "surfaces.npz",
-                "texture": water_texture.name,
-                "water_depth_m": float(surfaces_cfg.get("water_depth_m", 1.2)),
-                "road_geometry": bool(surfaces_cfg.get("road_geometry", True)),
-                # Named so the Blender stage can label each road object with
-                # what it is rather than with a number.
-                "road_class_names": road_class_names or {},
-                # And so the terrain's own vertex groups come out called
-                # "ground_road_asphalt" rather than "ground_class_1".
-                "class_names": surface_class_names or {},
-            }
-            if water_texture is not None
             else {}
         ),
         "furniture": (
@@ -269,58 +255,31 @@ def write_scene_description(
             if furniture_texture is not None
             else {}
         ),
-        # Barriers share the furniture atlas, so they are gated on the same
-        # texture existing rather than on one of their own.
-        "barriers": (
-            {
-                "file": "barriers.npz",
-                # The alpha-clipped fence texture, not the furniture atlas:
-                # a fence is mostly holes and the atlas has none.
-                "texture": fence_texture.name,
-                "fence_tile_m": float(
-                    (barriers_cfg or {}).get("fence_tile_m", 2.5)
-                ),
-            }
-            if fence_texture is not None
+        # Every face on one atlas with real holes round each outline, so a
+        # round sign is round and its back is the same shape in aluminium.
+        "signs": (
+            {"file": "signs.npz", "texture": sign_texture.name}
+            if sign_texture is not None
             else {}
         ),
-        "vehicles": (
-            {
-                "file": "vehicles.npz",
-                "texture": vehicle_texture.name,
-                "car_height_m": float((vehicles_cfg or {}).get("car_height_m", 1.5)),
-                "car_colours": int(car_colours),
-            }
-            if vehicle_texture is not None
+        # Lights, road paint and covers arrive as finished meshes: the
+        # Blender stage only moves them to the model's origin. The signs
+        # are the signs stage's, above.
+        "traffic": (
+            {"file": "traffic.npz", "texture": traffic_texture.name}
+            if traffic_texture is not None
             else {}
         ),
-        "rails": (
-            {
-                "file": "rails.npz",
-                "texture": rail_texture.name,
-                "kind_names": rail_kind_names or {},
-                # Metres of track one tile of the atlas covers, which is what
-                # puts the sleepers at roughly their real spacing.
-                "tile_length_m": 2.0,
-            }
-            if rail_texture is not None
-            else {}
-        ),
-        "structures": (
-            {
-                "file": "structures.npz",
-                "texture": structure_texture.name,
-                "kind_names": structure_kind_names or {},
-            }
-            if structure_texture is not None
-            else {}
-        ),
+        # The rest of the buildings' blocks (the landmarks), and the ground's
+        # but the ground itself: the barriers, rails, platforms and structures.
+        **buildings,
+        **ground,
         "export": {
             "fbx_name": export_cfg["fbx_name"],
             "aerial_name": export_cfg["aerial_name"],
             "blend_name": export_cfg.get("blend_name", "model.blend"),
             # Physics proxies, off by default: they cost FBX size and most
-            # people importing this want a picture. A drone or a vehicle sim
+            # people importing this want a picture. A drone or a driving sim
             # wants them, because the thing it needs -- a fence a drone cannot
             # tunnel through -- is not the thing a renderer wants.
             "collision": bool(export_cfg.get("collision", False)),
@@ -328,13 +287,12 @@ def write_scene_description(
                 export_cfg.get("collision_tree_crowns", True)
             ),
         },
+        # The furniture's physical materials: texture sets by texture, and
+        # where each atlas patch is (src/kit_materials.py).
+        # Empty keeps the flat atlases.
+        "kit": dict(kit or {}),
     }
-    # The modellers' style: the ground is the coarse terrain with roads,
-    # walkways and grass as their own objects on it, and the walkways carry
-    # the curb generator. Blender builds that instead of the terrain mesh and
-    # the street objects.
     if layered:
-        scene["style"] = "layered"
         scene["layered"] = dict(layered)
 
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -344,11 +302,18 @@ def write_scene_description(
     return path
 
 
-def write_attribution(out_dir: Path) -> Path:
+def write_attribution(
+    out_dir: Path, *, mapillary: bool = False, mapillary_textures: bool = False,
+    osm: bool = False, mapillary_objects: bool = False, chargers: bool = False,
+    extra: tuple[str, ...] = (),
+) -> Path:
     """Drop the source credits next to the model.
 
     3DBAG asks for a copyright notice on reuse, and the AHN and aerial layers
-    are CC BY 4.0, so the credits travel with the output.
+    are CC BY 4.0, so the credits travel with the output. Mapillary photos are
+    CC BY-SA 4.0 and are credited when a run used them. NDW's charging points,
+    the water boards, TOP10NL, the monument register and RIVM's turbines are
+    credited when they went in (`chargers`, `extra`).
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "ATTRIBUTION.txt"
@@ -361,7 +326,34 @@ def write_attribution(out_dir: Path) -> Path:
         f"BGT:       {ATTRIBUTION['bgt']}",
         f"BAG:       {ATTRIBUTION['bag']}",
         f"NWB:       {ATTRIBUTION['roads']}",
+        *([f"Chargers:  {ATTRIBUTION['chargers']}"] if chargers else []),
+        *[
+            f"{label:<10} {ATTRIBUTION[key]}"
+            for key, label in (
+                ("waterworks", "Water:"), ("top10nl", "TOP10NL:"),
+                ("monuments", "Monuments:"), ("turbines", "Turbines:"),
+            )
+            if key in extra
+        ],
         f"Textures:  {ATTRIBUTION['textures']}",
+        f"Signs:     {ATTRIBUTION['signs']}",
+        f"Sign art:  {ATTRIBUTION['sign_art']}",
+    ]
+    if mapillary:
+        lines.append(f"Photos:    {ATTRIBUTION['mapillary']}")
+    if mapillary_objects:
+        lines.append(f"Objects:   {ATTRIBUTION['mapillary_objects']}")
+    if osm:
+        lines.append(f"OSM:       {ATTRIBUTION['osm']}")
+    if mapillary_textures:
+        lines += [
+            "",
+            "Some walls wear textures made from Mapillary photos. Those textures",
+            "(photo_wall_*.jpg, and the model wherever it shows them) are derived",
+            "from CC BY-SA 4.0 images: credit the photographers, listed in",
+            "photo_credits.json, and share them under the same licence.",
+        ]
+    lines += [
         "",
         "Keep this notice with the model when you redistribute it.",
         "",

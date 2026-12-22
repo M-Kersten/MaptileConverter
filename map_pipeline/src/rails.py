@@ -25,7 +25,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .bgt import fetch_current
 from .geo import BBox
 
 LOG = logging.getLogger(__name__)
@@ -75,9 +74,8 @@ PROFILES: dict[int, TrackProfile] = {
     ),
 }
 
-# How far apart points along a track may be before the ground beneath it stops
-# being followed. Rails run over embankments and under bridges, so this is what
-# keeps a straight line from cutting through a slope.
+# How far apart points along a track may be, so the track as drawn follows the
+# curves of its bed (`track_profile`) rather than cutting across them.
 DEFAULT_STEP_M = 4.0
 
 # A miter join at a sharp vertex would run away to infinity, so the widening is
@@ -94,6 +92,8 @@ class RailLine:
     # BGT relatieve_hoogteligging: 0 at grade, above zero on a viaduct, below
     # in a tunnel.
     level: int
+    # The BGT's lokaal_id, to find a track again by.
+    ident: str = ""
 
     @property
     def length_m(self) -> float:
@@ -105,7 +105,7 @@ class RailLine:
 @dataclass
 class RailSet:
     lines: list[RailLine] = field(default_factory=list)
-    # Built once the terrain is known, since the track follows the ground.
+    # Drawn once the beds, the decks and the tunnels are known.
     ballast_tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     ballast_kind: np.ndarray = field(
         default_factory=lambda: np.zeros(0, dtype=np.int32)
@@ -114,8 +114,14 @@ class RailSet:
     rail_tris: np.ndarray = field(default_factory=lambda: np.zeros((0, 3, 3)))
     rail_kind: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
     rail_uv: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    # Every line as drawn: (index into `lines`, its points, the rail top at
+    # each), for what runs along the track afterwards, a train among them.
+    drawn: list = field(default_factory=list)
+    # Beside each of those, what the survey read under the track at each
+    # point (the deck as built, on one), NaN where it read nothing: how
+    # steep the ground really is there, for the checks.
+    read: list = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
-    stats_by_collection: dict[str, str] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.lines)
@@ -342,35 +348,70 @@ def _ribbon(
     return np.asarray(triangles), np.asarray(uvs)
 
 
+def _count(rails: RailSet, key: str) -> None:
+    rails.counts[key] = rails.counts.get(key, 0) + 1
+
+
 def build_track_geometry(
     rails: RailSet,
-    sampler,
+    profiles=None,
     *,
+    street=None,
     step_m: float = DEFAULT_STEP_M,
-    deck_sampler=None,
+    tunnel_floor=None,
 ) -> None:
-    """Turn centrelines into ballast and rail geometry, draped on the ground.
+    """Turn centrelines into ballast and rail geometry, each on its bed.
 
-    ``deck_sampler`` supplies the height of track that the BGT marks as being
-    above ground level. Without one, a viaduct is drawn at ground level and
-    said to be.
+    `profiles` (`track_profile.TrackProfiles`) is the ground under the
+    ballast of every track at or above ground, one smooth line along each run
+    of track: drawn vertex by vertex on the ground, a track went down into
+    every hole the survey had and up every step.
+
+    On a viaduct too the profile alone: it was planned with the deck
+    (`track_profile`), and drawn on the deck point by point a track stepped
+    where the deck eases down to the street at its end. Below ground a track runs on
+    its tunnel's floor (`tunnel_floor(x, y)`), and without one is left out.
+
+    `street(x, y)` is the ground as built. A street tram is set in the paving
+    and follows it, and so does a track no profile reached.
     """
     ballast_tris, ballast_kind, ballast_uv = [], [], []
     rail_tris, rail_kind, rail_uv = [], [], []
+    rails.drawn = []
+    rails.read = []
 
-    for line in rails.lines:
+    for index, line in enumerate(rails.lines):
         points = densify(simplify(line.points), step_m)
         if len(points) < 2:
             continue
 
         profile = PROFILES.get(line.kind, PROFILES[KIND_TRAIN])
         normals = offset_normals(points)
+        along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
 
         # One height across the track's width, because a track bed is level
         # across it. Sampling each edge separately would twist the rails.
-        ground = np.asarray(sampler(points[:, 0], points[:, 1]), dtype=np.float64)
-        if line.level > 0 and deck_sampler is not None:
-            ground = deck_sampler(points, ground)
+        read = np.full(len(points), np.nan)
+        if line.level < 0:
+            if tunnel_floor is None:
+                continue
+            floor = np.asarray(tunnel_floor(points[:, 0], points[:, 1]), dtype=np.float64)
+            known = np.isfinite(floor)
+            if not known.any():
+                # Below ground, but in no tunnel the BGT draws: under a station
+                # building, say. Left out rather than laid through the street.
+                continue
+            ground = np.interp(along, along[known], floor[known])
+            _count(rails, "tracks_on_a_tunnel_floor")
+        elif line.kind == KIND_TRAM or profiles is None or not profiles.has(index):
+            if street is None:
+                continue
+            ground = np.asarray(street(points[:, 0], points[:, 1]), dtype=np.float64)
+            _count(rails, "tracks_in_the_street" if line.kind == KIND_TRAM else "tracks_on_the_ground")
+        else:
+            ground = profiles.ground_on(index, points)
+            read = profiles.read_on(index, points)
+            _count(rails, "tracks_on_a_profile")
 
         if profile.ballast_half_width > 0.0:
             tris, uv = _ribbon(
@@ -386,6 +427,8 @@ def build_track_geometry(
                 ballast_kind.append(np.full(len(tris), line.kind, dtype=np.int32))
 
         rail_z = ground + profile.ballast_lift + profile.rail_height
+        rails.drawn.append((index, points, rail_z))
+        rails.read.append(read)
         for side in (-0.5, 0.5):
             tris, uv = _ribbon(
                 points,
@@ -416,80 +459,24 @@ def build_track_geometry(
     )
 
 
-def deck_from_dsm(dsm_path: Path, terrain_min_clear: float = 1.5, max_clear: float = 25.0):
-    """A height source for elevated track, read off the surface model.
+def build_rails(bgt) -> RailSet:
+    """The plan's tracks (`plan.Plan`): one centreline each, not yet drawn
+    (`draw_rails`).
 
-    A viaduct deck is a hard surface, so the AHN DSM sees it where the DTM —
-    which is the bare ground by definition — does not. That makes the deck
-    height a measurement rather than a guess, which matters because a fifth of
-    the track around Utrecht Centraal is up on one.
-
-    The reading is only trusted where it is plausibly a deck: high enough above
-    the ground to be one, low enough not to be a gantry or a passing catenary
-    mast. Anywhere else the track falls back to the ground.
+    Between the two the tracks' beds are planned (`track_profile`), before
+    the ground is built: the ground in the railway's own areas is laid to
+    them, and a tunnel under the tracks keeps a deck under them.
     """
-    import rasterio
+    from .plan import ident_of
 
-    dataset = rasterio.open(dsm_path)
-    band = dataset.read(1).astype(np.float64)
-    left, bottom, right, top = (
-        dataset.bounds.left,
-        dataset.bounds.bottom,
-        dataset.bounds.right,
-        dataset.bounds.top,
-    )
-    height, width = band.shape
-    dataset.close()
-
-    from .elevation import NODATA_CUTOFF
-
-    def sample(points: np.ndarray, ground: np.ndarray) -> np.ndarray:
-        columns = np.clip(
-            ((points[:, 0] - left) / max(right - left, 1e-9) * width).astype(int),
-            0,
-            width - 1,
-        )
-        # Raster rows run north-down.
-        rows = np.clip(
-            ((top - points[:, 1]) / max(top - bottom, 1e-9) * height).astype(int),
-            0,
-            height - 1,
-        )
-        deck = band[rows, columns]
-        clearance = deck - ground
-        usable = (
-            (deck < NODATA_CUTOFF)
-            & (clearance > terrain_min_clear)
-            & (clearance < max_clear)
-        )
-        return np.where(usable, deck, ground)
-
-    return sample
-
-
-def build_rails(
-    bbox: BBox,
-    work_dir: Path,
-    *,
-    rails_cfg: dict,
-    terrain=None,
-) -> RailSet:
-    """Fetch the tracks and build them into geometry."""
     result = RailSet()
 
-    features, stats = fetch_current(
-        "spoor",
-        bbox,
-        class_field="functie",
-        page_limit=int(rails_cfg.get("page_limit", 1000)),
-        timeout=float(rails_cfg.get("timeout_s", 180)),
-        max_retries=int(rails_cfg.get("max_retries", 4)),
-        max_pages=int(rails_cfg.get("max_pages", 200)),
-    )
-    result.stats_by_collection["spoor"] = stats.summary()
+    features = bgt.features("spoor")
+    in_street = bgt.idents("street_track")
 
     skipped_kind = 0
     tunnels = 0
+    street = 0
     for feature in features:
         properties = feature.get("properties") or {}
         function = str(properties.get("functie") or "").strip().lower()
@@ -504,9 +491,11 @@ def build_rails(
         except (TypeError, ValueError):
             level = 0
         if level < 0:
-            # A tunnel drawn on the surface is a track through the pavement.
             tunnels += 1
-            continue
+        if ident_of(feature) in in_street:
+            # In a road it is a street tram, whatever runs on it: set in
+            # the road and following it (`plan` rule "street_track").
+            kind, street = KIND_TRAM, street + 1
 
         geometry = feature.get("geometry") or {}
         if geometry.get("type") != "LineString":
@@ -515,44 +504,39 @@ def build_rails(
         if points.ndim != 2 or len(points) < 2:
             continue
 
-        for piece in clip_line_to_bbox(points, bbox):
-            result.lines.append(RailLine(piece, kind, level))
+        ident = str(properties.get("lokaal_id") or "")
+        for piece in clip_line_to_bbox(points, bgt.bbox):
+            result.lines.append(RailLine(piece, kind, level, ident))
 
     result.counts["tracks_skipped_not_rail"] = skipped_kind
     result.counts["tracks_in_tunnel"] = tunnels
+    result.counts["tracks_in_the_street"] = street
     elevated = sum(1 for line in result.lines if line.level > 0)
     result.counts["tracks_elevated"] = elevated
 
     if not result.lines:
         LOG.info("no railway in this area")
+    return result
+
+
+def draw_rails(
+    result: RailSet,
+    *,
+    rails_cfg: dict,
+    terrain,
+    profiles=None,
+    tunnel_floor=None,
+) -> RailSet:
+    """Draw the tracks `build_rails` fetched: on their `profiles`, on the
+    tunnels' floors (`tunnel_floor`), a street tram on `terrain` as built (`build_track_geometry`)."""
+    if not result.lines:
         return result
-
-    if terrain is None:
-        return result
-
-    deck_sampler = None
-    if elevated:
-        dsm_path = work_dir / "ahn_dsm.tif"
-        if dsm_path.is_file():
-            deck_sampler = deck_from_dsm(dsm_path)
-            LOG.info(
-                "%d elevated tracks will take their deck height from the AHN "
-                "surface model", elevated,
-            )
-        else:
-            LOG.warning(
-                "%d of %d tracks are on a viaduct, and will be drawn at ground "
-                "level: the AHN surface model (work/<area>/ahn_dsm.tif) is not "
-                "there to measure the deck against. Enabling trees fetches it.",
-                elevated,
-                len(result.lines),
-            )
-
     build_track_geometry(
         result,
-        terrain.surface,
+        profiles,
+        street=terrain.surface,
         step_m=float(rails_cfg.get("step_m", DEFAULT_STEP_M)),
-        deck_sampler=deck_sampler,
+        tunnel_floor=tunnel_floor,
     )
 
     LOG.info(
@@ -599,8 +583,8 @@ __all__ = [
     "build_rails",
     "build_track_geometry",
     "clip_line_to_bbox",
-    "deck_from_dsm",
     "densify",
+    "draw_rails",
     "offset_normals",
     "save_rails",
 ]

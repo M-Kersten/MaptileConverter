@@ -15,22 +15,16 @@ each object is kept.
 from __future__ import annotations
 
 import logging
-import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
 
 import numpy as np
-import requests
 
 from .elevation import NODATA_CUTOFF, fetch_dtm_geotiff
 from .geo import BBox
-from .http_util import ServiceError, get_with_retry
+from .http_util import ServiceError
 
 LOG = logging.getLogger(__name__)
-
-RD_URI = "http://www.opengis.net/def/crs/EPSG/0/28992"
-
 
 @dataclass
 class Tree:
@@ -64,12 +58,12 @@ class Tree:
 @dataclass
 class TreeSet:
     trees: list[Tree] = field(default_factory=list)
-    pages_fetched: int = 0
-    raw_features: int = 0
-    superseded_dropped: int = 0
+    twins_dropped: int = 0  # registered twice, at one spot
     outside_bbox_dropped: int = 0
     on_deck: int = 0
     deck_dropped: int = 0
+    # Trees left out because nothing grows there (`build_trees`, `keep_off`, a tunnel's cap).
+    kept_off: int = 0
 
     def __len__(self) -> int:
         return len(self.trees)
@@ -90,71 +84,9 @@ class TreeSet:
             "detected": sum(1 for t in self.trees if t.detected),
             "on_deck": self.on_deck,
             "deck_dropped": self.deck_dropped,
-            "raw_features": self.raw_features,
-            "superseded_dropped": self.superseded_dropped,
-            "pages_fetched": self.pages_fetched,
+            "kept_off": self.kept_off,
+            "twins_dropped": self.twins_dropped,
         }
-
-
-def iter_bgt_pages(
-    bbox: BBox,
-    *,
-    api_url: str,
-    page_limit: int = 1000,
-    timeout: float = 120.0,
-    max_retries: int = 4,
-    max_pages: int = 100,
-) -> Iterator[dict]:
-    """Page through a BGT collection over `bbox`, in RD.
-
-    ``bbox-crs`` and ``crs`` both have to be set: the OGC API default is
-    lon/lat, and an RD bbox read as degrees selects nothing at all rather than
-    failing.
-    """
-    session = requests.Session()
-    url: str | None = api_url
-    params: dict[str, Any] | None = {
-        "bbox": f"{bbox.xmin:.3f},{bbox.ymin:.3f},{bbox.xmax:.3f},{bbox.ymax:.3f}",
-        "bbox-crs": RD_URI,
-        "crs": RD_URI,
-        "limit": page_limit,
-        "f": "json",
-    }
-    seen: set[str] = set()
-
-    for page_index in range(max_pages):
-        response = get_with_retry(
-            url,
-            params=params,
-            timeout=timeout,
-            max_retries=max_retries,
-            session=session,
-            description=f"BGT page {page_index}",
-        )
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ServiceError(
-                f"BGT page {page_index} was not JSON: {response.text[:300]}"
-            ) from exc
-
-        yield payload
-
-        next_links = [
-            link.get("href")
-            for link in payload.get("links", [])
-            if link.get("rel") == "next" and link.get("href")
-        ]
-        if not next_links:
-            return
-        next_url = next_links[0]
-        if next_url in seen:
-            LOG.warning("BGT paging repeated a URL; stopping")
-            return
-        seen.add(next_url)
-        url, params = next_url, None
-
-    LOG.warning("stopped after %d BGT pages", max_pages)
 
 
 def _load_ndsm(
@@ -416,6 +348,10 @@ def detect_trees(
     eaves_clearance_m: float = 2.0,
     clearance_per_metre: float = 0.15,
     min_spacing_m: float = 3.0,
+    min_crown_fill: float = 0.0,
+    min_crown_texture: float = 0.0,
+    shoulder_m: float = 0.0,
+    shoulder_rise_m: float = 1.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Find tree crowns the BGT never registered. Returns `(xy, heights)`.
 
@@ -507,6 +443,33 @@ def detect_trees(
         if not len(seed_rows):
             return np.zeros((0, 2)), np.zeros(0)
 
+    if min_crown_fill > 0 or min_crown_texture > 0 or shoulder_m > 0:
+        # Also on the seeds, before the spacing pass, so a mast refused here
+        # does not hold off the real crown beside it.
+        keep, reasons = _crown_checks(
+            ndsm, seed_rows, seed_cols,
+            cell=cell,
+            building_mask=building_mask,
+            min_height_m=min_height_m,
+            max_height_m=max_height_m,
+            crown_radius_ratio=crown_radius_ratio,
+            min_fill=min_crown_fill,
+            min_texture=min_crown_texture,
+            shoulder_m=shoulder_m,
+            shoulder_rise_m=shoulder_rise_m,
+        )
+        if not keep.all():
+            LOG.info(
+                "dropped %d canopy peaks that are not a crown of their own: "
+                "%d too thin (poles, masts, lamp posts), %d too smooth (roofs, "
+                "domes, canopies), %d on the flank of a higher crown",
+                int((~keep).sum()), reasons["thin"], reasons["smooth"],
+                reasons["shoulder"],
+            )
+        seed_rows, seed_cols = seed_rows[keep], seed_cols[keep]
+        if not len(seed_rows):
+            return np.zeros((0, 2)), np.zeros(0)
+
     heights = ndsm[seed_rows, seed_cols]
     xs = left + (seed_cols + 0.5) * cell_x
     ys = top - (seed_rows + 0.5) * cell_y
@@ -526,15 +489,15 @@ def detect_trees(
     )
     taken: dict = {}
 
-    def claim(x, y, reach, store):
+    def claim(x, y, reach, force=False):
         key = (int(x // grid_size), int(y // grid_size))
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                for ox, oy, oreach in taken.get((key[0] + dx, key[1] + dy), ()):
-                    if np.hypot(x - ox, y - oy) < max(reach, oreach):
-                        return False
-        if store:
-            taken.setdefault(key, []).append((x, y, reach))
+        if not force:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for ox, oy, oreach in taken.get((key[0] + dx, key[1] + dy), ()):
+                        if np.hypot(x - ox, y - oy) < max(reach, oreach):
+                            return False
+        taken.setdefault(key, []).append((x, y, reach))
         return True
 
     # Registered trees are placed first and never displaced: where the BGT has
@@ -545,6 +508,12 @@ def detect_trees(
     # four metres across, and its canopy peak sits nowhere near the surveyed
     # trunk -- which is why a flat three-metre reservation left a quarter of
     # the detections sitting inside a tree that was already there.
+    #
+    # And every one of them reserves, inside another's reservation or not: all
+    # of them stay in the model. Made to claim its spot the way a seed does,
+    # the second of two registered trees 2.77 m apart in central Arnhem lost
+    # to the first and reserved nothing, and the detector found its crown
+    # again 0.77 m from its trunk.
     fixed = np.asarray(registered_xy, dtype=np.float64).reshape(-1, 2)
     if registered_reach is None:
         reserved = np.full(len(fixed), min_spacing_m)
@@ -552,12 +521,18 @@ def detect_trees(
         reserved = np.maximum(
             np.asarray(registered_reach, dtype=np.float64).ravel(), min_spacing_m
         )
+    #
+    # Forced, every one of them. Two registered trees often stand inside each
+    # other's crowns -- a row planted 2 m apart -- and when the second had to
+    # pass the same test as a found peak it failed, reserved nothing, and left
+    # its spot open: a found tree 0.64 m from a surveyed one at Utrecht, 0.81 m
+    # at Arnhem.
     for (x, y), reach in zip(fixed, reserved):
-        claim(float(x), float(y), float(reach), store=True)
+        claim(float(x), float(y), float(reach), force=True)
 
     keep_x, keep_y, keep_h = [], [], []
     for x, y, height, reach in zip(xs, ys, heights, spacing):
-        if not claim(float(x), float(y), float(reach), store=True):
+        if not claim(float(x), float(y), float(reach)):
             continue
         keep_x.append(float(x))
         keep_y.append(float(y))
@@ -588,6 +563,117 @@ def detect_trees(
     return xy, found_h
 
 
+# How far a cell has to stand off the median of its 3 x 3 neighbourhood to
+# count as leafy. Lidar falls into a crown to different depths from one return
+# to the next, so a crown is a speckle at half-metre scale; a roof, a dome or a
+# platform canopy is a surface, which only departs from its neighbours at an
+# edge or a skylight.
+CROWN_SPECKLE_M = 0.3
+# The smallest crown the checks measure over, so a young tree still has a few
+# cells of crown to judge.
+CROWN_MIN_RADIUS_M = 1.0
+
+
+def _crown_measures(
+    ndsm, rows, cols, *, cell, building_mask, min_height_m, max_height_m,
+    crown_radius_ratio, shoulder_m,
+):
+    """Fill, texture and shoulder rise of each seed, as three arrays.
+
+    See `_crown_checks` for what each one is and why.
+    """
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    count = len(rows)
+    fill = np.zeros(count)
+    texture = np.zeros(count)
+    rise = np.full(count, -np.inf)
+    n_rows, n_cols = ndsm.shape
+    shoulder_cells = int(np.ceil(shoulder_m / cell)) if shoulder_m > 0 else 0
+
+    for index, (row, col) in enumerate(zip(rows, cols)):
+        height = float(ndsm[row, col])
+        radius = max(crown_radius_ratio * height, CROWN_MIN_RADIUS_M)
+        reach = max(int(np.ceil(radius / cell)), shoulder_cells) + 1
+        r0, r1 = max(0, row - reach), min(n_rows, row + reach + 1)
+        c0, c1 = max(0, col - reach), min(n_cols, col + reach + 1)
+        window = ndsm[r0:r1, c0:c1]
+        yy, xx = np.mgrid[r0:r1, c0:c1]
+        distance = np.hypot(yy - row, xx - col) * cell
+
+        if shoulder_cells:
+            near = distance <= shoulder_m
+            if building_mask is not None:
+                near &= ~building_mask[r0:r1, c0:c1]
+            values = window[near]
+            values = values[np.isfinite(values) & (values <= max_height_m)]
+            if len(values):
+                rise[index] = float(values.max()) - height
+
+        z = np.nan_to_num(window, nan=0.0)
+        disk = distance <= radius
+        leafy = disk & (z > min_height_m)
+        if building_mask is not None:
+            # A roof is not crown, and the step off its edge is as speckled
+            # as any leaf: counted in, it passes a gutter as a tree.
+            roof = building_mask[r0:r1, c0:c1]
+            disk &= ~roof
+            leafy &= ~roof
+        fill[index] = leafy.sum() / max(int(disk.sum()), 1)
+        if leafy.any():
+            padded = np.pad(z, 1, mode="edge")
+            median = np.median(
+                sliding_window_view(padded, (3, 3)).reshape(*z.shape, 9), axis=-1
+            )
+            texture[index] = float(
+                (np.abs(z - median)[leafy] > CROWN_SPECKLE_M).mean()
+            )
+    return fill, texture, rise
+
+
+def _crown_checks(
+    ndsm, rows, cols, *, cell, building_mask, min_height_m, max_height_m,
+    crown_radius_ratio, min_fill, min_texture, shoulder_m, shoulder_rise_m,
+):
+    """Which seeds look like a crown of their own. Returns (keep, reasons).
+
+    Three things a canopy peak has to show, fill and texture measured over the
+    crown the tree would be drawn with (its height times the crown ratio, at
+    least CROWN_MIN_RADIUS_M):
+
+    * Fill. Enough of that disk stands above the detection floor. A lamp
+      post, a catenary mast or a flagpole is one or two cells: rough enough
+      and tall enough, but with nothing around it.
+    * Texture. Enough of the crown is speckled (see CROWN_SPECKLE_M). This is
+      what catches the roofs the building footprints miss -- station
+      canopies, the domes of a shopping centre, a deck -- whose edges pass
+      the roughness test.
+    * Shoulder. No cell within `shoulder_m` stands more than
+      `shoulder_rise_m` above the peak. A peak with something clearly higher
+      right beside it is the flank of a crown whose top was refused or
+      reserved -- by the road under it, the eaves beside it, the registered
+      tree it belongs to -- and drawing it gives that crown a second tree at
+      its edge. Cells above the height cap do not count, so a beech that tops
+      the cap is not held against the tree beside it, and nor do buildings: a
+      tree beside a taller roof is still a tree.
+    """
+    fill, texture, rise = _crown_measures(
+        ndsm, rows, cols, cell=cell, building_mask=building_mask,
+        min_height_m=min_height_m, max_height_m=max_height_m,
+        crown_radius_ratio=crown_radius_ratio, shoulder_m=shoulder_m,
+    )
+    shoulder = (rise > shoulder_rise_m) if shoulder_m > 0 else np.zeros(len(rows), bool)
+    thin = ~shoulder & (fill < min_fill)
+    smooth = ~shoulder & ~thin & (texture < min_texture)
+    keep = ~(shoulder | thin | smooth)
+    reasons = {
+        "thin": int(thin.sum()),
+        "smooth": int(smooth.sum()),
+        "shoulder": int(shoulder.sum()),
+    }
+    return keep, reasons
+
+
 def _not_flat_topped(ndsm, rows, cols, mask, *, share, tolerance_m, half_cells):
     """False for each seed on `mask` whose top is flat rather than a crown.
 
@@ -616,7 +702,7 @@ def _not_flat_topped(ndsm, rows, cols, mask, *, share, tolerance_m, half_cells):
 
 
 def build_trees(
-    bbox: BBox,
+    bgt,
     work_dir: Path,
     *,
     trees_cfg: dict,
@@ -624,68 +710,41 @@ def build_trees(
     buildings=None,
     surfaces=None,
     deck_at=None,
+    keep_off=None,
 ) -> TreeSet:
-    """Fetch BGT trees over `bbox` and give each one a height from AHN.
+    """The plan's trees (`bgt`, a `plan.Plan`), each with a height from AHN.
 
     `deck_at(x, y)` is the top of a bridge deck there, NaN off one. A tree in
-    a planter on a deck stands on the deck: see `_on_decks`.
+    a planter on a deck stands on the deck: see `_on_decks`. `keep_off` is a
+    list of shapely outlines no tree is found in: a harbour crane is thirty
+    metres of rough returns, which is what the detector takes a tree for,
+    and so is the ragged edge of a container stack, or of the roof over a
+    station platform (`platforms.no_trees`). Found, not registered: a tree
+    the BGT has there stays.
     """
     result = TreeSet()
 
-    LOG.info("querying BGT trees for %s", bbox)
+    bbox = bgt.bbox
     points: list[tuple[float, float]] = []
-    seen_ids: set[str] = set()
     seen_spots: set[tuple[float, float]] = set()
+    for feature in bgt.features("vegetatieobject_punt"):
+        geometry = feature.get("geometry") or {}
+        if geometry.get("type") != "Point":
+            continue
+        x, y = geometry["coordinates"][:2]
+        if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
+            result.outside_bbox_dropped += 1
+            continue
+        # The same tree registered twice under two identifiers, at the same
+        # spot to the centimetre: two at Utrecht Centraal. Two trees in one
+        # place is one tree drawn twice, crowns through each other.
+        spot = (round(float(x), 2), round(float(y), 2))
+        if spot in seen_spots:
+            result.twins_dropped += 1
+            continue
+        seen_spots.add(spot)
+        points.append((float(x), float(y)))
 
-    for payload in iter_bgt_pages(
-        bbox,
-        api_url=str(trees_cfg["api_url"]),
-        page_limit=int(trees_cfg["page_limit"]),
-        timeout=float(trees_cfg["timeout_s"]),
-        max_retries=int(trees_cfg["max_retries"]),
-        max_pages=int(trees_cfg["max_pages"]),
-    ):
-        result.pages_fetched += 1
-        for feature in payload.get("features", []):
-            result.raw_features += 1
-            properties = feature.get("properties", {}) or {}
-
-            # Every past version of an object is returned alongside the current
-            # one. A closed registration means this row has been superseded.
-            if properties.get("eind_registratie"):
-                result.superseded_dropped += 1
-                continue
-
-            identifier = properties.get("lokaal_id")
-            if identifier:
-                if identifier in seen_ids:
-                    result.superseded_dropped += 1
-                    continue
-                seen_ids.add(identifier)
-
-            geometry = feature.get("geometry") or {}
-            if geometry.get("type") != "Point":
-                continue
-            x, y = geometry["coordinates"][:2]
-
-            if not (bbox.xmin <= x <= bbox.xmax and bbox.ymin <= y <= bbox.ymax):
-                result.outside_bbox_dropped += 1
-                continue
-            # The same tree registered twice under two identifiers, at the
-            # same spot to the centimetre: two at Utrecht Centraal. Two trees
-            # in one place is one tree drawn twice, crowns through each other.
-            spot = (round(float(x), 2), round(float(y), 2))
-            if spot in seen_spots:
-                result.superseded_dropped += 1
-                continue
-            seen_spots.add(spot)
-            points.append((float(x), float(y)))
-
-    LOG.info(
-        "BGT returned %d features, %d are current trees inside the bbox",
-        result.raw_features,
-        len(points),
-    )
     coords = np.asarray(points, dtype=np.float64).reshape(-1, 2)
     if not len(coords):
         LOG.warning("no BGT trees found for %s", bbox)
@@ -778,7 +837,25 @@ def build_trees(
                 trees_cfg.get("detect_clearance_per_metre", 0.15)
             ),
             min_spacing_m=float(trees_cfg.get("detect_min_spacing_m", 3.0)),
+            min_crown_fill=float(trees_cfg.get("detect_min_crown_fill", 0.15)),
+            min_crown_texture=float(trees_cfg.get("detect_min_crown_texture", 0.4)),
+            shoulder_m=float(trees_cfg.get("detect_shoulder_m", 1.5)),
+            shoulder_rise_m=float(trees_cfg.get("detect_shoulder_rise_m", 1.0)),
         )
+        if len(found) and keep_off:
+            import shapely
+
+            taken = shapely.contains_xy(
+                shapely.union_all(np.array(list(keep_off), dtype=object)),
+                found[:, 0], found[:, 1],
+            )
+            if taken.any():
+                result.kept_off = int(taken.sum())
+                LOG.info(
+                    "dropped %d canopy peaks where no tree stands: on a harbour crane, "
+                    "a container stack, a train platform or a track bed", result.kept_off,
+                )
+                found, heights = found[~taken], np.asarray(heights)[~taken]
         if len(found):
             ground = np.asarray(
                 terrain.surface(found[:, 0], found[:, 1]), dtype=np.float64
@@ -788,6 +865,14 @@ def build_trees(
 
     if not result.trees:
         return result
+    # Nor on a tunnel's cap, over the hole behind its mouth (`TerrainMesh.lid`),
+    # nor on its edge, where the ground is cut and nothing stands.
+    lid = getattr(getattr(terrain, "mesh", None), "lid", None)
+    if lid is not None:
+        cap = np.isfinite(lid(np.array([t.x for t in result.trees]), np.array([t.y for t in result.trees])))
+        cap |= ~np.isfinite(np.array([t.ground_z_nap for t in result.trees], dtype=np.float64))
+        result.kept_off += int(cap.sum())
+        result.trees = [tree for tree, on in zip(result.trees, cap) if not on]
 
     if deck_at is not None:
         result.trees, result.on_deck, result.deck_dropped = _on_decks(
@@ -887,25 +972,38 @@ def _road_classes(names) -> set[int]:
     return wanted
 
 
-def _rasterize_rings(rings, bounds, shape) -> np.ndarray:
-    """Even-odd scanline fill of polygon rings onto a raster."""
+def _rasterize_polygons(polygons, bounds, shape) -> np.ndarray:
+    """Even-odd scanline fill of polygons, each a list of rings, holes cut out.
+
+    A polygon's outline and its holes are filled together, so what is inside
+    a hole stays empty. That matters most for water: a fortress moat is one
+    ring of water round the whole town, and filling its outline alone put
+    92.7% of Bourtange under water, every tree on its square with it.
+    """
     left, bottom, right, top = bounds
     rows, cols = shape
     cell_x = (right - left) / cols
     cell_y = (top - bottom) / rows
     mask = np.zeros(shape, dtype=bool)
 
-    for ring in rings:
-        ring = np.asarray(ring, dtype=np.float64)
-        if ring.ndim != 2 or len(ring) < 3:
+    for polygon in polygons:
+        edges = []
+        for ring in polygon:
+            ring = np.asarray(ring, dtype=np.float64)
+            if ring.ndim != 2 or len(ring) < 3:
+                continue
+            ring = ring[:, :2]
+            if not np.array_equal(ring[0], ring[-1]):
+                ring = np.vstack([ring, ring[:1]])
+            px = (ring[:, 0] - left) / cell_x
+            py = (top - ring[:, 1]) / cell_y
+            edges.append(np.column_stack([px[:-1], py[:-1], px[1:], py[1:]]))
+        if not edges:
             continue
-        ring = ring[:, :2]
-        px = (ring[:, 0] - left) / cell_x
-        py = (top - ring[:, 1]) / cell_y
-        ax, ay, bx, by = px[:-1], py[:-1], px[1:], py[1:]
-        for row in range(
-            max(0, int(np.floor(py.min()))), min(rows, int(np.ceil(py.max())) + 1)
-        ):
+        ax, ay, bx, by = np.concatenate(edges).T
+        low = min(ay.min(), by.min())
+        high = max(ay.max(), by.max())
+        for row in range(max(0, int(np.floor(low))), min(rows, int(np.ceil(high)) + 1)):
             centre = row + 0.5
             straddles = (ay > centre) != (by > centre)
             if not straddles.any():
@@ -962,9 +1060,8 @@ def _rasterize_water(surfaces, bounds, shape) -> np.ndarray | None:
     if not bodies:
         return None
 
-    mask = _rasterize_rings(
-        (ring for body in bodies for ring in getattr(body, "rings", ()) or ()),
-        bounds, shape,
+    mask = _rasterize_polygons(
+        (list(getattr(body, "rings", ()) or ()) for body in bodies), bounds, shape,
     )
     LOG.info("masked %.1f%% of the canopy model as water", 100.0 * mask.mean())
     return mask
@@ -997,17 +1094,16 @@ def _rasterize_roads(surfaces, bounds, shape, classes) -> np.ndarray | None:
         return None
 
     wanted = set(classes)
-    rings = [
-        ring
+    polygons = [
+        list(getattr(part, "rings", ()) or ())
         for part in parts
         if int(getattr(part, "surface_class", -1)) in wanted
         and int(getattr(part, "level", 0)) <= 0
-        for ring in getattr(part, "rings", ()) or ()
     ]
-    if not rings:
+    if not any(polygons):
         return None
 
-    mask = _rasterize_rings(rings, bounds, shape)
+    mask = _rasterize_polygons(polygons, bounds, shape)
     LOG.info(
         "masked %.1f%% of the canopy model as road a tree would not stand on",
         100.0 * mask.mean(),
@@ -1028,6 +1124,10 @@ def _summary_line(result: TreeSet) -> str:
         + (
             f"; {stats['deck_dropped']} found on a deck were the deck or a roof over it"
             if stats["deck_dropped"] else ""
+        )
+        + (
+            f"; {stats['kept_off']} found where no tree stands were left out"
+            if stats["kept_off"] else ""
         )
     )
 
@@ -1054,18 +1154,124 @@ def save_trees(trees: TreeSet, path: Path) -> Path:
     return path
 
 
-def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.json") -> Path:
+# What a tree stands in, for picking a species where nobody says which it is.
+# The BGT registers a tree's position and nothing about it, and the canopy
+# model sees a crown, not a leaf. What the ground under it is, and how close
+# its neighbours stand, is what tells an avenue plane from a willow on a bank
+# or a birch in a wood -- the choice Unity's tree palette makes from these.
+TREE_SETTINGS = ("street", "park", "water", "forest", "yard")
+
+# A tree within this of open water is a waterside tree.
+SETTING_WATER_REACH_M = 6.0
+# This many other crowns within FOREST_RADIUS_M, on unpaved or green ground,
+# is a wood rather than a park: avenue trees stand 8 to 12 m apart, a wood's
+# a few metres.
+FOREST_NEIGHBOURS = 5
+FOREST_RADIUS_M = 8.0
+
+
+def _neighbour_counts(xy: np.ndarray, radius: float) -> np.ndarray:
+    """How many other trees stand within `radius` of each, by binning.
+
+    Cells of the radius's size, so every neighbour is in the cell or one of
+    the eight round it; thousands of trees cost a few array passes, not a
+    distance matrix.
+    """
+    counts = np.zeros(len(xy), dtype=np.int64)
+    if len(xy) < 2:
+        return counts
+    cells = np.floor((xy - xy.min(axis=0)) / radius).astype(np.int64)
+    order = np.lexsort((cells[:, 1], cells[:, 0]))
+    keys = cells[order]
+    buckets: dict[tuple[int, int], np.ndarray] = {}
+    starts = np.flatnonzero(np.r_[True, np.any(keys[1:] != keys[:-1], axis=1)])
+    ends = np.r_[starts[1:], len(keys)]
+    for start, end in zip(starts, ends):
+        buckets[(int(keys[start, 0]), int(keys[start, 1]))] = order[start:end]
+    r2 = radius * radius
+    for (cx, cy), members in buckets.items():
+        near = [buckets[(cx + dx, cy + dy)] for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                if (cx + dx, cy + dy) in buckets]
+        others = np.concatenate(near)
+        d2 = ((xy[members, None, :] - xy[None, others, :]) ** 2).sum(axis=2)
+        counts[members] = (d2 <= r2).sum(axis=1) - 1
+    return counts
+
+
+def tree_settings(trees: TreeSet, class_grid: np.ndarray | None, bbox: BBox | None) -> list[str]:
+    """Street, park, water, forest or yard for every tree (`TREE_SETTINGS`).
+
+    From the surface class map (row 0 the south edge, covering `bbox`) where
+    there is one; without it every tree is a street tree, which is what most
+    registered trees are.
+    """
+    if not trees.trees:
+        return []
+    xy = np.array([(t.x, t.y) for t in trees.trees], dtype=np.float64)
+    crowded = _neighbour_counts(xy, FOREST_RADIUS_M) >= FOREST_NEIGHBOURS
+    if class_grid is None or bbox is None:
+        return ["forest" if c else "street" for c in crowded]
+
+    from .surfaces import CLASS_GREEN, CLASS_NONE, CLASS_UNPAVED, CLASS_WATER
+
+    rows, cols = class_grid.shape
+    cell_x = bbox.width / cols
+    cell_y = bbox.height / rows
+    col = np.clip(((xy[:, 0] - bbox.xmin) / cell_x).astype(int), 0, cols - 1)
+    row = np.clip(((xy[:, 1] - bbox.ymin) / cell_y).astype(int), 0, rows - 1)
+    under = class_grid[row, col]
+
+    # Water within reach: the largest class in a small window round each tree.
+    reach = max(1, int(np.ceil(SETTING_WATER_REACH_M / min(cell_x, cell_y))))
+    water = class_grid == CLASS_WATER
+    near_water = np.zeros(len(xy), dtype=bool)
+    if water.any():
+        for index in range(len(xy)):
+            r0, r1 = max(0, row[index] - reach), min(rows, row[index] + reach + 1)
+            c0, c1 = max(0, col[index] - reach), min(cols, col[index] + reach + 1)
+            near_water[index] = bool(water[r0:r1, c0:c1].any())
+
+    settings = []
+    for index in range(len(xy)):
+        soft = under[index] in (CLASS_GREEN, CLASS_UNPAVED)
+        if near_water[index]:
+            settings.append("water")
+        elif crowded[index] and soft:
+            settings.append("forest")
+        elif under[index] == CLASS_GREEN:
+            settings.append("park")
+        elif under[index] == CLASS_NONE:
+            # Unclassified ground is mostly private: gardens and yards.
+            settings.append("yard")
+        else:
+            settings.append("street")
+    return settings
+
+
+def write_tree_list(
+    trees: TreeSet,
+    geo,
+    out_dir: Path,
+    filename: str = "trees.json",
+    *,
+    class_grid: np.ndarray | None = None,
+    bbox: BBox | None = None,
+) -> Path:
     """Write the spawn list Unity can instantiate prefabs from.
 
     Positions are given in the model's local frame as well as in RD, so a prefab
     can be dropped straight in without the caller redoing the origin shift.
+    Each tree also says what it stands in (`tree_settings`), which is what the
+    Unity importer's tree palette picks a species by.
     """
     import json
 
+    settings = tree_settings(trees, class_grid, bbox)
     records = []
-    for tree in trees.trees:
+    for index, tree in enumerate(trees.trees):
         local_x, local_y = geo.rd_to_local(tree.x, tree.y)
         record = tree.to_dict()
+        record["setting"] = settings[index]
         record["local"] = {
             "x": round(local_x, 3),
             # Unity Z is RD northing; Y comes from the ground height.
@@ -1081,6 +1287,7 @@ def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.j
             "ground_z_nap minus metadata.ground_z_offset_nap for local Y"
         ),
         "source": "BGT vegetatieobject_punt, heights from AHN DSM minus DTM",
+        "settings": list(TREE_SETTINGS),
         "trees": records,
     }
 
@@ -1091,149 +1298,11 @@ def write_tree_list(trees: TreeSet, geo, out_dir: Path, filename: str = "trees.j
     return path
 
 
-# How far past the crown radius the shade reaches, as a fraction of it. A
-# canopy does not end at a line: the outer branches thin out, and the sky
-# reaches further in under the edge than under the middle, so the ground under
-# a crown edge is already half lit.
-#
-# Chosen by looking at it. At 0.35 the mark is a disk, and a disk on grass
-# reads as paint rather than as shade. At 1.1 an avenue merges into one
-# continuous band and the individual trees above it stop lining up with
-# anything. 0.7 keeps a tree a tree.
-#
-# It scales with the crown rather than being a fixed distance, which is also
-# roughly how it scales with height: the crown radius here is already derived
-# from the tree's height.
-SHADE_FEATHER = 0.7
-
-# Rows of aerial handled at once, matching the surface detail pass. A 16384 px
-# ortho is 800 MB as float32 and the strip keeps it to tens of megabytes.
-SHADE_STRIP_PX = 512
-
-
-def bake_canopy_shade(
-    aerial_path: Path,
-    trees: TreeSet,
-    bbox: BBox,
-    *,
-    strength: float = 0.35,
-) -> bool:
-    """Darken the aerial under every canopy the model draws, in place.
-
-    Dutch orthos are flown leaf-off on purpose, so the ground is photographed
-    in full sun through bare branches -- which is what makes the aerial usable
-    as a ground texture at all, and what the tree detector relies on. The model
-    then stands a leafy tree over that lit pavement, and the eye reads a tree
-    that is not touching the ground.
-
-    What is missing is **ambient occlusion**, and deliberately not a sun
-    shadow. AO is how much sky a patch of ground can see, so it is correct
-    under any lighting and composes with a real-time shadow instead of
-    fighting it: bake a sun shadow at one angle and every engine lighting the
-    scene from another gets two shadows pointing different ways, which is
-    worse than none. It is also what a drone sim needs, where the time of day
-    is the user's to set.
-
-    The shade comes from the trees that are actually drawn, not from the
-    canopy height model they were found in, so the mark on the ground and the
-    thing above it cannot disagree.
-    """
-    if strength <= 0 or not len(trees):
-        return False
-
-    from PIL import Image
-
-    from .imagery import _allow_large_images
-
-    _allow_large_images()
-    with Image.open(aerial_path) as opened:
-        image = opened.convert("RGB")
-    width, height = image.size
-    if width < 2 or height < 2:
-        return False
-
-    px_per_m_x = width / bbox.width
-    px_per_m_y = height / bbox.height
-
-    # Pixel centres, so a tree at a pixel's middle lands on that pixel.
-    cx = (np.array([t.x for t in trees.trees]) - bbox.xmin) * px_per_m_x - 0.5
-    # North is up in the image, so the row axis runs the other way.
-    cy = (bbox.ymax - np.array([t.y for t in trees.trees])) * px_per_m_y - 0.5
-    radius = np.array([t.crown_radius_m for t in trees.trees])
-    rx = np.maximum(radius * px_per_m_x, 0.5)
-    ry = np.maximum(radius * px_per_m_y, 0.5)
-    reach = 1.0 + SHADE_FEATHER
-
-    strips = -(-height // SHADE_STRIP_PX)
-    LOG.info(
-        "shading the ground under %d canopies into %d x %d px, in %d strips",
-        len(trees),
-        width,
-        height,
-        strips,
-    )
-
-    columns = np.arange(width, dtype=np.float64)
-    for strip_index in range(strips):
-        top = strip_index * SHADE_STRIP_PX
-        bottom = min(height, top + SHADE_STRIP_PX)
-        rows = np.arange(top, bottom, dtype=np.float64)
-
-        # Only the trees whose shade can reach this strip.
-        near = (cy + ry * reach >= top) & (cy - ry * reach < bottom)
-        if not near.any():
-            continue
-
-        cover = np.zeros((bottom - top, width), dtype=np.float32)
-        for index in np.flatnonzero(near):
-            # The box this one tree can touch, so a 4 m crown costs a 40 px
-            # patch rather than a pass over the whole strip.
-            x0 = max(0, int(np.floor(cx[index] - rx[index] * reach)))
-            x1 = min(width, int(np.ceil(cx[index] + rx[index] * reach)) + 1)
-            y0 = max(top, int(np.floor(cy[index] - ry[index] * reach)))
-            y1 = min(bottom, int(np.ceil(cy[index] + ry[index] * reach)) + 1)
-            if x1 <= x0 or y1 <= y0:
-                continue
-
-            dx = (columns[x0:x1] - cx[index]) / rx[index]
-            dy = (rows[y0 - top : y1 - top] - cy[index]) / ry[index]
-            distance = np.sqrt(dx[None, :] ** 2 + dy[:, None] ** 2)
-            # Solid to the crown radius, fading to nothing over the feather.
-            # Smoothstep rather than linear: a linear edge leaves a visible
-            # ring where the gradient stops.
-            t = np.clip((reach - distance) / SHADE_FEATHER, 0.0, 1.0)
-            patch = (t * t * (3.0 - 2.0 * t)).astype(np.float32)
-            np.maximum(
-                cover[y0 - top : y1 - top, x0:x1], patch,
-                out=cover[y0 - top : y1 - top, x0:x1],
-            )
-
-        if not cover.any():
-            continue
-
-        block = np.asarray(image.crop((0, top, width, bottom)), dtype=np.float32)
-        # `maximum` above, not a sum: two overlapping crowns are one canopy
-        # with one sky above it, and adding them drives a copse to black.
-        block *= (1.0 - float(strength) * cover)[:, :, None]
-        image.paste(
-            Image.fromarray(np.clip(block, 0, 255).astype(np.uint8), mode="RGB"),
-            (0, top),
-        )
-
-    image.save(aerial_path)
-    LOG.info("shaded the ground under the canopies in %s", aerial_path.name)
-    return True
-
-
 __all__ = [
-    "SHADE_FEATHER",
-    "SHADE_STRIP_PX",
-    "bake_canopy_shade",
     "detect_trees",
     "Tree",
     "TreeSet",
     "build_trees",
-    "iter_bgt_pages",
     "save_trees",
     "write_tree_list",
 ]

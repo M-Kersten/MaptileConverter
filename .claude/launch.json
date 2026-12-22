@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "terreinlab-ui",
+      "runtimeExecutable": "map_pipeline/.venv/Scripts/python.exe",
+      "runtimeArgs": ["map_pipeline/ui/server.py", "--port", "8765"],
+      "port": 8765
+    },
+    {
+      "name": "terreinlab-ui-8767",
+      "runtimeExecutable": "map_pipeline/.venv/Scripts/python.exe",
+      "runtimeArgs": ["map_pipeline/ui/server.py", "--port", "8767"],
+      "port": 8767
+    }
+  ]
+}

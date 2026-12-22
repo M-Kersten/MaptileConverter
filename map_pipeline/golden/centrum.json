@@ -1,0 +1,11 @@
+{
+  "name": "golden_centrum",
+  "bbox": {
+    "crs": "EPSG:28992",
+    "xmin": 136500,
+    "ymin": 455700,
+    "xmax": 136900,
+    "ymax": 456100
+  },
+  "detail": "standard"
+}

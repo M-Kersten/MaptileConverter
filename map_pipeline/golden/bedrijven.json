@@ -1,0 +1,11 @@
+{
+  "name": "golden_bedrijven",
+  "bbox": {
+    "crs": "EPSG:28992",
+    "xmin": 109950,
+    "ymin": 389000,
+    "xmax": 110350,
+    "ymax": 389400
+  },
+  "detail": "standard"
+}
