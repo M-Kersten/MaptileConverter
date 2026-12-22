@@ -358,6 +358,23 @@ class HeldTests(unittest.TestCase):
         self.assertGreater(float(sheet.top(60.0, 14.0)), 3.4)
         self.assertAlmostEqual(float(sheet.top(10.0, 14.0)), 3.2, delta=0.05)
 
+    def test_a_tunnels_floor_holds_only_the_street_down_in_its_cutting(self):
+        """A mouth's line runs on past the cutting: at the car-park ramp in the
+        Catharijnebaan its ends were on the street and the paving beside, and
+        held at the floor there they came 3 m down into the cutting."""
+        from src.stages.streets import in_the_cutting
+
+        cutting = Surface(shapely.box(0.0, 0.0, 4.0, 20.0), road=True)
+        street = Surface(shapely.box(4.0, -10.0, 30.0, 20.0), road=True)
+
+        def survey(x, y):
+            x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+            out = np.where(x < 4.0, 0.0 + 0.05 * y, 3.6)
+            return np.where((x > 20.0) & (y > 5.0), np.nan, out)
+
+        floors = np.array([[2.0, 0.5, 0.0], [4.5, 0.5, 0.0], [25.0, 15.0, 0.0]])
+        np.testing.assert_array_equal(in_the_cutting(floors, [cutting, street], survey), [True, False, True])
+
 
 class GridTests(unittest.TestCase):
     """The ground up to a canal bridge is the street, not a slope to the canal.

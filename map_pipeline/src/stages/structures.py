@@ -457,6 +457,7 @@ def station_platforms(run) -> None:
         rails,
         terrain,
         above_rail_m=float(config.rails.get("platform_above_rail_m", 0.76)),
+        tram_above_rail_m=float(config.rails.get("tram_platform_above_rail_m", 0.30)),
         # The ground under the ballast stops at a tunnel's ceiling.
         tunnels=structures.tunnels if len(structures.tunnels) else None,
     )

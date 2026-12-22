@@ -24,8 +24,10 @@ def check_platforms(report: CheckReport, platforms, terrain, *, furniture=None) 
         True,
         f"{len(platforms)} platforms, {counts.get('area_m2', 0):.0f} m2 and "
         f"{counts.get('edge_m', 0):.0f} m of edge; "
-        f"{counts.get('skipped_no_train_track', 0)} outlines with no train track at grade "
-        f"beside them, {counts.get('skipped_not_at_grade', 0)} not at ground level",
+        f"{counts.get('built_on_a_viaduct', 0)} of them on a viaduct and "
+        f"{counts.get('tram_stops_built', 0)} tram stops; "
+        f"{counts.get('skipped_no_train_track', 0)} outlines with no track "
+        f"beside them, {counts.get('skipped_not_at_grade', 0)} below the ground",
     )
     # The step from the platform into the train: the one height that matters
     # to anyone getting on.
@@ -33,12 +35,17 @@ def check_platforms(report: CheckReport, platforms, terrain, *, furniture=None) 
         platforms.edge_rail_top, dtype=np.float64
     )
     if len(step):
-        off = np.abs(step - float(platforms.above_rail_m))
+        # Each its own: a tram stop stands lower over its rail than a train's.
+        wanted = np.asarray(getattr(platforms, "edge_above", ()), dtype=np.float64)
+        if len(wanted) != len(step):
+            wanted = np.full(len(step), float(platforms.above_rail_m))
+        off = np.abs(step - wanted)
+        heights = " and ".join(f"{h:.2f}" for h in sorted(set(np.round(wanted, 2))))
         report.add(
             "platforms_above_rail",
             bool(np.isfinite(step).all() and (off <= 0.02).all()),
-            f"edge {step.min():.3f} to {step.max():.3f} m over the rail top beside it, "
-            f"against {platforms.above_rail_m:.2f} m, at {len(step)} points",
+            f"edge {np.nanmax(off):.3f} m at most off the height over the rail top beside it, "
+            f"{heights} m, at {len(step)} points",
         )
     # The track beside the platforms on the survey: the bed's top is what the
     # survey sees there. Read afresh at the track, so a profile that drifted

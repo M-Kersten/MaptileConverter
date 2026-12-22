@@ -563,6 +563,35 @@ class TestTunnels(unittest.TestCase):
         lift_over_tunnels(terrain, self._plan(), survey=self._survey)
         self.assertAlmostEqual(at(terrain, 50.0, 0.0), 4.0, delta=1e-6)
 
+    def test_a_ramps_cap_is_the_street_level_with_it(self):
+        """The street lies on the roof of the way into a car park: the cap
+        over its mouth is level with it, read past the ramp's own low wall.
+        With a tunnel's roof and parapet, and at the top of that wall, the
+        cap in the Catharijnebaan stood 0.3 to 0.6 m over the street."""
+        import shapely
+
+        from src.tunnels import APRON_LIFT_M, MOUTH_REACH_M, PARAPET_M, tunnel_geometry
+
+        def walled(x, y):  # the street at 4 m, a low wall 1 m behind the west mouth
+            x = np.atleast_1d(np.asarray(x, dtype=float))
+            return np.where(np.abs(x - 1.0) < 0.5, 4.3, 4.0)
+
+        area = shapely.box(-200, -100, 300, 100)
+
+        def cap(ramp):
+            tunnel = self._plan().tunnels[0]
+            tunnel.ramp = ramp
+            tube = tunnel_geometry(tunnel, area=area, top=walled).tube
+            n = np.cross(tube[:, 1] - tube[:, 0], tube[:, 2] - tube[:, 0])
+            centre = tube.mean(axis=1)
+            up = (n[:, 2] > 0.9 * np.linalg.norm(n, axis=1)) & (centre[:, 0] > 0.1) \
+                & (centre[:, 0] < MOUTH_REACH_M) & (np.abs(centre[:, 1]) < 5.0)
+            self.assertTrue(up.any())
+            return tube[up][:, :, 2]
+
+        np.testing.assert_allclose(cap(True), 4.0 + APRON_LIFT_M, atol=1e-6)
+        self.assertAlmostEqual(float(cap(False).max()), 4.3 + PARAPET_M, places=6)
+
     def test_no_wing_wall_where_the_bgt_has_a_wall(self):
         """The barriers stage builds the BGT's walls along a cutting; a wing
         wall there stood beside it, or through it."""

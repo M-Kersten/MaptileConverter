@@ -300,6 +300,24 @@ class TestTrackProfiles(unittest.TestCase):
         self.assertEqual(kinds, {"in_road": KIND_TRAM, "on_bed": KIND_METRO})
         self.assertEqual(rails.counts["tracks_in_the_street"], 1)
 
+    def test_a_fast_tram_in_a_bus_lane_on_a_viaduct_is_set_in_it(self):
+        """Up on the Westplein viaduct the fast tram runs in the buses' lane:
+        planned with its deck, as track on a bridge is, and drawn with no bed."""
+        from src.geo import BBox
+        from src.plan import Plan
+        from src.rails import KIND_METRO, PROFILES, KIND_TRAM, build_rails, build_track_geometry
+
+        lane = {"id": "lane", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [60, 0], [60, 8], [0, 8], [0, 0]]]},
+                "properties": {"lokaal_id": "lane", "functie": "OV-baan", "relatieve_hoogteligging": 1}}
+        track = {"id": "up", "geometry": {"type": "LineString", "coordinates": [[2, 4], [58, 4]]},
+                 "properties": {"lokaal_id": "up", "functie": "sneltram", "relatieve_hoogteligging": 1}}
+        rails = build_rails(Plan.of(BBox(0, 0, 60, 30), {"wegdeel": [lane], "spoor": [track]}))
+        self.assertEqual([(l.kind, l.flush) for l in rails.lines], [(KIND_METRO, True)])
+        build_track_geometry(rails, street=lambda x, y: np.full(np.shape(x), 5.0))
+        self.assertEqual(len(rails.ballast_tris), 0)
+        tram = PROFILES[KIND_TRAM]
+        self.assertAlmostEqual(float(rails.drawn[0][2].max()), 5.0 + tram.ballast_lift + tram.rail_height)
+
 
 if __name__ == "__main__":
     unittest.main()

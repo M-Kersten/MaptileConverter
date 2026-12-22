@@ -140,6 +140,12 @@ RULES = (
     # fast tram along the bus lanes by Utrecht Centraal had its ballast drawn
     # in patches under the asphalt, which the road owns.
     Rule("street_track", Pick(("spoor",), None, "ground"), "on", Pick(("wegdeel",), DRIVEN, "ground"), 0.5),
+    # And up on a viaduct, in a bus lane there: planned with its deck as a
+    # track on a bridge is (`track_profile`), and drawn set in the lane, with
+    # no bed (`rails`). The fast tram over the Westplein viaduct had a
+    # ballast bed 3.3 m wide down the middle of the buses' lane.
+    Rule("raised_street_track", Pick(("spoor",), None, "raised"), "on",
+         Pick(("wegdeel",), DRIVEN, "raised"), 0.5),
 )
 
 

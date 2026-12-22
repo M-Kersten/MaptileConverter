@@ -76,6 +76,11 @@ FLOOR_STEP_M = 1.5
 # mouths say.
 MIN_CLEARANCE_M = 2.2
 MIN_ROOF_M = 0.5
+# The way into a car park under a street has the street on its roof, and the
+# cap over its mouth is the street's edge: level with it, over a slab this
+# thick. With a road tunnel's roof and parapet, the cap over the ramp in the
+# Catharijnebaan stood 0.4 m proud of the street, a block 6 m deep.
+RAMP_ROOF_M = 0.2
 # A railway over a tunnel runs on a deck: ballast on a concrete slab, from the
 # top of the bed down to the tunnel's ceiling.
 RAIL_DECK_M = 1.2
@@ -138,6 +143,11 @@ class Tunnel:
     # The BGT's walls beside it, shapely, None for none: a mouth has no wing
     # wall where one of them stands (`_mouth`).
     walls: object = None
+
+    @property
+    def roof_m(self) -> float:
+        """The least roof over its ceiling: the street's slab over a ramp."""
+        return RAMP_ROOF_M if self.ramp else MIN_ROOF_M
 
     @property
     def kind(self) -> str:
@@ -214,6 +224,24 @@ class TunnelPlan:
             near = shapely.dwithin(tunnel.polygon, points, 0.5)
             if near.any():
                 out[near] = np.fmax(out[near], tunnel.floor_at(x[near], y[near]) + tunnel.clearance_m)
+        return out
+
+    def roof_at(self, x, y) -> np.ndarray:
+        """The top of the least roof of whichever tunnel is at each point, over
+        its ceiling (`Tunnel.roof_m`); NaN outside them. Where two meet, the
+        higher."""
+        import shapely
+
+        x = np.atleast_1d(np.asarray(x, dtype=np.float64))
+        y = np.atleast_1d(np.asarray(y, dtype=np.float64))
+        out = np.full(x.shape, np.nan)
+        points = shapely.points(x, y)
+        for tunnel in self.tunnels:
+            near = shapely.dwithin(tunnel.polygon, points, 0.5)
+            if near.any():
+                out[near] = np.fmax(
+                    out[near], tunnel.floor_at(x[near], y[near]) + tunnel.clearance_m + tunnel.roof_m,
+                )
         return out
 
     def stats(self) -> list[dict]:
@@ -1327,10 +1355,15 @@ def _mouth(portal: Portal, line, tunnel: Tunnel, floor_z, top, clearance: float)
             for d in np.arange(1.0, reach + 1.0, 1.0)
         ])
         ground = np.nanmax(np.where(np.isfinite(behind), behind, -np.inf), axis=1)
-        ground = np.where(np.isfinite(ground), ground, ceiling + MIN_ROOF_M)
+        if tunnel.ramp and np.isfinite(behind).any():
+            # The street, level, not the low wall round the ramp the survey
+            # saw: at the highest of it the cap stood 0.3 m over the street.
+            ground = np.full(len(points), float(np.nanmedian(behind)))
+        ground = np.where(np.isfinite(ground), ground, ceiling + tunnel.roof_m)
     else:
         ground = np.full(len(points), float(portal.top_nap))
-    cap = np.maximum(ground, ceiling + MIN_ROOF_M) + PARAPET_M
+    # Over a ramp level with the street, just over it where the cap meets it.
+    cap = np.maximum(ground, ceiling + tunnel.roof_m) + (APRON_LIFT_M if tunnel.ramp else PARAPET_M)
 
     wide, lo, hi = _extended(points, WING_M)
     wide_floor = np.concatenate([floor_at_mouth[:1], floor_at_mouth, floor_at_mouth[-1:]])
@@ -1416,6 +1449,7 @@ class Mouth:
     ceiling_m: float  # clearance
     rise: float  # slope of the apron, per metre out
     polygon: object = None  # the tunnel's outline, which says what is inside
+    roof_m: float = MIN_ROOF_M  # the least roof over the ceiling (`Tunnel.roof_m`)
 
 
 def mouths(plan: TunnelPlan, area=None) -> list[Mouth]:
@@ -1432,7 +1466,7 @@ def mouths(plan: TunnelPlan, area=None) -> list[Mouth]:
             if np.isfinite(portal.ramp_nap) and portal.ramp_at_m > 0:
                 rise = (portal.ramp_nap - portal.floor_nap) / portal.ramp_at_m
             out.append(Mouth(line, np.asarray(portal.outward), floor, points,
-                             float(tunnel.clearance_m), rise, tunnel.polygon))
+                             float(tunnel.clearance_m), rise, tunnel.polygon, tunnel.roof_m))
     return out
 
 
@@ -1485,8 +1519,8 @@ def hole_lid(mouth_list: list[Mouth], ground_at=None):
     The ground is gone there, but a track crossing over an underpass, a car
     on the street over a tunnel or a tree on its roof still has to stand on
     something. It stands on the survey (`ground_at`), and never lower than a
-    roof over the tunnel's ceiling -- which is what the cap over the hole is
-    built on. Only read, never drawn (`TerrainMesh.lid`).
+    roof over the tunnel's ceiling (`Mouth.roof_m`) -- which is what the cap
+    over the hole is built on. Only read, never drawn (`TerrainMesh.lid`).
     """
     import shapely
 
@@ -1505,7 +1539,7 @@ def hole_lid(mouth_list: list[Mouth], ground_at=None):
                 continue
             where = shapely.points(x[inside], y[inside])
             floor = np.interp(shapely.line_locate_point(mouth.line, where), _stations(mouth), mouth.floor)
-            roof = floor + mouth.ceiling_m + MIN_ROOF_M
+            roof = floor + mouth.ceiling_m + mouth.roof_m
             if ground_at is not None:
                 survey = np.asarray(ground_at(x[inside], y[inside]), dtype=np.float64).ravel()
                 roof = np.fmax(survey, roof)

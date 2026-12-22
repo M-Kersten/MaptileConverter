@@ -205,6 +205,8 @@ class TrackProfiles:
     def __init__(self, lines):
         self.levels = [int(line.level) for line in lines]
         self.kinds = [int(line.kind) for line in lines]
+        # A track set in a road on its viaduct, with no bed (`rails.RailLine.flush`).
+        self.flush = [bool(getattr(line, "flush", False)) for line in lines]
         self.lines = [None] * len(lines)
         # The street trams' ends and the point next to each: they have no bed.
         self.tram_ends = [
@@ -346,6 +348,9 @@ class TrackProfiles:
         for i, line in enumerate(self.lines):
             kind = PROFILES[self.kinds[i]]
             half, over = kind.ballast_half_width, kind.ballast_lift + kind.rail_height - set_in
+            if self.flush[i]:
+                # Set in the road on the bridge as well: level with it.
+                over = 0.0
             if line is None or self.levels[i] <= 0 or half <= 0.0:
                 continue
             xy = shapely.get_coordinates(line)
@@ -584,6 +589,14 @@ def fit_profile(s: np.ndarray, y: np.ndarray, w: np.ndarray, length: float, grad
     return t, _lipschitz(z, rise)
 
 
+def _bed_lift(line) -> float:
+    """How far the top of a track's bed is over the ground it lies on: none
+    for one set in a road on its viaduct (`rails.RailLine.flush`), whose bed
+    the survey reads as the road."""
+    kind = KIND_TRAM if getattr(line, "flush", False) else line.kind
+    return PROFILES[kind].ballast_lift
+
+
 def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), deck_at=None) -> TrackProfiles:
     """The bed of every track at or above ground in `lines` (`rails.RailLine`s,
     as `RailSet.lines`), one run at a time (`runs`).
@@ -656,7 +669,7 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
             planned = np.full(len(s), np.nan)
             planned[deck] = np.asarray(deck_at(at[deck, 0], at[deck, 1]), dtype=np.float64)
             on = np.isfinite(planned)
-            read[on] = planned[on] + np.array([PROFILES[lines[run[p][0]].kind].ballast_lift for p in piece[on]])
+            read[on] = planned[on] + np.array([_bed_lift(lines[run[p][0]]) for p in piece[on]])
             source[on] = 4
             if dsm is not None and on.any():
                 seen = np.full(len(s), np.nan)
@@ -735,7 +748,7 @@ def plan_profiles(lines, *, dtm=None, dsm=None, fallback=None, platforms=(), dec
             total = float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum())
             mine = np.append(np.arange(0.0, total, STEP_M), total)
             run_s = start + (total - mine if backwards else mine)
-            lift = PROFILES[lines[index].kind].ballast_lift
+            lift = _bed_lift(lines[index])
             out.lines[index] = shapely.LineString(np.asarray(lines[index].points, dtype=np.float64)[:, :2])
             out.along[index] = mine
             out.ground[index] = np.interp(run_s, t, z) - lift

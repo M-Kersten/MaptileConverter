@@ -99,6 +99,10 @@ class RailLine:
     level: int
     # The BGT's lokaal_id, to find a track again by.
     ident: str = ""
+    # Set in a road on a viaduct (`plan` rule "raised_street_track"): planned
+    # with the deck like any track on a bridge, but drawn with no bed, its
+    # rails in the road as a street tram's are.
+    flush: bool = False
 
     @property
     def length_m(self) -> float:
@@ -420,6 +424,9 @@ def build_track_geometry(
             continue
 
         profile = PROFILES.get(line.kind, PROFILES[KIND_TRAIN])
+        # On its deck's profile, but set in the road there: no bed, and the
+        # rails a street tram's height over it.
+        drawn_as = PROFILES[KIND_TRAM] if line.flush else profile
         normals = offset_normals(points)
         along = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))])
 
@@ -455,7 +462,7 @@ def build_track_geometry(
             read = profiles.read_on(index, points)
             _count(rails, "tracks_on_a_profile")
 
-        if profile.ballast_half_width > 0.0:
+        if drawn_as.ballast_half_width > 0.0:
             tris, uv = _ribbon(
                 points,
                 ground + profile.ballast_lift,
@@ -468,7 +475,7 @@ def build_track_geometry(
                 ballast_uv.append(uv)
                 ballast_kind.append(np.full(len(tris), line.kind, dtype=np.int32))
 
-        height = profile.ballast_lift + profile.rail_height
+        height = drawn_as.ballast_lift + drawn_as.rail_height
         rails.drawn.append((index, points, ground + height))
         rails.read.append(read)
         for side, under in zip((-0.5, 0.5), rail_ground or (ground, ground)):
@@ -515,6 +522,7 @@ def build_rails(bgt) -> RailSet:
 
     features = bgt.features("spoor")
     in_street = bgt.idents("street_track")
+    in_raised_street = bgt.idents("raised_street_track")
 
     skipped_kind = 0
     tunnels = 0
@@ -538,6 +546,11 @@ def build_rails(bgt) -> RailSet:
             # In a road it is a street tram, whatever runs on it: set in
             # the road and following it (`plan` rule "street_track").
             kind, street = KIND_TRAM, street + 1
+        flush = ident_of(feature) in in_raised_street
+        if flush and kind == KIND_TRAM:
+            # A tram is drawn on the ground under it, which under a viaduct
+            # is the street below: planned with the deck as light rail.
+            kind = KIND_METRO
 
         geometry = feature.get("geometry") or {}
         if geometry.get("type") != "LineString":
@@ -548,13 +561,14 @@ def build_rails(bgt) -> RailSet:
 
         ident = str(properties.get("lokaal_id") or "")
         for piece in clip_line_to_bbox(points, bgt.bbox):
-            result.lines.append(RailLine(piece, kind, level, ident))
+            result.lines.append(RailLine(piece, kind, level, ident, flush=flush))
 
     result.counts["tracks_skipped_not_rail"] = skipped_kind
     result.counts["tracks_in_tunnel"] = tunnels
     result.counts["tracks_in_the_street"] = street
     elevated = sum(1 for line in result.lines if line.level > 0)
     result.counts["tracks_elevated"] = elevated
+    result.counts["tracks_in_a_road_on_a_viaduct"] = sum(1 for line in result.lines if line.flush)
 
     if not result.lines:
         LOG.info("no railway in this area")

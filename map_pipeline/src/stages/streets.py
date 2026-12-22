@@ -8,7 +8,7 @@ import numpy as np
 from ..elevation import raster_sampler
 from ..layered import MOTORWAY, ROAD, WALKWAY, area_shape, is_stair, stairs_of
 from ..street_sheet import Fixed, Surface, lay_streets
-from ..tunnels import MIN_ROOF_M, mouth_floors
+from ..tunnels import SEAT_WITHIN_M, mouth_floors
 
 # Under a deck or a raised square a reading of the bare-earth model counts
 # only within this of the grid, which was laid under it (`fill_under_decks`).
@@ -17,6 +17,9 @@ AGREE_M = 0.35
 DRIVEN = ("rijbaan", "fietspad", "ov-baan", "inrit")
 # In front of a tunnel's mouth the street is in the cutting, not on the roof.
 MOUTH_CLEAR_M = 3.0
+# A tunnel's floor holds the sheet on a part the survey reads down in its
+# cutting this near the floor's point (`in_the_cutting`).
+CUTTING_REACH_M = 3.0
 # A flight this near a way under the ground goes down to it.
 FOOT_REACH_M = 2.5
 # A street runs over a deck over land, a viaduct, where the survey has deck and
@@ -55,6 +58,42 @@ def _carries_a_street(outline, ends, *, streets, stairs, survey_at, deck_at) -> 
     ahead = way @ way[int(np.argmax(metres))] > 0
     return all(metres[meets & side].sum() >= VIADUCT_ENDS_SHARE * max(metres[side].sum(), 1e-9)
                for side in (ahead, ~ahead)) and bool(ahead.any() and (~ahead).any())
+
+
+def in_the_cutting(floors, surfaces, ground_at, *, within_m: float = SEAT_WITHIN_M,
+                   reach_m: float = CUTTING_REACH_M) -> np.ndarray:
+    """Which of the tunnels' floors in front of their mouths (`mouth_floors`,
+    ``(n, 3)``) are on a part of the street that goes down into the cutting:
+    the survey (`ground_at`) over the part each is on, within `reach_m` of it,
+    has its middle within `within_m` of the floor. Where it reads nothing
+    there, as before: held.
+
+    A mouth's line runs on past its cutting to the BGT's outline of the
+    tunnel, and its ends lie on the street or the verge beside. Held at the
+    ramp's floor there, the street and the paving beside the way into a car
+    park in the Catharijnebaan came down 3 m into the cutting in 5 m.
+    """
+    import shapely
+
+    keep = np.zeros(len(floors), dtype=bool)
+    ground = [s.shape for s in surfaces if s.level == 0]
+    if not len(floors) or not ground:
+        return keep
+    tree = shapely.STRtree(ground)
+    pins, parts = tree.query(shapely.points(floors[:, 0], floors[:, 1]), predicate="intersects")
+    step = 0.5
+    offsets = np.arange(-reach_m, reach_m + step / 2.0, step)
+    dx, dy = (v.ravel() for v in np.meshgrid(offsets, offsets))
+    dx, dy = dx[np.hypot(dx, dy) <= reach_m], dy[np.hypot(dx, dy) <= reach_m]
+    for pin, part in zip(pins, parts):
+        if keep[pin]:
+            continue
+        x, y = floors[pin, 0] + dx, floors[pin, 1] + dy
+        on = shapely.contains_xy(ground[part], x, y)
+        z = np.asarray(ground_at(x[on], y[on]), dtype=np.float64)
+        z = z[np.isfinite(z)]
+        keep[pin] = not len(z) or abs(float(np.median(z)) - floors[pin, 2]) <= within_m
+    return keep
 
 
 def under_buildings(plan):
@@ -147,6 +186,7 @@ def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=N
         fixed.append(Fixed(ends_at[:, :2], ends_at[:, 2]))
     if mouth_list:
         floors = mouth_floors(mouth_list, ground_at=terrain.sample)
+        floors = floors[in_the_cutting(floors, surfaces, ground_at)]
         fixed.append(Fixed(floors[:, :2], floors[:, 2]))
     if tunnels is not None and len(tunnels.tunnels):
         over = shapely.union_all(np.array([t.polygon for t in tunnels.tunnels], dtype=object))
@@ -156,8 +196,7 @@ def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=N
             roofed = over.difference(lines.buffer(MOUTH_CLEAR_M))
 
         def least(x, y):
-            z = tunnels.ceiling_at(x, y) + MIN_ROOF_M
-            return np.where(shapely.contains_xy(roofed, x, y), z, np.nan)
+            return np.where(shapely.contains_xy(roofed, x, y), tunnels.roof_at(x, y), np.nan)
 
     streets = lay_streets(
         plan.bbox.as_list(), surfaces, ground_at=ground_at, grid_at=terrain.sample,
@@ -173,4 +212,4 @@ def street_heights(run, areas, *, survey_at, mouth_list=(), tunnels=None, laid=N
     return streets, shapely.union_all([raised, over, *steps]), wet
 
 
-__all__ = ["street_heights", "under_buildings"]
+__all__ = ["in_the_cutting", "street_heights", "under_buildings"]

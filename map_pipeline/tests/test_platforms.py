@@ -36,7 +36,8 @@ class TestPlatforms(unittest.TestCase):
 
         return survey
 
-    def _build(self, *, survey=True, hole=False, profile=True, osm=None, **kwargs):
+    def _build(self, *, survey=True, hole=False, profile=True, osm=None, tram_stop=False,
+               viaduct=False, **kwargs):
         from src.plan import Plan
 
         import shapely
@@ -65,6 +66,9 @@ class TestPlatforms(unittest.TestCase):
             RailLine(np.array([[0.0, 20.0], [100.0, 20.0]]), KIND_TRAIN, 0),
             RailLine(np.array([[0.0, 60.0], [100.0, 60.0]]), KIND_TRAM, 0),
         ])
+        if viaduct:
+            # A train track on a viaduct, the platform beside it level 1 too.
+            rails.lines.append(RailLine(np.array([[0.0, 38.0], [100.0, 38.0]]), KIND_TRAIN, 1))
 
         def perron(xmin, ymin, xmax, ymax, level=0, kind="perron"):
             return {
@@ -74,11 +78,13 @@ class TestPlatforms(unittest.TestCase):
 
         features = [
             perron(20.0, 21.62, 80.0, 29.5),  # beside the train track
-            perron(30.0, 61.62, 60.0, 64.0),  # beside the tram: not a train platform
             perron(10.0, 80.0, 20.0, 90.0),  # beside nothing
             perron(40.0, 40.0, 60.0, 45.0, level=1),  # up on a viaduct
+            perron(40.0, 6.0, 60.0, 9.0, level=-1),  # below the ground
             perron(85.0, 30.0, 95.0, 35.0, kind="steiger"),
         ]
+        if tram_stop:
+            features.append(perron(30.0, 61.62, 60.0, 64.0))  # beside the tram
 
         bgt = Plan.of(BBox(0.0, 0.0, 100.0, 100.0), {"kunstwerkdeel_vlak": features})
 
@@ -107,6 +113,7 @@ class TestPlatforms(unittest.TestCase):
         self.assertEqual(built.names, ["Perron_01"])
         self.assertEqual(built.counts["outlines"], 4)
         self.assertEqual(built.counts["skipped_not_at_grade"], 1)
+        # Beside nothing, and up on a viaduct with no track along it.
         self.assertEqual(built.counts["skipped_no_train_track"], 2)
         self.assertAlmostEqual(built.counts["edge_m"], 60.0, delta=0.6)
 
@@ -534,3 +541,36 @@ class TestPlatforms(unittest.TestCase):
 
         self.assertTrue(verdict(lifted))
         self.assertFalse(verdict(ground))
+
+    def test_a_tram_stop_stands_lower_over_its_rail(self):
+        """A platform along a tram and no train is a tram stop: built, named
+        apart, 30 cm over the rail beside it, and no stop for a train."""
+        from src.platforms import TRAM_ABOVE_RAIL_M, station_layout
+
+        built, _ = self._build(tram_stop=True)
+        self.assertEqual(sorted(built.names), ["Perron_01", "Tramhalte_01"])
+        # The tram's edge runs along y 61.62, the train's along y 21.62.
+        tram = built.edge_xy[:, 1] > 50.0
+        self.assertTrue(tram.any())
+        np.testing.assert_allclose(built.edge_above[tram], TRAM_ABOVE_RAIL_M)
+        np.testing.assert_allclose(built.edge_above[~tram], 0.76)
+        np.testing.assert_allclose(built.edge_top - built.edge_rail_top, built.edge_above, atol=1e-6)
+        layout = station_layout(built, self.plan, self.rails)
+        self.assertEqual([p["name"] for p in layout["platforms"]], ["Perron_01"])
+
+    def test_a_platform_on_a_viaduct_stands_on_its_deck(self):
+        """Over an underpass the platform is the viaduct's: built to the
+        track up there, its body down to that track's bed and no further,
+        and the ground under it, the street below, left where it is."""
+        built, terrain = self._build(viaduct=True)
+        self.assertIn("Perron_02", built.names)
+        self.assertEqual(built.counts["built_on_a_viaduct"], 1)
+        up = built.tri_platform == built.names.index("Perron_02")
+        z = built.tris[up][:, :, 2]
+        rail_top = self._rail_top(50.0)
+        self.assertAlmostEqual(float(z.max()), rail_top + 0.76, delta=0.1)
+        # The bottom is under the bed, a metre and more over the street.
+        self.assertGreater(float(z.min()), rail_top - 0.32 - 0.3 - 0.05)
+        under = np.array([[50.0, 42.0]])
+        np.testing.assert_allclose(
+            terrain.surface(under[:, 0], under[:, 1]), 10.0 + self.GRADE * 50.0, atol=1e-6)

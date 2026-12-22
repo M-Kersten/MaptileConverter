@@ -90,6 +90,11 @@ ROOFED_SHARE = 0.5
 # What is left of a deck beside a roof is a deck where it is wider than
 # twice this.
 ROOF_EDGE_M = 0.6
+# And of a deck over water that is a building's, what is out in the open is
+# a deck of its own from this size: the walkways from the street to Hoog
+# Catharijne's doors over the Catharijnesingel, 194 and 287 m2, went with the
+# 2,618 m2 deck under its roof, and its bridges ended in the water.
+MIN_OPEN_END_M2 = 4.0
 # A pier holds up the deck within this of it.
 PIER_REACH_M = 2.0
 # What the BGT draws on a deck: roads and paths, verges, squares and planting.
@@ -769,6 +774,8 @@ class DeckPlan:
     # Decks under a building's roof, not built at all; and their outline.
     left_out: set = field(default_factory=set)
     left_out_area: object = None
+    # How many open ends of those were kept, as decks of their own.
+    open_ends: int = 0
     measured: int = 0
     guessed: int = 0
     _whole: list = field(default_factory=list)
@@ -949,7 +956,9 @@ def plan_decks(
     the surface model saw that and not the deck, so nothing is read there;
     and what a building's roof covers is the building's, not a deck's: cut
     out of a deck over land, and a deck over water with `ROOFED_SHARE` of it
-    under roofs is not built (`left_out`).
+    under roofs is not built (`left_out`), but for what of it is out in the
+    open: a deck of its own (`MIN_OPEN_END_M2`) at the height of the street
+    it lands on (`open_ends`).
 
     `tracks` are the beds of the track (`track_profile.TrackProfiles`),
     fitted along the rails before the decks: a deck that carries track is
@@ -969,7 +978,8 @@ def plan_decks(
     plan = DeckPlan(lift=float(structures_cfg.get("deck_lift_m", 0.05)))
     if parts is None:
         parts = bridge_parts(bgt)
-    plan.parts = parts
+    # A copy: the open ends of a deck under a roof join it.
+    plan.parts = list(parts)
     decks = [p for p in parts if p.kind == KIND_DECK]
     if terrain is None or not decks:
         return plan
@@ -1004,17 +1014,53 @@ def plan_decks(
         under = np.asarray(terrain.sample(corners[:, 0], corners[:, 1]), dtype=np.float64)
         return float(np.nanmax(under)) + clearance * max(part.level, 1)
 
+    # An open end's id, and the id of the deck under a roof it was cut from.
+    cut_from: dict[int, int] = {}
+
+    def landing(outline) -> float | None:
+        """The street an open end lands on: the ground along its edge off the
+        water, the higher of it. Neither the survey over it nor the streets'
+        sheet will do: both read the floors of Hoog Catharijne that hang over
+        the walkways, and its ends stood at 20 m over a canal at 0.6 m."""
+        rim = shapely.get_coordinates(shapely.segmentize(outline.exterior, 1.0))[:, :2]
+        if wet is not None and len(rim):
+            rim = rim[~shapely.contains_xy(wet.buffer(1.0), rim[:, 0], rim[:, 1])]
+        z = np.asarray(surface(rim[:, 0], rim[:, 1]), dtype=np.float64) if len(rim) else np.zeros(0)
+        z = z[np.isfinite(z)]
+        return float(np.percentile(z, 75)) if len(z) else None
+
+    def open_ends(part, outline) -> list:
+        """What the roofs leave of `part` in the open, each a part of its own:
+        wider than a roof's edge both ways, and no less than `MIN_OPEN_END_M2`."""
+        out = []
+        for piece in shapely.get_parts(roofs.cut_from(outline)):
+            if (piece.geom_type != "Polygon" or piece.area < MIN_OPEN_END_M2
+                    or piece.buffer(-ROOF_EDGE_M).is_empty):
+                continue
+            rings = [np.asarray(piece.exterior.coords, dtype=np.float64)[:, :2],
+                     *(np.asarray(r.coords, dtype=np.float64)[:, :2] for r in piece.interiors)]
+            out.append(StructurePart(rings, part.kind, part.level, part.movable))
+        return out
+
     land = []
-    for part in decks:
+    queue = list(decks)
+    for part in queue:  # an open end joins the queue as it is cut
         outline = outlines[id(part)]
         if outline.is_empty or not len(_triangulate(part.rings)):
             continue
+        piece = id(part) in cut_from
         on_the_streets = streets is not None and streets.has(id(part))
-        if planes and part.level >= 1 and not over_water(outline) and not on_the_streets:
+        if (planes and part.level >= 1 and not over_water(outline) and not on_the_streets
+                and not piece):
             land.append(part)
             continue
-        if len(roofs) and roofs.share_of(outline) >= ROOFED_SHARE:
+        if not piece and len(roofs) and roofs.share_of(outline) >= ROOFED_SHARE:
             plan.left_out.add(id(part))
+            for end in open_ends(part, outline):
+                outlines[id(end)] = _rings_polygon(end.rings)
+                cut_from[id(end)] = id(part)
+                plan.parts.append(end)
+                queue.append(end)
             continue
         corners = _triangulate(part.rings).reshape(-1, 2)
         under = np.asarray(terrain.sample(corners[:, 0], corners[:, 1]), dtype=np.float64)
@@ -1022,6 +1068,8 @@ def plan_decks(
         carried = _carried(outline, tracks)
         if len(carried):
             level = float(np.median(carried[:, 2]))
+        elif piece:
+            level = landing(outline)
         elif dsm_sampler is not None:
             level = deck_height(part.rings, dsm_sampler, ground=float(np.median(under)))
         if level is None:
@@ -1051,6 +1099,7 @@ def plan_decks(
         plan.left_out_area = shapely.union_all(np.array(
             [outlines[key] for key in plan.left_out], dtype=object,
         ))
+    plan.open_ends = len(cut_from)
 
     if land:
         plan.land = {id(part) for part in land}
@@ -1998,6 +2047,7 @@ def _build_geometry(
             result.counts[f"deck_pieces_{key}" if key != "pieces" else "deck_pieces"] = value
     if plan.left_out:
         result.counts["decks_under_a_roof_left_out"] = len(plan.left_out)
+        result.counts["decks_under_a_roof_open_ends_kept"] = plan.open_ends
 
     for part in result.parts:
         if part.kind != KIND_PIER:

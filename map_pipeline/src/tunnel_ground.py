@@ -35,7 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .tunnels import MIN_ROOF_M, RAIL_DECK_M, TunnelPlan, top_reader
+from .tunnels import RAIL_DECK_M, TunnelPlan, top_reader
 
 LOG = logging.getLogger(__name__)
 
@@ -105,7 +105,9 @@ def lift_over_tunnels(terrain, plan: TunnelPlan, *, survey=None, wet=None, laid=
     which was planned under a track's bed, `under_track_m2`), up to its deck,
     `RAIL_DECK_M` over the ceiling; under anything else up to what
     `top_reader` says stands on the tunnel. Everywhere nowhere lower than a
-    roof (`MIN_ROOF_M`) over the ceiling. Only lifted, never lowered. Not
+    roof over the ceiling (`Tunnel.roof_m`); over the way into a car park
+    that is the street's slab: with a tunnel's roof, the street over the ramp
+    in the Catharijnebaan rose 0.1 m to a cap that stood on it. Only lifted, never lowered. Not
     under water, which the ground carves to its own bed, and not within a
     grid square of a mouth: the road in front reads the grid between its
     nodes, and would climb towards the roof before the mouth.
@@ -167,7 +169,7 @@ def lift_over_tunnels(terrain, plan: TunnelPlan, *, survey=None, wet=None, laid=
                 else:
                     stands = np.asarray(top(x[unseen], y[unseen]), dtype=np.float64)
                 want[unseen] = np.fmax(stands, now[unseen])
-        want = np.fmax(want, ceiling + MIN_ROOF_M)
+        want = np.fmax(want, ceiling + tunnel.roof_m)
         up = want - now > 1e-3
         if up.any():
             lifts.append((r[up], c[up], want[up]))

@@ -497,3 +497,57 @@ class AbutmentTests(unittest.TestCase):
     def test_a_gentle_bank_and_a_bridge_over_no_path_are_left(self):
         self.assertEqual(self._drop(bank=8.0)[1], 0)
         self.assertEqual(self._drop(ways=False)[1], 0)
+
+
+class RoofedDeckOverWaterTests(unittest.TestCase):
+    def test_the_open_ends_of_a_deck_under_a_roof_are_kept_at_the_street(self):
+        """Hoog Catharijne's deck over the Catharijnesingel is 82% under its
+        roof and is the building's; the walkways at either end, out in the
+        open, are bridges of their own and were gone with it. They land on
+        the streets either side, whatever the survey reads over them: the
+        floors overhead."""
+        from src.elevation import TerrainResult
+        from src.geo import BBox
+        from src.structures import KIND_DECK, StructurePart, plan_decks
+        from src.surfaces import WaterBody
+
+        bbox = BBox(1000.0, 2000.0, 1160.0, 2160.0)
+        axis_x = np.linspace(bbox.xmin, bbox.xmax, 81)
+        axis_y = np.linspace(bbox.ymin, bbox.ymax, 81)
+        gx, _ = np.meshgrid(axis_x, axis_y)
+        heights = np.where((gx > 1072.0) & (gx < 1088.0), -1.0, 3.0).astype(np.float32)
+        terrain = TerrainResult(
+            heights=heights.copy(), xs=axis_x, ys=axis_y, bbox=bbox, center_z_nap=3.0,
+            nodata_fraction_raw=0.0, filled_fraction=0.0, geotiff_path=None,
+            coverage_id="t", resolution_m=0.5, measured=heights.copy(),
+        )
+        canal = WaterBody(rings=[_rect_ring(1072.0, 2000.0, 1088.0, 2160.0)], level_nap=0.6,
+                          area_m2=16.0 * 160.0, measured=True)
+        # Along the canal, bank to bank; a roof over the middle 50 m of its 80.
+        deck = StructurePart(rings=[_rect_ring(1066.0, 2040.0, 1094.0, 2120.0)], kind=KIND_DECK, level=1)
+        x0, x1, y0, y1 = 1060.0, 1100.0, 2055.0, 2105.0
+        roof = np.array([[[x0, y0, 25.0], [x1, y0, 25.0], [x1, y1, 25.0]],
+                         [[x0, y0, 25.0], [x1, y1, 25.0], [x0, y1, 25.0]]])
+        buildings = types.SimpleNamespace(buildings=[types.SimpleNamespace(roof_tris=roof)])
+
+        def dsm(x, y):  # the floors overhead
+            return np.full(np.shape(np.atleast_1d(x)), 20.0)
+
+        parts = [deck]
+        plan = plan_decks(bbox, structures_cfg={}, terrain=terrain, dsm_sampler=dsm,
+                          water=[canal], buildings=buildings, parts=parts)
+        self.assertEqual(plan.left_out, {id(deck)})
+        self.assertEqual(plan.open_ends, 2)
+        self.assertEqual(len(parts), 1)  # the run's own list is left as it was
+        ends = [p for p in plan.parts if p is not deck]
+        self.assertEqual(sorted(round(_rings_area(p.rings)) for p in ends), [420, 420])
+        on = np.asarray(plan.at(np.array([1080.0, 1080.0, 1080.0]), np.array([2047.0, 2112.0, 2080.0])))
+        self.assertTrue(np.isnan(on[2]), on)  # under the roof
+        self.assertTrue(np.isfinite(on[:2]).all(), on)
+        self.assertTrue((np.abs(on[:2] - 3.0) < 1.0).all(), on)
+
+
+def _rings_area(rings) -> float:
+    import shapely
+
+    return shapely.Polygon(rings[0], rings[1:]).area

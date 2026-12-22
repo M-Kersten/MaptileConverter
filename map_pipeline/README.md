@@ -592,6 +592,7 @@ Other knobs worth knowing:
 | `rails.step_m` | `4.0` | How far apart points along a track may get before the ground under it stops being followed. |
 | `rails.platforms` | `true` | Station platforms from BGT `kunstwerkdeel` type `perron`, built up to the rail beside them. See [Station platforms](#station-platforms). |
 | `rails.platform_above_rail_m` | `0.76` | How far a platform's top stands over the top of the rail: the Dutch standard. |
+| `rails.tram_platform_above_rail_m` | `0.30` | The same for a tram stop: Utrecht's low-floor trams (an assumption). |
 | `rails.osm` | `true` | Platform numbers and where trains stop from OpenStreetMap, written with the track through each stop to `station.json`. |
 | `structures.bridges` | `true` | Bridge decks and piers from BGT `overbruggingsdeel`, heights read off the AHN surface model. |
 | `structures.deck_thickness_m` | `0.8` | From a deck's top to its underside, edge beam included. The surface model sees only the top, so this is chosen. `0` is the old flat sheet. |
@@ -2367,7 +2368,14 @@ cut out of a deck over land, and a deck with half of it or more under roofs is
 not built at all: the passage through Hoog Catharijne over the
 Catharijnesingel, read off the shopping centre's roof at 23 m, was a bridge on
 piers 34 m tall with a railing in the sky. The building and its passage (see
-[Under a building](#under-a-building)) are that bridge. A pier under no deck,
+[Under a building](#under-a-building)) are that bridge. What of such a deck is
+out in the open is still a bridge: each piece the roofs leave, wider than
+1.2 m and 4 m² or more, is a deck of its own (`decks_under_a_roof_open_ends_kept`).
+Left out with the rest, the walkways at either end of Hoog Catharijne, 194 and
+287 m², were gone, and its bridges ended in the water. Such a piece takes the
+height of the street it lands on, read along its edge off the water. The survey
+over it and the streets' sheet both see the floors that hang over it: read
+from them, the walkways stood 20 m over the canal. A pier under no deck,
 or under one left out, is left out with it. The hall's awnings over the
 concourse, a hectare of them, are read off the survey as the roof they are
 (`awnings_read_as_roofs`), not hung 2.4 m over the floor.
@@ -2498,7 +2506,17 @@ more, is planned as a tunnel of its own, and kept where a mouth is found on
 it the way a tunnel's is: a headwall, a cap, the ground opened behind it, and
 a short tube into the dark. One where no mouth is found is left as it was.
 Round Utrecht Centraal that is four ramps, each with one mouth 2.6 to 3.1 m
-high. The footpaths
+high. The street lies on a ramp's roof, so the cap over its mouth is level with
+the street (over a slab 0.2 m thick) and has no parapet. The cap is one level:
+the median of the street behind the mouth, not the highest point there, as the
+survey sees the ramp's own low wall. The ground over the ramp is lifted to no
+more than that slab over its ceiling either. With a road tunnel's roof and
+parapet, the cap over the ramp in the Catharijnebaan was a block 0.4 m tall
+and 6 m deep on the street, and the street over the ramp rose 0.1 m to it.
+A tunnel's floor holds the streets' sheet only on a part the survey reads
+down in its cutting: a mouth's line runs on past the cutting to the BGT's
+outline, and held at the ramp's floor there, the street and the paving beside
+it came 3 m down into the cutting in 5 m. The footpaths
 down into the station's tunnels are not ramps and are left alone.
 `structures.car_park_ramps: false` turns it off.
 
@@ -2622,6 +2640,15 @@ street would be worse than drawing nothing, so a tram gets rails and no bed, and
 the road surface underneath shows between them. Each kind is its own object —
 `Rails_train`, `Rails_tram`, `Rails_metro` — for the same reason the roads are.
 
+What counts is where a track runs, not what runs on it. The BGT calls
+Utrecht's tram `sneltram`, which is light rail on a bed. Where such a track runs
+in a road (plan rule `street_track`), it is a street tram. Where it runs in a
+road on a viaduct (`raised_street_track`), such as the bus lane over the
+Westplein, it is planned with its deck like any track on a bridge, but drawn as
+a street tram is: no bed, and the rails 3 cm over the lane
+(`tracks_in_a_road_on_a_viaduct`). Before, a ballast bed 3.3 m wide ran down
+the middle of the buses' lane.
+
 Four details are worth knowing:
 
 - **Each rail of a tram lies in the street under itself.** The street is read
@@ -2708,9 +2735,22 @@ flown and is not there at all. So the height is not read off the survey.
   laid at the bed's height a whole grid square past them. The harbour track on
   the Maas lay under 360 m2 of yard before; now none of it does.
 
-A platform with no train track at grade along it is left out and counted: one
-beside a tram or metro track is built to another height, and one on a viaduct
-stands on a deck this stage does not know. `metadata.json` carries the counts
+- **A platform on a viaduct stands on its deck.** Where the tracks cross an
+  underpass the BGT draws the platform at level 1. It is built beside the
+  train tracks at that level, at the same 0.76 m over their rail. Its body goes
+  down to the deck under the bed, not to the ground under the viaduct. No
+  ground is lowered under it. At Utrecht Centraal, three pieces of platform over
+  the underpass were left out before, so the platforms stopped at it
+  (`built_on_a_viaduct`).
+- **A tram stop is a platform too.** A platform beside a tram or metro track,
+  with no train track along it, is a tram stop (`Tramhalte_01` onwards). It
+  stands `rails.tram_platform_above_rail_m` (0.30 m) over the rail: the low
+  floor of Utrecht's trams, an assumption to check against photographs. Tram
+  stops are not in `station.json`. Before, the six around Utrecht Centraal were
+  flat ground with the aerial photo on them.
+
+A platform below the ground, or with no track along it, is left out and
+counted. `metadata.json` carries the counts
 under `platforms`, and three checks hold the result: `platforms_above_rail`
 (every metre of edge within 2 cm of its height over the rail beside it),
 `station_track_on_survey` (the ballast beside the platforms within 5 cm of a

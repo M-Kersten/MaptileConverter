@@ -36,9 +36,19 @@ it and the platform 0.96 m, which is where the survey has the old platforms.
   as drawn rose through the bed. Behind the platform the forecourt is at
   platform height already, and stays.
 
-A platform with no train track at grade along it is left out and counted:
-one beside a tram or metro track is built to another height, and one on a
-viaduct stands on a deck this stage does not know.
+**On a viaduct** (the BGT's level 1) a platform is built the same way, to
+the track on the viaduct beside it, and stands on the deck: its body goes
+down to the track's bed, not to the ground, which there is the street under
+the viaduct, and the ground under it is left as it is. West of Utrecht
+Centraal the platforms over the underpass were left out, and every platform
+stopped short at the viaduct.
+
+**A tram stop** is a platform along a tram or light-rail track and none of a
+train: built the same way, `TRAM_ABOVE_RAIL_M` over the rail, and named
+``Tramhalte_01`` and on. It is no stop for a train (`station_layout`).
+
+A platform with no track along it, or below the ground, is left out and
+counted.
 
 **Numbers and stops** come from OpenStreetMap, which the BGT has neither of.
 A ``railway=platform`` drawn over a BGT outline gives it its number, the
@@ -70,6 +80,9 @@ KIND_NAMES = {
 
 # The Dutch platform height: the top of the platform over the top of the rail.
 ABOVE_RAIL_M = 0.76
+# A tram stop's: Utrecht's low-floor trams, on the lines to Nieuwegein and
+# IJsselstein as well since 2020, board from about 30 cm over the rail.
+TRAM_ABOVE_RAIL_M = 0.30
 # A stretch of outline is the platform's edge where a train track's centreline
 # runs this close to it (a Dutch edge stands about 1.65 m off it) and no more
 # than `EDGE_ANGLE_DEG` off parallel: the short end of a platform is near the
@@ -109,12 +122,15 @@ PATH_STEP_M = 2.0
 class _Tracks:
     """Train track at grade, and the rail top it was drawn at where known."""
 
-    def __init__(self, lines: list, along: list, tops: list | None = None):
+    def __init__(self, lines: list, along: list, tops: list | None = None, kinds: list | None = None):
         import shapely
+
+        from .rails import KIND_TRAIN
 
         self.lines = lines
         self.along = along
         self.tops = tops
+        self.kinds = kinds if kinds is not None else [KIND_TRAIN] * len(lines)
         self.tree = shapely.STRtree(np.array(lines, dtype=object)) if lines else None
 
     def __len__(self) -> int:
@@ -125,6 +141,7 @@ class _Tracks:
         return _Tracks(
             [self.lines[k] for k in keep], [self.along[k] for k in keep],
             [self.tops[k] for k in keep] if self.tops is not None else None,
+            [self.kinds[k] for k in keep],
         )
 
     def nearest(self, xy: np.ndarray, max_m: float | None = None):
@@ -181,29 +198,47 @@ class _Tracks:
         return out
 
 
-def _train_lines(rails):
-    """The train tracks at grade, as the rails stage has them."""
-    from .rails import KIND_TRAIN
+# Which tracks a platform is looked for along: one at grade along the train
+# tracks at grade (not a viaduct's, which passes over it); one on a viaduct
+# along those at or above grade; a tram stop along the trams' and light rail's.
+TRAIN_AT_GRADE, TRAIN_RAISED, TRAM = "train", "raised", "tram"
 
-    return [line for line in rails.lines if line.kind == KIND_TRAIN and line.level == 0]
+
+def _wanted(line, which: str) -> bool:
+    from .rails import KIND_METRO, KIND_TRAIN, KIND_TRAM
+
+    if which == TRAIN_AT_GRADE:
+        return line.kind == KIND_TRAIN and line.level == 0
+    if which == TRAIN_RAISED:
+        return line.kind == KIND_TRAIN and line.level >= 0
+    return line.kind in (KIND_TRAM, KIND_METRO) and line.level >= 0
 
 
-def _train_tracks(rails) -> _Tracks:
-    """Every train track at grade as the rails stage drew it (`RailSet.drawn`),
-    with the rail top it was drawn at."""
+def _plan_tracks(rails, which: str) -> _Tracks:
+    """The centrelines of `which` tracks (`TRAIN_AT_GRADE` and so on), before
+    they are drawn."""
     import shapely
 
-    from .rails import KIND_TRAIN
+    lines = [line for line in rails.lines if _wanted(line, which) and len(line.points) >= 2]
+    shapes = [shapely.LineString(np.asarray(line.points, dtype=np.float64)[:, :2]) for line in lines]
+    return _Tracks(shapes, [np.zeros(1)] * len(shapes), kinds=[line.kind for line in lines])
 
-    lines, along, tops = [], [], []
+
+def _drawn_tracks(rails, which: str) -> _Tracks:
+    """The `which` tracks as the rails stage drew them (`RailSet.drawn`),
+    with the rail top each was drawn at."""
+    import shapely
+
+    lines, along, tops, kinds = [], [], [], []
     for index, points, top in rails.drawn:
         line = rails.lines[index]
-        if line.kind != KIND_TRAIN or line.level != 0 or len(points) < 2:
+        if not _wanted(line, which) or len(points) < 2:
             continue
         lines.append(shapely.LineString(points))
         along.append(np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]))
         tops.append(np.asarray(top, dtype=np.float64))
-    return _Tracks(lines, along, tops)
+        kinds.append(line.kind)
+    return _Tracks(lines, along, tops, kinds)
 
 
 def _polygons(geometry) -> list:
@@ -224,9 +259,17 @@ def platform_outlines(bgt, *, at_grade_only: bool = True) -> tuple[list, dict]:
     """Every platform outline at ground level in the plan (`plan.Plan`),
     clipped to its area.
 
-    Without `at_grade_only`, those on a viaduct or below ground as well: not
-    built, but no place for a tree either (`no_trees`).
+    Without `at_grade_only`, those on a viaduct or below ground as well: no
+    place for a tree either (`no_trees`).
     """
+    parts, counts = platform_parts(bgt, at_grade_only=at_grade_only)
+    return [polygon for polygon, _ in parts], counts
+
+
+def platform_parts(bgt, *, at_grade_only: bool = False, below: bool = True) -> tuple[list, dict]:
+    """Every platform outline in the plan (`plan.Plan`), clipped to its area,
+    with its level: ``(polygon, level)``. With `at_grade_only` only those at
+    ground level, and without `below` none below it."""
     import shapely
     from shapely.geometry import shape
 
@@ -241,7 +284,7 @@ def platform_outlines(bgt, *, at_grade_only: bool = True) -> tuple[list, dict]:
             level = int(properties.get("relatieve_hoogteligging") or 0)
         except (TypeError, ValueError):
             level = 0
-        if level != 0 and at_grade_only:
+        if (level != 0 and at_grade_only) or (level < 0 and not below):
             counts["skipped_not_at_grade"] += 1
             continue
         try:
@@ -250,7 +293,7 @@ def platform_outlines(bgt, *, at_grade_only: bool = True) -> tuple[list, dict]:
             continue
         for polygon in _polygons(geometry.intersection(box)):
             if polygon.area >= MIN_AREA_M2:
-                outlines.append(polygon)
+                outlines.append((polygon, level))
     return outlines, counts
 
 
@@ -337,6 +380,8 @@ class StationPlan:
     centrelines before they are drawn."""
 
     outlines: list = field(default_factory=list)  # cut every STEP_M
+    # Each outline's tracks: `TRAIN_AT_GRADE`, `TRAIN_RAISED` or `TRAM`.
+    kinds: list = field(default_factory=list)
     counts: dict = field(default_factory=dict)
     survey: object = None  # the DTM sampler, for the checks
     # From OpenStreetMap: each outline's numbers (the tracks it serves), the
@@ -449,25 +494,33 @@ def plan_stations(bgt, rails, survey=None, *, osm=None) -> StationPlan:
     import shapely
 
     plan = StationPlan(survey=survey)
-    lines = _train_lines(rails) if rails is not None else []
-    if not lines:
+    if rails is None:
         return plan
-    shapes = [shapely.LineString(line.points) for line in lines]
-    tracks = _Tracks(shapes, [np.zeros(1)] * len(shapes))
-    outlines, counts = platform_outlines(bgt)
+    tracks = {which: _plan_tracks(rails, which) for which in (TRAIN_AT_GRADE, TRAIN_RAISED, TRAM)}
+    if not any(len(t) for t in tracks.values()):
+        return plan
+    outlines, counts = platform_parts(bgt, below=False)
     plan.counts.update(counts)
     plan.counts["skipped_no_train_track"] = 0
+    plan.counts["on_a_viaduct"] = plan.counts["tram_stops"] = 0
     # West to east, so the names read along the station the way a map does.
-    outlines.sort(key=lambda p: (round(p.centroid.x, 1), round(p.centroid.y, 1)))
-    for polygon in outlines:
+    outlines.sort(key=lambda p: (round(p[0].centroid.x, 1), round(p[0].centroid.y, 1)))
+    for polygon, level in outlines:
         # Cut once, before the bands are split off: the bands then share the
         # outline's vertices with the sides.
         polygon = shapely.segmentize(polygon, STEP_M)
-        edge, _ = _edge(polygon, tracks)
+        train = TRAIN_RAISED if level > 0 else TRAIN_AT_GRADE
+        for which in (train, TRAM):
+            edge, _ = _edge(polygon, tracks[which])
+            if edge is not None:
+                break
         if edge is None:
             plan.counts["skipped_no_train_track"] += 1
             continue
+        plan.counts["on_a_viaduct"] += which == TRAIN_RAISED
+        plan.counts["tram_stops"] += which == TRAM
         plan.outlines.append(polygon)
+        plan.kinds.append(which)
     plan.refs = _number_outlines(plan.outlines, osm)
     plan.stops = _osm_stops(osm, plan.outlines)
     plan.station = _osm_station(osm, plan.outlines)
@@ -484,6 +537,8 @@ class PlatformSet:
     names: list[str] = field(default_factory=list)
     # Each platform's numbers from OpenStreetMap, empty where none was mapped.
     refs: list = field(default_factory=list)
+    # Each platform's tracks (`StationPlan.kinds`).
+    kinds: list = field(default_factory=list)
     # Each platform's outline and the stretches of it along a track, for
     # `station_layout`.
     outlines: list = field(default_factory=list)
@@ -493,6 +548,8 @@ class PlatformSet:
     edge_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     edge_top: np.ndarray = field(default_factory=lambda: np.zeros(0))
     edge_rail_top: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    # ... and how far over the rail it is to be there: a tram stop's less.
+    edge_above: np.ndarray = field(default_factory=lambda: np.zeros(0))
     # Where the ground was made to give way, and how high it may be there.
     probe_xy: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     probe_limit: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -710,6 +767,7 @@ def build_platforms(
     terrain,
     *,
     above_rail_m: float = ABOVE_RAIL_M,
+    tram_above_rail_m: float = TRAM_ABOVE_RAIL_M,
     lower_ground: bool = True,
     tunnels=None,
 ) -> PlatformSet:
@@ -719,7 +777,8 @@ def build_platforms(
     the ones it drew (`RailSet.drawn`). The ground is lowered where the
     platforms and the track along them need it, in `terrain` itself: save it
     again afterwards. Not into a tunnel under them (`tunnels`, the
-    TunnelPlan; see `_give_way`).
+    TunnelPlan; see `_give_way`), and not under a platform on a viaduct,
+    where the ground is the street under it.
     """
     import shapely
 
@@ -730,36 +789,44 @@ def build_platforms(
     if plan is None or not len(plan) or rails is None or not len(rails.lines):
         return result
 
-    tracks = _train_tracks(rails)
-    if not len(tracks):
+    tracks = {which: _drawn_tracks(rails, which) for which in (TRAIN_AT_GRADE, TRAIN_RAISED, TRAM)}
+    if not any(len(t) for t in tracks.values()):
         return result
     profile = PROFILES[KIND_TRAIN]
-    bed_below_rail = profile.rail_height + profile.ballast_lift
 
     plans, plan_refs = [], []
     refs = plan.refs if len(plan.refs) == len(plan.outlines) else [[] for _ in plan.outlines]
-    for polygon, numbers in zip(plan.outlines, refs):
-        edge, used = _edge(polygon, tracks)
+    kinds = plan.kinds if len(plan.kinds) == len(plan.outlines) else [TRAIN_AT_GRADE] * len(plan.outlines)
+    for polygon, numbers, which in zip(plan.outlines, refs, kinds):
+        edge, used = _edge(polygon, tracks[which])
         if edge is None:
             result.counts["skipped_no_train_track"] = result.counts.get("skipped_no_train_track", 0) + 1
             continue
-        plans.append((polygon, edge, tracks.subset(used)))
+        own = tracks[which].subset(used)
+        # The bed under the rail of the track it is along: a tram's has none.
+        bed = PROFILES.get(own.kinds[0], profile) if own.kinds else profile
+        above = tram_above_rail_m if which == TRAM else above_rail_m
+        plans.append((polygon, edge, own, which, bed, above))
         plan_refs.append(list(numbers))
 
     # The ground first, everywhere: one platform's strip can lie under the
-    # next one's ballast.
+    # next one's ballast. Not under a viaduct's.
     probe_xy, probe_limit = [], []
-    for polygon, edge, own in plans:
+    for polygon, edge, own, which, bed, above in plans:
+        if which == TRAIN_RAISED:
+            continue
         inside = _grid_inside(polygon, PROBE_M)
         probe_xy.append(inside)
-        probe_limit.append(own.rail_top(inside) + above_rail_m - TOP_CLEAR_M)
+        probe_limit.append(own.rail_top(inside) + above - TOP_CLEAR_M)
         strip = edge.buffer(STRIP_M, cap_style="flat", join_style="mitre").difference(polygon)
         beside = _grid_inside(strip, PROBE_M)
         probe_xy.append(beside)
-        probe_limit.append(own.rail_top(beside) - profile.rail_height - BED_CLEAR_M)
-    if plans:
-        under = shapely.union_all(np.array([p for p, _, _ in plans], dtype=object))
-        bed_xy, bed_top = _under_the_ballast(tracks, under.buffer(PLATFORM_ZONE_M), profile.rail_height)
+        probe_limit.append(own.rail_top(beside) - bed.rail_height - BED_CLEAR_M)
+    at_grade = [p[0] for p in plans if p[3] == TRAIN_AT_GRADE]
+    if at_grade:
+        under = shapely.union_all(np.array(at_grade, dtype=object))
+        bed_xy, bed_top = _under_the_ballast(
+            tracks[TRAIN_AT_GRADE], under.buffer(PLATFORM_ZONE_M), profile.rail_height)
         # Not under a platform: a track's ballast runs a little way under the
         # platform's edge, and the platform's own limit holds there.
         if len(bed_xy):
@@ -782,18 +849,24 @@ def build_platforms(
             result.counts["ground_vertices_held_over_a_tunnel"] = int(lowered["held_up"])
 
     chunks, kinds, owners = [], [], []
-    edge_xy, edge_top, edge_rail = [], [], []
+    edge_xy, edge_top, edge_rail, edge_above = [], [], [], []
     track_top, track_survey = [], []
     area = edge_m = 0.0
-    for (polygon, edge, own), numbers in zip(plans, plan_refs):
+    names = {TRAIN_AT_GRADE: 0, TRAM: 0}
+    for (polygon, edge, own, which, bed, above), numbers in zip(plans, plan_refs):
         n = len(result.names)
+        below_rail = bed.rail_height + bed.ballast_lift
 
-        def top_at(xy, own=own):
-            return own.rail_top(np.asarray(xy, dtype=np.float64).reshape(-1, 2)) + above_rail_m
+        def top_at(xy, own=own, above=above):
+            return own.rail_top(np.asarray(xy, dtype=np.float64).reshape(-1, 2)) + above
 
-        def bottom_at(xy, own=own):
+        def bottom_at(xy, own=own, below_rail=below_rail, raised=which == TRAIN_RAISED):
+            # Down to the track's bed, and on the ground past the ground:
+            # on a viaduct to the bed alone, which lies on the deck.
             xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
-            bed = own.rail_top(xy) - bed_below_rail
+            bed = own.rail_top(xy) - below_rail
+            if raised:
+                return bed - BURY_M
             ground = np.asarray(terrain.surface(xy[:, 0], xy[:, 1]), dtype=np.float64)
             ground = np.where(np.isfinite(ground), ground, bed)
             return np.minimum(bed, ground) - BURY_M
@@ -818,11 +891,15 @@ def build_platforms(
                 chunks.append(tris)
                 kinds.append(np.full(len(tris), kind, dtype=np.int8))
                 owners.append(np.full(len(tris), n, dtype=np.int32))
-        name = "Perron_" + ("_".join(numbers) if numbers else f"{n + 1:02d}")
+        series = TRAM if which == TRAM else TRAIN_AT_GRADE
+        names[series] += 1
+        name = ("Tramhalte_" if which == TRAM else "Perron_") + (
+            "_".join(numbers) if numbers else f"{names[series]:02d}")
         if name in result.names:
             name += f"_{sum(1 for other in result.names if other.startswith(name)) + 1}"
         result.names.append(name)
         result.refs.append(numbers)
+        result.kinds.append(which)
         result.outlines.append(polygon)
         result.edges.append(edge)
         area += polygon.area
@@ -833,9 +910,11 @@ def build_platforms(
             edge_xy.append(xy)
             edge_top.append(top_at(xy))
             edge_rail.append(own.rail_top(xy))
+            edge_above.append(np.full(len(xy), above))
             # The track beside this stretch of edge, read against the survey
-            # itself rather than the profile made from it.
-            if plan.survey is not None:
+            # itself rather than the profile made from it: a train's at
+            # grade, whose ballast's top the survey sees.
+            if plan.survey is not None and which == TRAIN_AT_GRADE:
                 idx, _ = own.nearest(xy)
                 on_track = np.full_like(xy, np.nan)
                 along = own._along(xy, idx)
@@ -854,15 +933,19 @@ def build_platforms(
         result.edge_xy = np.concatenate(edge_xy)
         result.edge_top = np.concatenate(edge_top)
         result.edge_rail_top = np.concatenate(edge_rail)
+        result.edge_above = np.concatenate(edge_above)
     if track_top:
         result.track_rail_top = np.concatenate(track_top)
         result.track_survey = np.concatenate(track_survey)
     result.counts["area_m2"] = round(area, 1)
     result.counts["edge_m"] = round(edge_m, 1)
+    result.counts["built_on_a_viaduct"] = sum(1 for k in result.kinds if k == TRAIN_RAISED)
+    result.counts["tram_stops_built"] = sum(1 for k in result.kinds if k == TRAM)
     LOG.info(
-        "platforms: %d built (%.0f m2, %.0f m of edge), %d with no train track at grade, "
-        "%d vertices of ground lowered",
-        len(result.names), area, edge_m, result.counts.get("skipped_no_train_track", 0),
+        "platforms: %d built (%.0f m2, %.0f m of edge), %d of them on a viaduct and %d tram "
+        "stops; %d with no track, %d vertices of ground lowered",
+        len(result.names), area, edge_m, result.counts["built_on_a_viaduct"],
+        result.counts["tram_stops_built"], result.counts.get("skipped_no_train_track", 0),
         result.counts.get("ground_vertices_lowered", 0),
     )
     return result
@@ -959,6 +1042,19 @@ def station_layout(platforms: PlatformSet, plan: StationPlan, rails) -> dict:
     lines = [shapely.LineString(points) for _, points, _ in drawn]
     tree = shapely.STRtree(np.array(lines, dtype=object))
 
+    # A train's platforms: a tram stop is none of its stops.
+    kinds = platforms.kinds if len(platforms.kinds) == len(platforms.names) else [TRAIN_AT_GRADE] * len(platforms.names)
+    keep = [i for i, k in enumerate(kinds) if k != TRAM]
+    if not keep:
+        return out
+    if len(keep) < len(platforms.names):
+        import copy
+
+        platforms = copy.copy(platforms)
+        platforms.names = [platforms.names[i] for i in keep]
+        platforms.refs = [platforms.refs[i] for i in keep]
+        platforms.outlines = [platforms.outlines[i] for i in keep]
+        platforms.edges = [platforms.edges[i] for i in keep]
     for name, numbers, polygon, edge in zip(platforms.names, platforms.refs, platforms.outlines, platforms.edges):
         out["platforms"].append({
             "name": name, "refs": list(numbers),
